@@ -62,21 +62,70 @@ public class KuwoParserSource extends MusicSource {
         List<KuwoParser.Track> matches = searchMatches(song, keyword);
         if (matches.isEmpty()) throw new IOException("酷我无匹配歌曲");
 
+        // Strict pass with the full budget: one hit, no retry round. A second round used to
+        // double the wall-clock cost of a platform that was already failing.
+        return resolveFrom(matches, 1, false);
+    }
+
+    /**
+     * Trial pass. Same search, but the request is allowed to be a shortened clip and every
+     * quality step is attempted, so a track that is only preview-able still makes a sound.
+     *
+     * <p>The router labels the result as a preview; this method only has to return *something*
+     * playable. It keeps the strict duration ordering so the best-matching recording wins, but
+     * prefers the cheap low-bitrate AAC step first: when the gateway is unwilling to serve the
+     * full track, the low bitrate is the one that usually still answers.</p>
+     */
+    @Override
+    public List<String> trialCandidates(Song song) throws Exception {
+        if (song == null) return java.util.Collections.emptyList();
+        String keyword = (song.title + " " + SongMatch.mainArtist(song.artist)).trim();
+        if (keyword.isEmpty()) return java.util.Collections.emptyList();
+        List<KuwoParser.Track> matches;
+        try {
+            matches = searchMatches(song, keyword);
+        } catch (Exception e) {
+            Log.w(TAG, "trial search failed: " + e.getMessage());
+            return java.util.Collections.emptyList();
+        }
+        if (matches.isEmpty()) return java.util.Collections.emptyList();
+        try {
+            return resolveFrom(matches, 2, true);
+        } catch (KuwoParser.HttpStatusException e) {
+            // The gateway rejected the request itself; a lower quality cannot fix a 4xx.
+            Log.w(TAG, "trial rejected by gateway: " + e.getMessage());
+            return java.util.Collections.emptyList();
+        } catch (IOException e) {
+            Log.w(TAG, "trial produced nothing: " + e.getMessage());
+            return java.util.Collections.emptyList();
+        }
+    }
+
+    /**
+     * Turns the first {@code maxTracks} ranked hits into links.
+     *
+     * @param cheapFirst when true the ladder starts at the lowest bitrate instead of the best,
+     *                   which is the right order for a degraded "任何能放的声音" pass
+     */
+    private List<String> resolveFrom(List<KuwoParser.Track> matches, int maxTracks,
+                                     boolean cheapFirst) throws IOException {
         List<String> urls = new ArrayList<>();
         IOException failure = null;
         long started = android.os.SystemClock.elapsedRealtime();
         for (int i = 0; i < matches.size() && urls.size() < MAX_CANDIDATES; i++) {
+            if (i >= maxTracks && !urls.isEmpty()) break;
             KuwoParser.Track track = matches.get(i);
             try {
-                String url = KuwoParser.resolveById(track.rid);
+                String url = KuwoParser.resolveById(track.rid, cheapFirst);
                 if (url != null && !url.isEmpty()) {
                     Log.i(TAG, "hit rid=" + track.rid + " " + track.title + " in "
-                            + (android.os.SystemClock.elapsedRealtime() - started) + "ms");
+                            + (android.os.SystemClock.elapsedRealtime() - started) + "ms"
+                            + (cheapFirst ? " (trial)" : ""));
                     urls.add(url);
                 }
             } catch (KuwoParser.HttpStatusException e) {
-                // The gateway rejected the request itself (404/403/5xx). Another rid or another
-                // retry cannot change that within this race, so give the budget back immediately.
+                // The gateway rejected the request itself (404/403/5xx). Another rid cannot
+                // change that within this race, so give the budget back immediately.
                 Log.w(TAG, "rid=" + track.rid + " rejected " + e.getMessage()
                         + " after " + (android.os.SystemClock.elapsedRealtime() - started)
                         + "ms, aborting kuwo");
@@ -87,24 +136,7 @@ public class KuwoParserSource extends MusicSource {
             }
         }
         if (!urls.isEmpty()) return urls;
-
-        // One automatic retry: a fresh encrypted request re-mints the CDN signature, which is
-        // exactly what fixes an expired link.
-        Log.i(TAG, "first pass produced nothing, retrying once");
-        for (int i = 0; i < Math.min(2, matches.size()); i++) {
-            try {
-                String url = KuwoParser.resolveById(matches.get(i).rid);
-                if (url != null && !url.isEmpty()) {
-                    Log.i(TAG, "retry hit rid=" + matches.get(i).rid);
-                    return java.util.Collections.singletonList(url);
-                }
-            } catch (KuwoParser.HttpStatusException e) {
-                throw e;
-            } catch (IOException e) {
-                failure = e;
-            }
-        }
-        throw failure != null ? failure : new IOException("酷我直链解析失败（已自动重试一次）");
+        throw failure != null ? failure : new IOException("酷我直链解析失败");
     }
 
     /** Exact-title, artist-preferred, closest-duration ordering of Kuwo's search hits. */

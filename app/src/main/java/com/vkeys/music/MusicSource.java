@@ -69,6 +69,37 @@ public abstract class MusicSource {
     }
 
     /**
+     * The <b>last</b> step of the quality ladder: a deliberately degraded stream.
+     *
+     * <p>Contract: the router calls this only after {@link #candidates(Song)} produced nothing —
+     * a timeout, an API rejection, or a link that died — so an implementation must ask for the
+     * cheapest thing the platform will actually serve: the lowest bitrate ladder entry, or a
+     * trial/preview clip when the platform only grants one. Returning an empty list means "this
+     * platform has nothing playable at any quality", which is the only case that costs the user
+     * the song.</p>
+     *
+     * <p>It runs on the network executor with its own (longer) deadline, so it must not wait for
+     * anything interactive.</p>
+     */
+    public List<String> trialCandidates(Song song) throws Exception {
+        return Collections.emptyList();
+    }
+
+    /**
+     * First deadline for {@link #candidates(Song)}, in milliseconds. Sources with a fast API
+     * should not raise this: the whole point is that a stalled hop is abandoned quickly and the
+     * ladder steps down instead of leaving the listener on a spinner.
+     */
+    public long firstAttemptTimeoutMs() {
+        return 3000L;
+    }
+
+    /** Deadline for {@link #trialCandidates(Song)}; a little wider than the strict attempt. */
+    public long trialTimeoutMs() {
+        return 4500L;
+    }
+
+    /**
      * Extra HTTP headers MediaPlayer must send when streaming this source's URL. Bilibili's CDN
      * answers 403 without a bilibili Referer, for example.
      */

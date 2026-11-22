@@ -70,9 +70,16 @@ public final class KuwoParser {
      */
     private static final String[] FORMATS = {"48", "128kmp3", "192kmp3", "320kmp3"};
 
+    /**
+     * Trial order: the cheapest step first. Used by the degraded pass, where the goal is any
+     * audible stream rather than the best one, and the low-bitrate AAC endpoint is both the
+     * cheapest and the one the captured client uses.
+     */
+    private static final String[] TRIAL_FORMATS = {"48", "128kmp3"};
+
     /** Both endpoints normally answer in well under a second; 3s is already a failure signal. */
-    private static final int CONNECT_MS = 3000;
-    private static final int READ_MS = 3000;
+    static final int CONNECT_MS = 3000;
+    static final int READ_MS = 3000;
 
     private KuwoParser() {
     }
@@ -167,14 +174,27 @@ public final class KuwoParser {
      * @throws IOException when the gateway rejects the request or returns no usable link
      */
     public static String resolveById(String rid) throws IOException {
+        return resolveById(rid, false);
+    }
+
+    /**
+     * Same ladder, with the choice of direction.
+     *
+     * @param cheapFirst start at the lowest bitrate (trial / degraded pass) instead of the best
+     *                   one. Both orders stop at the first working step, so neither walks the
+     *                   whole ladder on a working track.
+     */
+    public static String resolveById(String rid, boolean cheapFirst) throws IOException {
         if (rid == null || rid.trim().isEmpty()) throw new IOException("缺少酷我 rid");
         String clean = rid.trim();
+        String[] ladder = cheapFirst ? TRIAL_FORMATS : FORMATS;
         IOException last = null;
-        for (String format : FORMATS) {
+        for (String format : ladder) {
             try {
                 String url = requestLink(clean, format);
                 if (url != null && !url.isEmpty()) {
-                    Log.i(TAG, "rid=" + clean + " format=" + format + " -> " + shortUrl(url));
+                    Log.i(TAG, "rid=" + clean + " format=" + format
+                            + (cheapFirst ? " (trial)" : "") + " -> " + shortUrl(url));
                     return url;
                 }
             } catch (HttpStatusException e) {

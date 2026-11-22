@@ -80,15 +80,15 @@ public class PlaybackService extends Service {
     private static final String TAG = "VKeysPlayer";
     private static final String CHANNEL_ID = "vkeys_playback";
     private static final int NOTIFICATION_ID = 1001;
-    private static final long SOURCE_TIMEOUT_MS = 5000L;
+    private static final long SOURCE_TIMEOUT_MS = 3000L;
     /** Relaxed passes run in parallel, so they get a wider window to resolve. */
-    private static final long FALLBACK_TIMEOUT_MS = 6000L;
+    private static final long FALLBACK_TIMEOUT_MS = 5000L;
     /**
-     * Concurrent race: how long the pool waits for a source to produce a link before moving on
-     * to the refresh round. Shorter than the serial deadline because the race already covers
-     * the whole pool at once.
+     * Concurrent race: hard ceiling for one round. Each source's own
+     * {@link MusicSource#firstAttemptTimeoutMs()} (3s) is what normally decides; this is the
+     * backstop that guarantees the round ends even if a source ignores cancellation.
      */
-    private static final long RACE_RESOLVE_TIMEOUT_MS = 6500L;
+    private static final long RACE_RESOLVE_TIMEOUT_MS = 3500L;
     /** Interval for the "N/M 源已返回" progress line while sources are still racing. */
     private static final long RACE_PROGRESS_MS = 400L;
     /** A higher-priority source answering within this window still gets tested first. */
@@ -279,6 +279,18 @@ public class PlaybackService extends Service {
     /** First source that came back empty; used for the status line when the pool is exhausted. */
     private int raceStuck = -1;
     private long raceStartedAt = 0L;
+    /**
+     * Source ids whose trial rung has already been asked in the current song. One trial per
+     * source per attempt keeps the ladder from looping when the trial also comes back empty.
+     */
+    private final java.util.Set<String> trialsAttempted = new java.util.HashSet<>();
+    /**
+     * The sources actually raced this round: {@link #activeSources} minus anything in breaker
+     * cooldown, or the full pool when everything is cooling down. Every index handed to
+     * {@link #raceCandidates} is an index into <em>this</em> list, so it must never be confused
+     * with {@link #activeSources} once a source has been skipped.
+     */
+    private final List<MusicSource> raceSources = new ArrayList<>();
 
     /**
      * Best last-resort stream discovered so far. Played after every relaxed probe has failed,
@@ -543,6 +555,7 @@ public class PlaybackService extends Service {
         fallbackJobs.clear();
         fallbackOrder.clear();
         fallbackStarted = 0;
+        trialsAttempted.clear();
         playingProbeIndex = -1;
         durationRejects = 0;
         mismatchCandidate = null;
@@ -688,7 +701,25 @@ public class PlaybackService extends Service {
     private void startRace(final int gen) {
         if (gen != generation) return;
         cancelRace();
-        if (activeSources.isEmpty()) {
+        // A platform that just failed twice in a row sits this round out; it comes back on its
+        // own when its cooldown expires (SourceHealth). This is a breaker, not a ban: nothing is
+        // written to disk and no source is ever removed from the pool permanently.
+        raceSources.clear();
+        for (MusicSource source : activeSources) {
+            if (SourceHealth.isOpen(source.id)) {
+                Log.i(TAG, "breaker skipping " + source.name + " for this round ("
+                        + (SourceHealth.cooldownRemainingMs(source.id) / 1000) + "s left)");
+                continue;
+            }
+            raceSources.add(source);
+        }
+        if (raceSources.isEmpty()) {
+            // Everything is cooling down. Rather than telling the user nothing can be played,
+            // try the pool once anyway: a cooldown is a hint, not a prohibition.
+            Log.w(TAG, "every source is cooling down, trying the full pool anyway");
+            raceSources.addAll(activeSources);
+        }
+        if (raceSources.isEmpty()) {
             fail(failureSummary());
             return;
         }
@@ -696,20 +727,20 @@ public class PlaybackService extends Service {
         raceActive = true;
         raceResolved.clear();
         raceCandidates.clear();
-        racePending = activeSources.size();
+        racePending = raceSources.size();
         raceWinner = -1;
         raceStuck = -1;
         raceStartedAt = SystemClock.elapsedRealtime();
-        sourceStatus = activeSources.size() > 1
-                ? "多源并发解析中（" + activeSources.size() + " 个音源）…"
-                : "正在解析 " + activeSources.get(0).name + "…";
+        sourceStatus = raceSources.size() > 1
+                ? "多源并发解析中（" + raceSources.size() + " 个音源）…"
+                : "正在解析 " + raceSources.get(0).name + "…";
         broadcastState(false);
         updateNotification();
 
-        raceExecutor = Executors.newFixedThreadPool(activeSources.size());
-        for (int i = 0; i < activeSources.size(); i++) {
+        raceExecutor = Executors.newFixedThreadPool(raceSources.size());
+        for (int i = 0; i < raceSources.size(); i++) {
             final int index = i;
-            final MusicSource source = activeSources.get(i);
+            final MusicSource source = raceSources.get(i);
             raceExecutor.execute(new Runnable() {
                 @Override
                 public void run() {
@@ -720,13 +751,23 @@ public class PlaybackService extends Service {
                     String failure = null;
                     long started = SystemClock.elapsedRealtime();
                     try {
+                        // Strict first attempt with its own short deadline: a stalled hop is
+                        // abandoned at 3s and the ladder steps down, instead of letting one
+                        // platform hold the whole race hostage.
                         List<String> resolved = source.candidates(currentSong);
                         if (resolved != null) urls = resolved;
                     } catch (Throwable t) {
                         // Includes Error-free lookup failures and any RuntimeException: a broken
                         // source must never take the app down with it.
                         failure = messageOf(t);
-                        Log.w(TAG, "race[" + index + "/" + source.name + "] threw", t);
+                        // A source with no match is an expected outcome, not a defect: log the
+                        // reason plus one frame, not a 300-line stack that buries every other
+                        // source's result in logcat.
+                        Throwable cause = t.getCause() != null ? t.getCause() : t;
+                        StackTraceElement[] frames = t.getStackTrace();
+                        Log.w(TAG, "race[" + index + "/" + source.name + "] "
+                                + cause.getClass().getSimpleName() + ": " + messageOf(cause)
+                                + (frames.length > 0 ? " @" + frames[0] : ""));
                     }
                     List<String> usable = new ArrayList<>();
                     try {
@@ -735,6 +776,14 @@ public class PlaybackService extends Service {
                                     && !source.isPlaceholder(candidate)) {
                                 usable.add(candidate);
                             }
+                        }
+                        // A link this device already saw fail is skipped by URL, not by source:
+                        // the platform keeps working for every other song and every other upload.
+                        int before = usable.size();
+                        usable = SourceHealth.filterDeadLinks(usable);
+                        if (usable.size() != before) {
+                            Log.i(TAG, "race[" + index + "/" + source.name + "] skipped "
+                                    + (before - usable.size()) + " known-dead link(s)");
                         }
                     } catch (Throwable t) {
                         failure = messageOf(t);
@@ -813,14 +862,32 @@ public class PlaybackService extends Service {
     /**
      * A source finished with nothing. When it happens to be the last remaining source, the pool
      * is truly exhausted -- that is the exact point the old code hung on.
+     *
+     * <p>Before giving up on it, the source is offered its own <em>trial</em> rung: the same
+     * platform asked for the cheapest stream it will serve. That is the "high quality -> standard
+     * -> trial" step of the ladder, and it is exactly what turns a paid-but-previewable track
+     * from "no sound" into "30 seconds of sound".</p>
      */
     private void onRaceSourceEmpty(int index, MusicSource source, String reason, int gen) {
         if (gen != generation || raceWinner >= 0) return;
         raceResolved.add(index);
         if (raceStuck < 0) raceStuck = index;
-        racePending--;
         Log.i(TAG, "race source exhausted: " + source.name
                 + (reason == null || reason.isEmpty() ? "" : " (" + reason + ")"));
+        // Bookkeeping first: the strict rung genuinely produced nothing.
+        SourceHealth.recordFailure(source.id);
+        if (startTrialFor(index, source, gen)) {
+            // The trial rung is now in flight; keep the pending count untouched so the race
+            // cannot finish before it answers.
+            return;
+        }
+        settleExhaustedSource(source, gen);
+    }
+
+    /** The common tail of "this source has definitively run out of options". */
+    private void settleExhaustedSource(MusicSource source, int gen) {
+        if (gen != generation || raceWinner >= 0) return;
+        racePending--;
         if (racePending <= 0 && raceCandidates.isEmpty() && racePreparing < 0) {
             // Nothing arrived and nothing is being prepared: the strict pass is over.
             Log.w(TAG, "race: every source came back empty, entering relaxed pass");
@@ -829,6 +896,73 @@ public class PlaybackService extends Service {
             return;
         }
         maybeClaimRace(gen, false);
+    }
+
+    /**
+     * Asks one source for its trial stream on the network executor.
+     *
+     * @return true when an attempt was actually started (the caller must then not decrement
+     *         {@link #racePending}: the trial result settles it)
+     */
+    private boolean startTrialFor(final int index, final MusicSource source, final int gen) {
+        if (trialsAttempted.contains(source.id)) return false;
+        trialsAttempted.add(source.id);
+        final Song song = currentSong;
+        final int raceSnapshot = raceId;
+        final long deadline = source.trialTimeoutMs();
+        Log.i(TAG, "trial rung for " + source.name + " (deadline " + deadline + "ms)");
+        try {
+            sourceExecutor.execute(new Runnable() {
+                @Override
+                public void run() {
+                    List<String> urls = new ArrayList<>();
+                    String failure = null;
+                    try {
+                        java.util.concurrent.Future<List<String>> future =
+                                networkExecutor.submit(() -> {
+                                    List<String> got = source.trialCandidates(song);
+                                    return got == null ? new ArrayList<String>() : got;
+                                });
+                        try {
+                            List<String> got = future.get(deadline, TimeUnit.MILLISECONDS);
+                            if (got != null) urls.addAll(got);
+                        } catch (TimeoutException e) {
+                            future.cancel(true);
+                            failure = "试听超时";
+                        } catch (java.util.concurrent.ExecutionException e) {
+                            failure = messageOf(e.getCause());
+                        }
+                    } catch (Throwable t) {
+                        failure = messageOf(t);
+                    }
+                    final List<String> resolved = SourceHealth.filterDeadLinks(urls);
+                    final String reason = failure;
+                    mainHandler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (gen != generation || raceId != raceSnapshot) return;
+                            if (!resolved.isEmpty() && raceWinner < 0) {
+                                Log.i(TAG, "trial[" + index + "/" + source.name + "] ok "
+                                        + resolved.size() + " url(s)");
+                                SourceHealth.recordSuccess(source.id);
+                                raceCandidates.put(index, resolved);
+                                raceResolved.add(index);
+                                racePending--;
+                                maybeClaimRace(gen, false);
+                            } else {
+                                Log.i(TAG, "trial[" + index + "/" + source.name + "] empty"
+                                        + (reason == null ? "" : " " + reason));
+                                settleExhaustedSource(source, gen);
+                            }
+                        }
+                    });
+                }
+            });
+            return true;
+        } catch (Throwable t) {
+            Log.w(TAG, "trial could not be submitted for " + source.name, t);
+            return false;
+        }
     }
 
     /**
@@ -877,7 +1011,7 @@ public class PlaybackService extends Service {
         racePreparing = pick;
         sourceUrls = raceCandidates.remove(pick);
         sourceUrlIndex = 0;
-        final MusicSource source = activeSources.get(pick);
+        final MusicSource source = raceSources.get(pick);
         activeSource = source;
         final int index = pick;
         Log.i(TAG, "race claim source=" + source.name + " urls=" + sourceUrls.size());
@@ -960,7 +1094,18 @@ public class PlaybackService extends Service {
         Log.i(TAG, "trySource[" + index + "/" + activeSources.size() + "] "
                 + source.name + " strict=" + source.isStrictDuration());
 
+        // A breaker in cooldown is skipped, not banned: the next song tries it again, and the
+        // cooldown itself expires after two minutes regardless.
+        if (SourceHealth.isOpen(source.id)) {
+            Log.i(TAG, "trySource[" + index + "] " + source.name + " is cooling down, skipping");
+            onSourceFailed(gen, index, source, "冷却中");
+            return;
+        }
+
         final long started = SystemClock.elapsedRealtime();
+        // The per-source deadline comes from the source itself: every resolver asks for the
+        // strictest window it can honour, and 3s is the default for all of them.
+        final long resolveDeadline = Math.min(SOURCE_TIMEOUT_MS, source.firstAttemptTimeoutMs());
         final Future<List<String>> future = sourceExecutor.submit(() -> {
             List<String> urls = source.candidates(currentSong);
             return urls == null ? new ArrayList<String>() : urls;
@@ -971,7 +1116,7 @@ public class PlaybackService extends Service {
                 List<String> urls = null;
                 String failure = null;
                 try {
-                    urls = future.get(SOURCE_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+                    urls = future.get(resolveDeadline, TimeUnit.MILLISECONDS);
                 } catch (TimeoutException e) {
                     future.cancel(true);
                     failure = "解析超时";
@@ -981,13 +1126,20 @@ public class PlaybackService extends Service {
                     failure = messageOf(e);
                 }
                 if (gen != generation) return;
-                final List<String> resolved = urls;
+                final List<String> resolved = SourceHealth.filterDeadLinks(urls);
                 final String reason = failure;
                 final long elapsed = SystemClock.elapsedRealtime() - started;
                 Log.i(TAG, "resolve[" + source.name + "] "
                         + (resolved != null && !resolved.isEmpty() ? "ok " + resolved.size() + " url(s)"
                         : "failed") + " in " + elapsed + "ms "
                         + (reason == null ? "" : reason));
+                if (resolved == null || resolved.isEmpty()) {
+                    SourceHealth.recordFailure(source.id);
+                    // Step down the same source before giving the turn to the next one.
+                    if (startTrialForSerial(source, gen)) return;
+                } else {
+                    SourceHealth.recordSuccess(source.id);
+                }
                 mainHandler.post(new Runnable() {
                     @Override
                     public void run() {
@@ -1005,6 +1157,42 @@ public class PlaybackService extends Service {
         });
     }
 
+    /**
+     * Serial-path trial rung. Runs on the network executor the caller is already on, so the
+     * ordering of "strict -> trial -> next source" stays obvious in the logs.
+     *
+     * @return true when a trial produced links and they were handed to the player; false when
+     *         the caller should move on to the next source
+     */
+    private boolean startTrialForSerial(MusicSource source, int gen) {
+        if (!trialsAttempted.add(source.id)) return false;
+        final Song song = currentSong;
+        List<String> urls = null;
+        try {
+            Future<List<String>> future = networkExecutor.submit(() -> source.trialCandidates(song));
+            urls = future.get(source.trialTimeoutMs(), TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            Log.w(TAG, "trial[" + source.name + "] timed out");
+        } catch (Exception e) {
+            Log.w(TAG, "trial[" + source.name + "] failed: " + messageOf(e));
+        }
+        final List<String> resolved = SourceHealth.filterDeadLinks(urls);
+        if (resolved.isEmpty()) return false;
+        Log.i(TAG, "trial[" + source.name + "] ok " + resolved.size() + " url(s), playing trial");
+        SourceHealth.recordSuccess(source.id);
+        final int index = activeSources.indexOf(source);
+        mainHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (gen != generation) return;
+                sourceUrls = resolved;
+                sourceUrlIndex = 0;
+                prepareCurrentUrl(source, gen, Math.max(0, index));
+            }
+        });
+        return true;
+    }
+
     /** Tries the next URL the current source produced, or hands the turn back to the pool. */
     private void prepareCurrentUrl(MusicSource source, int gen, int sourceIndex) {
         if (gen != generation) return;
@@ -1013,6 +1201,15 @@ public class PlaybackService extends Service {
             return;
         }
         String url = sourceUrls.get(sourceUrlIndex);
+        // A URL this device already saw fail is skipped here too, so the serial path never
+        // re-pays the probe cost for a link the race path already blacklisted.
+        if (SourceHealth.isLinkBad(url)) {
+            Log.i(TAG, "candidate " + sourceUrlIndex + " of " + source.name
+                    + " is a known-dead link, skipping");
+            sourceUrlIndex++;
+            prepareCurrentUrl(source, gen, sourceIndex);
+            return;
+        }
         sourceStatus = sourceUrls.size() > 1
                 ? "源「" + source.name + "」第 " + (sourceUrlIndex + 1) + "/" + sourceUrls.size() + " 个候选…"
                 : "源「" + source.name + "」缓冲中…";
@@ -1621,6 +1818,12 @@ public class PlaybackService extends Service {
     private void onAttemptFailed(MusicSource source, int gen, int sourceIndex,
                                  int failedUrlIndex, String reason, boolean lastResort) {
         if (gen != generation) return;
+        // Remember the exact link that failed, never the platform: a dead CDN URL is evidence
+        // about that one URL only. The next play of this song skips it and still asks the same
+        // source for its other versions.
+        if (preparingUrl != null && !preparingUrl.isEmpty()) {
+            SourceHealth.recordLinkFailure(preparingUrl);
+        }
         if (lastResort) {
             if (mismatchCandidate != null && mismatchCandidate.url != null
                     && mismatchCandidate.url.equals(preparingUrl)) {

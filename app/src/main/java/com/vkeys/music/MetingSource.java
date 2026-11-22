@@ -139,6 +139,37 @@ public class MetingSource extends MusicSource {
         return urls;
     }
 
+    /**
+     * Degraded pass: the same candidate, with the {@code br} parameter pinned to the lowest
+     * bitrate Meting nodes serve. Aggregator nodes are the most likely to answer for a track the
+     * strict pass could not get a full stream for.
+     */
+    @Override
+    public List<String> trialCandidates(Song song) throws Exception {
+        if (song.durationSec <= 0) return new ArrayList<>();
+        List<NeteaseSearch.Candidate> matches = NeteaseSearch.search(song, context);
+        if (matches.isEmpty()) return new ArrayList<>();
+        List<String> urls = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
+        long started = System.currentTimeMillis();
+        for (NeteaseSearch.Candidate candidate : matches) {
+            if (urls.size() >= FALLBACK_MAX_CANDIDATES) break;
+            if (System.currentTimeMillis() - started > FALLBACK_BUDGET_MS) break;
+            for (String platform : PLATFORMS) {
+                try {
+                    String url = directUrl(platform, candidate.id, "128");
+                    if (url.isEmpty() || !seen.add(url)) continue;
+                    Log.i(TAG, "trial server=" + platform + " id=" + candidate.id);
+                    urls.add(url);
+                    break;
+                } catch (Exception e) {
+                    Log.w(TAG, "trial server=" + platform + " failed: " + e.getMessage());
+                }
+            }
+        }
+        return urls;
+    }
+
     private boolean identityOk(String platform, String id, Song song) {
         try {
             String name = text(instance(0) + "?type=name&server=" + platform + "&id=" + id);
@@ -152,8 +183,16 @@ public class MetingSource extends MusicSource {
 
     /** Asks each instance for the direct CDN link; Meting answers with a redirect. */
     private String directUrl(String platform, String id) {
+        return directUrl(platform, id, "");
+    }
+
+    /**
+     * @param br bitrate hint ({@code 128} for the degraded pass); empty keeps the node's default
+     */
+    private String directUrl(String platform, String id, String br) {
         for (String base : INSTANCES) {
-            String requestUrl = base + "?type=url&server=" + platform + "&id=" + id;
+            String requestUrl = base + "?type=url&server=" + platform + "&id=" + id
+                    + (br.isEmpty() ? "" : "&br=" + br);
             try {
                 Http.Response response = Http.request(requestUrl, "", false, 3000, 4000,
                         256 * 1024);

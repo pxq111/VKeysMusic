@@ -27,6 +27,17 @@ public class VKeysMusicSource extends MusicSource {
             "/v2/music/tencent?mid=%s&quality=8"
     };
 
+    /**
+     * Trial endpoints: the same track at the lowest quality. A paid track that refuses the
+     * quality=8 stream usually still hands out the low-bitrate preview, and a short clip in the
+     * player beats a silent screen.
+     */
+    private static final String[] TRIAL_ENDPOINTS = new String[]{
+            "/v2/music/tencent/geturl?mid=%s&quality=1",
+            "/v2/music/tencent?mid=%s&quality=2",
+            "/v2/music/tencent?mid=%s&quality=1"
+    };
+
     public VKeysMusicSource() {
         super("vkeys", "VKeys 直连", "QQ 原始 mid 直连，受限歌曲可能仅为试听", false, true);
     }
@@ -57,6 +68,30 @@ public class VKeysMusicSource extends MusicSource {
     @Override
     public List<String> candidates(Song song) throws Exception {
         return Collections.singletonList(resolve(song));
+    }
+
+    /**
+     * Degraded pass: ask for the cheapest quality the endpoint offers.
+     *
+     * <p>Only the numeric {@code code} is examined, same as the strict path, so an upstream
+     * internal error string can never leak into the UI. Returning an empty list means the
+     * endpoint has nothing at all for this mid, which the router reports as a normal failure.</p>
+     */
+    @Override
+    public List<String> trialCandidates(Song song) throws Exception {
+        if (song == null || song.mid == null || song.mid.trim().isEmpty()) {
+            return Collections.emptyList();
+        }
+        String mid = Http.encode(song.mid.trim());
+        for (String template : TRIAL_ENDPOINTS) {
+            String url = fetchOne(BASE + String.format(template, mid));
+            if (!url.isEmpty()) {
+                android.util.Log.i(TAG, "trial endpoint served a low-quality stream for mid "
+                        + song.mid);
+                return Collections.singletonList(url);
+            }
+        }
+        return Collections.emptyList();
     }
 
     /**
