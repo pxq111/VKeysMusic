@@ -1,8 +1,9 @@
 # VKeys Music 2.0 — 项目交接文档
 
 > **2026-11-22 更新（最新一次会话）**
-> 当前版本：**3.4.1** / versionCode 20，已编译并安装到手机（ADUNUT6611004304）
-> **项目已接入 Git**：`git log` 看到 `5263491`（乱码抢救）→ `eb60811`（3.4.1 UI 精装修）
+> 当前版本：**3.6.4** / versionCode 20，已编译并安装到手机（ADUNUT6611004304）
+> **项目已接入 Git**：`git log` 看到 `5263491`（乱码抢救）→ `eb60811`（UI 精装修）
+> → `7ff9c74`（文档）→ `1120abf`（版本号顺延 3.6.4）
 >
 > ### 本次会话做了什么
 >
@@ -10,7 +11,7 @@
 >    已全部恢复，残留检查为 0。恢复依据是**污染前**的 `E:\app-debug.apk`（11-21）里的 dex 字符串表。
 >    ⚠ 教训：`app\build\intermediates` 里 12:20 那份 `.class`/`.dex` 是污染**之后**编译的，
 >    里面同样是乱码，**不能当基准**；而且重新编译会覆盖 `project_dex_archive`，动手前先备份。
-> 2. **3.4.1 界面精装修**：
+> 2. **3.6.4 界面精装修**：
 >    - `LyricsOverlay.java`：全透明背景 + `usableArea()` 统一窗口原点与拖拽边界（修触控偏移）
 >      + `getRawX/Y` 绝对位移跟手拖动 + 保留描边/阴影
 >    - `PlaybackService.java`：`MediaStyle` 必须写成 `androidx.media.app.NotificationCompat.MediaStyle`
@@ -26,6 +27,10 @@
 > - **改 `.java` 只用 `edit` / `write` 工具**，绝不用 `Set-Content` / `Out-File`
 > - **每次改完就 `git commit`**
 > - 重命名 `res/drawable-nodpi/artist_*.jpg` 时，必须同步 `Curated.portraitResFor()` 的映射
+>
+> ### 版本号
+>
+> 本次一度写成 3.4.1，低于已发布的 3.6.3，**违反 SemVer 单调递增**，已顺延为 **3.6.4**。
 
 ---
 
