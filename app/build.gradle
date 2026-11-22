@@ -10,11 +10,12 @@ android {
         applicationId "com.vkeys.music"
         minSdk 23
         targetSdk 34
-        // SemVer 3.4.1: PATCH - UI polish pass. Transparent desktop lyrics with a corrected touch
-        // origin, a real MediaStyle card for the shade / lock screen, packaged artist portraits in
-        // a three-column grid, and a collapsible changelog.
+        // SemVer 3.6.4: PATCH - recovery from the GBK-encoding accident (62 corrupted string
+        // literals restored from pre-accident build output) plus a UI polish pass: transparent
+        // desktop lyrics with a corrected touch origin, a real MediaStyle card, packaged artist
+        // portraits in a three-column grid, and a collapsible changelog.
         versionCode 20
-        versionName "3.4.1"
+        versionName "3.6.4"
         resConfigs "zh", "en"
     }
 

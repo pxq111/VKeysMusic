@@ -49,8 +49,9 @@ public class AboutActivity extends Activity {
     private static final List<Release> RELEASES = new ArrayList<>();
 
     static {
-        RELEASES.add(new Release("3.4.1  (PATCH · 界面精装修)",
-                "桌面歌词全透明与跟手拖动、通知栏真媒体卡片、歌手写真与三列网格、更新日志折叠",
+        RELEASES.add(new Release("3.6.4  (PATCH · 问题修复 + 界面精装修)",
+                "修复乱码事故并完成 UI 精装修：桌面歌词、媒体卡片、歌手写真、更新日志折叠",
+                "修复上一轮事故造成的源码乱码：62 处中文字符串全部按污染前的编译产物还原",
                 "桌面歌词背景改为完全透明（Color.TRANSPARENT），桌面壁纸直接透出，不再有灰底卡片",
                 "修复桌面歌词触控偏移：统一按状态栏安全区计算窗口原点，点哪里就响应哪里",
                 "歌词文字加深色描边 + 投影，任何壁纸上都清晰可读",
@@ -60,7 +61,6 @@ public class AboutActivity extends Activity {
                 "热门歌手换上 24 位歌手的真实写真（已打包进 APK，离线也能显示），不再出现编造的头像地址",
                 "歌手页网格由 2 列改为 3 列，24 位歌手铺满屏幕",
                 "关于页更新日志改为折叠面板：默认只显示每个版本的一句话总结，点击展开详细条目",
-                "修复上一轮事故造成的源码乱码：62 处中文字符串全部按编译产物还原",
                 "项目接入 Git 版本管理，此后每次改动都有可回滚的历史"));
         RELEASES.add(new Release("3.6.3  (PATCH · 问题修复)",
                 "修复豆包对话不复用、一直卡在「还没写完」",
