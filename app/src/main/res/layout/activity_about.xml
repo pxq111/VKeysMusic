@@ -94,16 +94,12 @@
                 android:textColor="@color/text_primary"
                 android:textSize="15sp" />
 
-            <TextView
+            <LinearLayout
                 android:id="@+id/aboutChangelog"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
-                android:background="@drawable/bg_card"
-                android:lineSpacingExtra="4dp"
-                android:padding="16dp"
-                android:textColor="@color/text_secondary"
-                android:textSize="12sp" />
+                android:orientation="vertical" />
 
             <TextView
                 android:layout_width="wrap_content"

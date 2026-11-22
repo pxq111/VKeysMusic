@@ -38,6 +38,10 @@ final class HomeFeedAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
     /** Columns used by a grid row: genres are short chips and look wrong at two per row. */
     private static final int GRID_COLUMNS = 2;
     private static final int GENRE_COLUMNS = 3;
+    /** 热门歌手: three portraits per row, so the grid fills the whole screen width. */
+    private static final int ARTIST_COLUMNS = 3;
+    /** Cover block height for an artist cell; ~a square at three columns on a typical phone. */
+    private static final int ARTIST_TILE_DP = 112;
 
     /**
      * The AI entry card shown at the top of the 推荐 feed. It summarises the last generated list
@@ -58,11 +62,17 @@ final class HomeFeedAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
         }
     }
 
-    /** One tile in a two-column grid group (playlists, artists, genres). */
+        /** One tile in a grid group (playlists two per row, artists and genres three). */
     static final class Tile {
         final String title;
         final String subtitle;
         final String cover;
+        /**
+         * A packaged drawable for the artwork, or 0. Artist portraits ship inside the APK so the
+         * grid renders instantly and offline; a remote {@link #cover} is the documented fallback
+         * when the bundled image fails for any reason.
+         */
+        final int coverRes;
         /** Playlist id for playlist tiles, artist name for artist tiles, genre for genre tiles. */
         final String key;
         /** What a tap should do; see {@link Listener#onTileClick}. */
@@ -78,9 +88,15 @@ final class HomeFeedAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
         }
 
         Tile(String title, String subtitle, String cover, String key, String kind, int glyph) {
+            this(title, subtitle, cover, 0, key, kind, glyph);
+        }
+
+        Tile(String title, String subtitle, String cover, int coverRes, String key, String kind,
+             int glyph) {
             this.title = title == null ? "" : title;
             this.subtitle = subtitle == null ? "" : subtitle;
             this.cover = cover == null ? "" : cover;
+            this.coverRes = coverRes;
             this.key = key == null ? "" : key;
             this.kind = kind == null ? "" : kind;
             this.glyph = glyph;
@@ -361,8 +377,9 @@ final class HomeFeedAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
      * Fills a grid row: tiles flow left-to-right and wrap to a new row, so a short list never
      * leaves a ragged single column on the left (the bug that crushed every genre chip).
      *
-     * <p>Genre chips use three columns because they carry only a label; artwork tiles keep two
-     * so the covers stay large enough to identify.</p>
+     * <p>Genre chips use three columns because they carry only a label; artist portraits use three
+     * as well, so the 24 curated singers fill the screen with eight complete rows instead of twelve
+     * half-empty ones; playlist artwork keeps two, where the covers need to stay large.</p>
      */
     private void bindGrid(Holder h, Item item) {
         LinearLayout column = (LinearLayout) h.itemView;
@@ -374,10 +391,13 @@ final class HomeFeedAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
                     && Tile.KIND_GENRE.equals(item.tiles.get(0).kind);
             boolean artistGrid = !item.tiles.isEmpty()
                     && Tile.KIND_ARTIST.equals(item.tiles.get(0).kind);
-            int columns = genre ? GENRE_COLUMNS : GRID_COLUMNS;
+            int columns = genre ? GENRE_COLUMNS : (artistGrid ? ARTIST_COLUMNS : GRID_COLUMNS);
             int gutter = dp(column.getContext(), genre ? 4 : 5);
             column.setPadding(gutter * 2, gutter, gutter * 2, gutter);
-            int tileHeight = dp(column.getContext(), genre ? 96 : (artistGrid ? 132 : 128));
+            // Artist tiles keep a square cover: with three columns the cell is narrower, so a
+            // fixed 132dp block would no longer look square next to the portrait.
+            int tileHeight = dp(column.getContext(),
+                    genre ? 96 : (artistGrid ? ARTIST_TILE_DP : 128));
             LayoutInflater inflater = LayoutInflater.from(column.getContext());
 
         LinearLayout row = null;
@@ -428,7 +448,15 @@ final class HomeFeedAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
                 cover.setCircularPlaceholder(true);
                 cover.setCornerRadiusDp(46);
                 cover.setPlaceholder(tile.title, tile.glyph);
-                ImageLoader.load(tile.cover, cover);
+                // A bundled portrait wins: it is a real photograph, it is there before the first
+                // frame, and it survives an offline launch. The remote URL stays as the fallback
+                // for a build where the packaged image is missing.
+                android.graphics.drawable.Drawable bundled = loadBundled(cover, tile.coverRes);
+                if (bundled != null) {
+                    cover.setImageDrawable(bundled);
+                } else {
+                    ImageLoader.load(tile.cover, cover);
+                }
             } else {
                 // Playlist tiles: artwork (or its gradient note badge) over the name and count.
                 cover.setVisibility(View.VISIBLE);
@@ -529,6 +557,43 @@ final class HomeFeedAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
 
     private static int dp(Context context, int value) {
         return Math.round(value * context.getResources().getDisplayMetrics().density);
+    }
+
+    /**
+     * Decodes a packaged portrait once and shares it between every row that shows it.
+     *
+     * <p>Scrolling the 24-singer grid would otherwise decode the same JPEG on every rebind; the
+     * cache is keyed by resource id and never grows beyond the number of bundled portraits.</p>
+     */
+    private static final java.util.Map<Integer, android.graphics.drawable.Drawable> BUNDLED =
+            new java.util.HashMap<>();
+
+    private static android.graphics.drawable.Drawable loadBundled(View view, int resId) {
+        if (resId == 0) return null;
+        android.content.res.Resources res = view.getResources();
+        android.util.DisplayMetrics metrics = res.getDisplayMetrics();
+        synchronized (BUNDLED) {
+            android.graphics.drawable.Drawable cached = BUNDLED.get(resId);
+            if (cached != null) return cached;
+        }
+        try {
+            android.graphics.BitmapFactory.Options options = new android.graphics.BitmapFactory.Options();
+            options.inScaled = false;
+            android.graphics.Bitmap bitmap =
+                    android.graphics.BitmapFactory.decodeResource(res, resId, options);
+            if (bitmap == null) return null;
+            android.graphics.drawable.BitmapDrawable drawable =
+                    new android.graphics.drawable.BitmapDrawable(res, bitmap);
+            // The tile is ~1/3 of the screen wide; decoding at source size (300px) is already
+            // close to 2x that, and the ImageView scales it down with a smooth filter.
+            drawable.setTargetDensity(metrics.densityDpi);
+            synchronized (BUNDLED) {
+                BUNDLED.put(resId, drawable);
+            }
+            return drawable;
+        } catch (Exception | OutOfMemoryError e) {
+            return null;
+        }
     }
 
     private static final class Holder extends RecyclerView.ViewHolder {

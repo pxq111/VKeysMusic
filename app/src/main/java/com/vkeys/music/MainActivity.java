@@ -240,11 +240,12 @@ public class MainActivity extends Activity {
         // there is nothing to prefetch for them.
         if (index == TAB_ARTISTS && !artistsRequested) {
             artistsRequested = true;
-            // Curated artists with distinct real artwork; a failed portrait falls back to the
-            // per-artist initial badge drawn by the tile itself.
+            // Curated artists with distinct real portraits. The photograph ships inside the APK
+            // (portraitRes), so the grid paints immediately and an offline launch still shows
+            // faces; artist.cover is the remote fallback if the packaged image is missing.
             for (Curated.Artist artist : Curated.artists()) {
                 artistTiles.add(new HomeFeedAdapter.Tile(artist.name, "热门歌曲", artist.cover,
-                        artist.name, HomeFeedAdapter.Tile.KIND_ARTIST,
+                        artist.portraitRes, artist.name, HomeFeedAdapter.Tile.KIND_ARTIST,
                         ArtworkPlaceholder.GLYPH_MIC));
             }
         }

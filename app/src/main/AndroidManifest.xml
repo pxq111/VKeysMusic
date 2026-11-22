@@ -89,5 +89,19 @@
             android:exported="false"
             android:foregroundServiceType="mediaPlayback"
             android:stopWithTask="false" />
+
+        <!--
+            Lets other apps (and the ROM itself) resume playback through us, and is one of the
+            signals EMUI/MagicOS and Android 13+ use to decide that a media notification really
+            belongs to a media app. Without it the card is still shown, but headset and
+            Bluetooth transport keys have no owner once the session is released.
+        -->
+        <receiver
+            android:name="androidx.media.session.MediaButtonReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MEDIA_BUTTON" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

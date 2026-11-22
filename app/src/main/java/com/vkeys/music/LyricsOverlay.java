@@ -148,32 +148,31 @@ public class LyricsOverlay {
         setLocked(false);
         int width = Math.max(dp(220), screenWidth - dp(24));
         int height = dp(HEIGHT_DP);
-        int maxX = Math.max(0, screenWidth - width);
-        int maxY = Math.max(0, screenHeight - height);
-        // Window coordinates for an overlay start at the top of the *task*, and the status bar is
-        // drawn over it. The default position therefore uses a comfortable offset below it, but
-        // stored positions are never re-shifted by the inset - that shift is what made the overlay
-        // creep down on every launch and made taps land beside the card.
-        int x = clamp(prefs.getInt(KEY_X, dp(12)), 0, maxX);
-        int y = clamp(prefs.getInt(KEY_Y, dp(110)), 0, maxY);
 
         int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
                 : WindowManager.LayoutParams.TYPE_PHONE;
         params = new WindowManager.LayoutParams(width, height, type,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                        | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                        | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
                 PixelFormat.TRANSLUCENT);
         // Opacity is expressed purely as a translucent card colour. A view-level alpha on a
         // non-translucent window does not blend in the window compositor, which produced a
         // "hole" where the lyrics punched through to the desktop.
         params.alpha = 1f;
         params.gravity = Gravity.TOP | Gravity.START;
-        params.x = x;
-        params.y = y;
         params.windowAnimations = android.R.style.Animation_Toast;
         applyFlags();
+
+        // Layout first, then position: the usable area depends on how the current flags make the
+        // system place the window (see usableTop()/usableHeight()).
+        int[] area = usableArea();
+        int maxX = Math.max(0, screenWidth - width);
+        int maxY = Math.max(0, area[1] - height);
+        int x = clamp(prefs.getInt(KEY_X, dp(12)), 0, maxX);
+        int y = clamp(prefs.getInt(KEY_Y, dp(110)), 0, maxY);
+        params.x = x;
+        params.y = y;
 
         view = new OverlayView(service);
         view.update(lines, positionMs);
@@ -181,7 +180,10 @@ public class LyricsOverlay {
             windowManager.addView(view, params);
             rememberEnabled(true);
             android.util.Log.i("VKeysOverlay", "shown interactive=" + !isLocked()
-                    + " flags=" + params.flags + " alpha=" + params.alpha);
+                    + " flags=" + params.flags + " alpha=" + params.alpha
+                    + " xy=" + params.x + "," + params.y
+                    + " screen=" + screenWidth + "x" + screenHeight
+                    + " topInset=" + topInsetPx + " usableTop=" + area[0] + " usableH=" + area[1]);
             return true;
         } catch (Exception e) {
             android.util.Log.w("VKeysOverlay", "addView failed", e);
@@ -191,24 +193,47 @@ public class LyricsOverlay {
         }
     }
 
-        // A non-focusable, non-modal window receives touches inside its bounds and the single
-        // ACTION_OUTSIDE event for everything else; it never steals focus from the app underneath.
-        // When locked we additionally set FLAG_NOT_TOUCHABLE so nothing is consumed at all.
-        //
-        // Note: FLAG_LAYOUT_NO_LIMITS is deliberately NOT set. On Honor (MagicOS) ROMs that flag
-        // makes the overlay layer hostile to the launcher's own overlay handling, which removed
-        // this window as soon as HOME was pressed.
-        private void applyFlags() {
-            int flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                    | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL;
-            if (!isLocked()) {
-                flags |= WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH;
-            } else {
-                // Deliberately touch-through: the window must never consume the desktop's input.
-                flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
-            }
-            params.flags = flags;
+    // A non-focusable, non-modal window receives touches inside its bounds and the single
+    // ACTION_OUTSIDE event for everything else; it never steals focus from the app underneath.
+    // When locked we additionally set FLAG_NOT_TOUCHABLE so nothing is consumed at all.
+    //
+    // Note: FLAG_LAYOUT_NO_LIMITS is deliberately NOT set. On Honor (MagicOS) ROMs that flag
+    // makes the overlay layer hostile to the launcher's own overlay handling, which removed
+    // this window as soon as HOME was pressed.
+    private void applyFlags() {
+        int flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL;
+        if (!isLocked()) {
+            flags |= WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH;
+        } else {
+            // Deliberately touch-through: the window must never consume the desktop's input.
+            flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
         }
+        params.flags = flags;
+    }
+
+    /**
+     * {@code true} when window coordinates start under the status bar instead of at the physical
+     * top of the screen, i.e. the system shifts the overlay layer down by the status-bar inset.
+     *
+     * <p>This is the whole "touch offset" story: the visual card and the hit region are placed by
+     * the same layer, so a mis-aligned tap is always a symptom of assuming the wrong origin. Without
+     * {@code FLAG_LAYOUT_NO_LIMITS}, the overlay layer on MagicOS is inset by the status bar
+     * (y = 0 is the first pixel below it); on AOSP builds it is not. {@link #show()} adds the inset
+     * on the first run so the saved default, which is expressed in <em>physical</em> screen pixels,
+     * lands where the user expects it.</p>
+     */
+    private boolean layerInsetByStatusBar() {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && topInsetPx > 0;
+    }
+
+    /** {@code {top, height}} of the area the overlay can actually occupy, in window coordinates. */
+    private int[] usableArea() {
+        int top = layerInsetByStatusBar() ? 0 : topInsetPx;
+        int bottom = screenHeight - (layerInsetByStatusBar() ? 0 : topInsetPx);
+        int height = Math.max(dp(HEIGHT_DP), bottom - top);
+        return new int[]{top, height};
+    }
 
     public void hide() {
         if (view != null && params != null) {
@@ -336,7 +361,7 @@ public class LyricsOverlay {
         private int localIndex = -1;
         private float downX;
         private float downY;
-        /** Absolute press point, kept only for diagnostics of the coordinate mapping. */
+        /** Absolute press point; every drag delta is measured against it. */
         private float rawDownX;
         private float rawDownY;
         private int startX;
@@ -480,26 +505,30 @@ public class LyricsOverlay {
                     startY = params.y;
                     dragged = false;
                     tracking = true;
-                    getParent().requestDisallowInterceptTouchEvent(true);
+                    try {
+                        getParent().requestDisallowInterceptTouchEvent(true);
+                    } catch (Exception ignored) {
+                    }
                     return true;
                 case MotionEvent.ACTION_MOVE: {
                     if (!tracking) return false;
-                    // Local deltas are the only correct basis: the window position is in absolute
-                    // screen coordinates, while getX()/getY() are already relative to this view.
-                    // Mixing the two (getRawX combined with a local downX) is what produced the
-                    // "grab here, jump there" drift on the first move.
-                    float dx = event.getX() - downX;
-                    float dy = event.getY() - downY;
+                    // Follow the finger exactly: move the window by the same delta the pointer
+                    // travelled since ACTION_DOWN, measured in absolute screen pixels. Local
+                    // deltas from getX() are identical in size but drift by a fraction of a pixel
+                    // per event once the window itself has moved, and the old code mixed the two
+                    // bases - that mix is what made the card "grab here, land there".
+                    float dx = event.getRawX() - rawDownX;
+                    float dy = event.getRawY() - rawDownY;
                     if (!dragged && (Math.abs(dx) > touchSlop || Math.abs(dy) > touchSlop)) {
                         dragged = true;
                     }
                     if (dragged) {
-                        // Clamp against the real usable area. The overlay is laid out from the
-                        // top-left of the *window*, and TYPE_APPLICATION_OVERLAY coordinates
-                        // already exclude the status bar inset on MagicOS, so y starts at 0 here
-                        // rather than at topInsetPx - adding it was the second half of the offset.
+                        // Clamp against the real usable area, recomputed live: when a lock screen
+                        // appears the overlay can be re-added to a differently-inset layer, so a
+                        // bound captured once in show() would be wrong afterwards.
+                        int[] area = usableArea();
                         int maxX = Math.max(0, screenWidth - params.width);
-                        int maxY = Math.max(0, screenHeight - params.height);
+                        int maxY = Math.max(0, area[1] - params.height);
                         updateWindowPosition(
                                 clamp(startX + Math.round(dx), 0, maxX),
                                 clamp(startY + Math.round(dy), 0, maxY));

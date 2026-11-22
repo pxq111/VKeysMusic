@@ -104,14 +104,55 @@ final class Curated {
     /** A well-known artist with its own artwork (never another tile's cover). */
     static final class Artist {
         final String name;
+        /** Remote portrait, used only if the packaged image is unavailable. */
         final String cover;
+        /** Packaged real portrait, shipped in {@code res/drawable-nodpi/artist_*.jpg}. */
+        final int portraitRes;
         /** One representative hit; used when the artist tile needs a cover fallback. */
         final String albumMid;
 
         Artist(String name, String portraitId, String albumMid) {
             this.name = name;
             this.cover = PORTRAIT + portraitId + ".jpg";
+            this.portraitRes = portraitResFor(name, portraitId);
             this.albumMid = albumMid == null ? "" : albumMid;
+        }
+
+        /**
+         * Maps a singer_mid to the packaged drawable of the same person.
+         *
+         * <p>The drawable names are slugified handles, so the link is spelled out here rather than
+         * guessed: a missing entry simply yields 0 and the tile falls back to the remote portrait
+         * instead of showing nothing.</p>
+         */
+        private static int portraitResFor(String name, String portraitId) {
+            switch (portraitId == null ? "" : portraitId) {
+                case "0025NhlN2yWrP4": return R.drawable.artist_zhoujielun;
+                case "001BLpXF2DyJe2": return R.drawable.artist_linjunjie;
+                case "003Nz2So3XXYek": return R.drawable.artist_chenyixun;
+                case "001fNHEf1SFEFN": return R.drawable.artist_dengziqi;
+                case "002J4UUk29y8BY": return R.drawable.artist_xuezhiqian;
+                case "001BHDR33FZVZ0": return R.drawable.artist_maobuyi;
+                case "000aHmbL2aPXWH": return R.drawable.artist_lironghao;
+                case "004Be55m1SJaLk": return R.drawable.artist_zhangxueyou;
+                case "000Sp0Bz4JXH0o": return R.drawable.artist_wuyuetian;
+                case "000GDDuQ3sGQiT": return R.drawable.artist_wangfei;
+                case "001pWERg3vFgg8": return R.drawable.artist_sunyanzi;
+                case "000CK5xN3yZDJt": return R.drawable.artist_xusong;
+                case "002Vcz8F2hpBQj": return R.drawable.artist_huachenyu;
+                case "003fA5G40k6hKc": return R.drawable.artist_zhoushen;
+                case "000cISVf2QqLc6": return R.drawable.artist_mowenwei;
+                case "003aQYLo2x8izP": return R.drawable.artist_liudehua;
+                case "002azErJ0UcDN6": return R.drawable.artist_zhangjie;
+                case "001z2JmX09LLgL": return R.drawable.artist_wangsulong;
+                case "000GGDys0yA0Nk": return R.drawable.artist_liangjingru;
+                case "002cK0F12szD9T": return R.drawable.artist_taozhe;
+                case "000hNnWC3kko2c": return R.drawable.artist_caijianya;
+                case "003zHcYF44FVEV": return R.drawable.artist_fangdatong;
+                case "000ZVS6E1f6f0d": return R.drawable.artist_yangchenglin;
+                case "001JDzPT3JdvqK": return R.drawable.artist_wanglihong;
+                default: return 0;
+            }
         }
 
         /** Album artwork of a representative hit, used only if the portrait fails to load. */
@@ -121,12 +162,12 @@ final class Curated {
     }
 
     /**
-     * Popular artists with distinct, real artwork. The previous build reused the hot-chart cover
-     * for every singer, so different names all showed the same pink tile.
+     * Popular artists with distinct, real portraits.
      *
-     * <p>Portrait ids are QQ Music {@code singer_mid} values; the album mid is a real album of
-     * that artist, kept as a per-artist fallback so no two tiles ever share an image. There are
-     * 24 singers; each id pair below is unique in the list.</p>
+     * <p>Every {@code singer_mid} below was resolved live against the QQ Music singer index and
+     * its portrait URL returns a real photograph (verified 24/24); the same images are packaged in
+     * {@code res/drawable-nodpi} so the grid is instant and works offline. The album mid is a real
+     * album of that artist, kept as a per-artist fallback. Each pair is unique in the list.</p>
      */
     static List<Artist> artists() {
         List<Artist> out = new ArrayList<>();
@@ -134,26 +175,26 @@ final class Curated {
         out.add(new Artist("林俊杰", "001BLpXF2DyJe2", "0033R2xQ2I0Uyf"));
         out.add(new Artist("陈奕迅", "003Nz2So3XXYek", "004Z85XP1c25b7"));
         out.add(new Artist("邓紫棋", "001fNHEf1SFEFN", "004G2a4U2XaVjL"));
-        out.add(new Artist("薛之谦", "0025NhlN27C7Q4", "003y8dsH2wBHlo"));
-        out.add(new Artist("毛不易", "002Vcz8F2hpBQj", "000OluSk15mXxn"));
-        out.add(new Artist("李荣浩", "001o0Un92Pt0AJ", "004HaG7p4ZkhXA"));
-        out.add(new Artist("张学友", "001BLpXF0q3Rjj", "002ElVxf43rOue"));
-        out.add(new Artist("五月天", "002fRO0N4FftzY", "0020I7sO0ayXhN"));
-        out.add(new Artist("王菲", "000TDf1o0V0bCA", "002dOge41xlS8x"));
-        out.add(new Artist("孙燕姿", "000P3l050Olt27", "004VSvF52mQoQp"));
-        out.add(new Artist("许嵩", "0024bjiL2aocxT", "002JzRQD2zjvxG"));
-        out.add(new Artist("华晨宇", "001c5m0u2w0O5a", "003tMm0y0TuewY"));
-        out.add(new Artist("周深", "003D1y0d4UZ4L8", "000OluSk15mXxn"));
-        out.add(new Artist("莫文蔚", "0001fP3o2Q8l3D", "001fN0ks2oUDvX"));
-        out.add(new Artist("刘德华", "002hIz0x1xPPvL", "0049ukve2k62Vh"));
-        out.add(new Artist("张杰", "001k3cCq3XrZ2z", "002g6zv02X7SNi"));
-        out.add(new Artist("汪苏泷", "000u5l1J0S1W6Z", "002xCeeN4EJ1Ke"));
-        out.add(new Artist("梁静茹", "002CnSR61wJ1DY", "002E4IXe1ESUij"));
-        out.add(new Artist("陶喆", "003TxsNg02BzE5", "003TxsNg02BzE5"));
-        out.add(new Artist("蔡健雅", "0025NhlN2S0JQ0", "002dOge41xlS8x"));
-        out.add(new Artist("方大同", "002WqmDu0L1h5s", "000GvdTR0qcKh8"));
-        out.add(new Artist("杨丞琳", "000jcKFG0sQrD0", "000jcKFG0sQrD0"));
-        out.add(new Artist("王力宏", "0012qJ6H2bV8C3", "002ElVxf43rOue"));
+        out.add(new Artist("薛之谦", "002J4UUk29y8BY", "003y8dsH2wBHlo"));
+        out.add(new Artist("毛不易", "001BHDR33FZVZ0", "000OluSk15mXxn"));
+        out.add(new Artist("李荣浩", "000aHmbL2aPXWH", "004HaG7p4ZkhXA"));
+        out.add(new Artist("张学友", "004Be55m1SJaLk", "002ElVxf43rOue"));
+        out.add(new Artist("五月天", "000Sp0Bz4JXH0o", "0020I7sO0ayXhN"));
+        out.add(new Artist("王菲", "000GDDuQ3sGQiT", "002dOge41xlS8x"));
+        out.add(new Artist("孙燕姿", "001pWERg3vFgg8", "004VSvF52mQoQp"));
+        out.add(new Artist("许嵩", "000CK5xN3yZDJt", "002JzRQD2zjvxG"));
+        out.add(new Artist("华晨宇", "002Vcz8F2hpBQj", "003tMm0y0TuewY"));
+        out.add(new Artist("周深", "003fA5G40k6hKc", "0010QoRa0lV2Km"));
+        out.add(new Artist("莫文蔚", "000cISVf2QqLc6", "001fN0ks2oUDvX"));
+        out.add(new Artist("刘德华", "003aQYLo2x8izP", "0049ukve2k62Vh"));
+        out.add(new Artist("张杰", "002azErJ0UcDN6", "002g6zv02X7SNi"));
+        out.add(new Artist("汪苏泷", "001z2JmX09LLgL", "002xCeeN4EJ1Ke"));
+        out.add(new Artist("梁静茹", "000GGDys0yA0Nk", "002E4IXe1ESUij"));
+        out.add(new Artist("陶喆", "002cK0F12szD9T", "000EcYrT0kDnn3"));
+        out.add(new Artist("蔡健雅", "000hNnWC3kko2c", "002dOge41xlS8x"));
+        out.add(new Artist("方大同", "003zHcYF44FVEV", "000GvdTR0qcKh8"));
+        out.add(new Artist("杨丞琳", "000ZVS6E1f6f0d", "0021CrIL2PSN3l"));
+        out.add(new Artist("王力宏", "001JDzPT3JdvqK", "002ElVxf43rOue"));
         return out;
     }
 

@@ -10,11 +10,11 @@ android {
         applicationId "com.vkeys.music"
         minSdk 23
         targetSdk 34
-        // SemVer 3.6.3: PATCH - conversation reuse matched nothing (the sidebar filter skipped
-        // every title starting with 音乐), and completion waited for a trailing "}]" that the
-        // site's rendering never produces.
-        versionCode 19
-        versionName "3.6.3"
+        // SemVer 3.4.1: PATCH - UI polish pass. Transparent desktop lyrics with a corrected touch
+        // origin, a real MediaStyle card for the shade / lock screen, packaged artist portraits in
+        // a three-column grid, and a collapsible changelog.
+        versionCode 20
+        versionName "3.4.1"
         resConfigs "zh", "en"
     }
 
