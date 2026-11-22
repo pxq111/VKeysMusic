@@ -194,7 +194,7 @@ public class MetingSource extends MusicSource {
             String requestUrl = base + "?type=url&server=" + platform + "&id=" + id
                     + (br.isEmpty() ? "" : "&br=" + br);
             try {
-                Http.Response response = Http.request(requestUrl, "", false, 3000, 4000,
+                Http.Response response = Http.request(requestUrl, "", false, 1600, 2400,
                         256 * 1024);
                 if (response.isRedirect()) {
                     String location = Http.absolute(requestUrl, response.location);
@@ -215,7 +215,7 @@ public class MetingSource extends MusicSource {
         for (String base : INSTANCES) {
             try {
                 Http.Response response = Http.request(url.replace(instance(0), base), "", true,
-                        2500, 3000, 64 * 1024);
+                        2000, 2600, 64 * 1024);
                 if (response.isOk()) return response.body.trim();
             } catch (Exception ignored) {
             }

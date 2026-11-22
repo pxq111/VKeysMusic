@@ -98,6 +98,12 @@ public class PlaybackService extends Service {
     private static final long PROBE_TIMEOUT_MS = 4500L;
     private static final long FALLBACK_PROBE_TIMEOUT_MS = 6500L;
     private static final long OVERALL_GRACE_MS = 2000L;
+    /**
+     * How long after the loading budget expires the router checks whether the relaxed pass still
+     * has anything in flight. Nothing in flight means the round is over and must end in
+     * {@link #tryLastResort} or {@link #fail}, never in a permanent spinner.
+     */
+    private static final long FALLBACK_WATCH_MS = 2500L;
     private static final long RETRY_DELAY_MS = 250L;
     /** Parallel relaxed probes are started this far apart to avoid a burst of stream requests. */
     private static final long FALLBACK_STAGGER_MS = 1200L;
@@ -118,6 +124,11 @@ public class PlaybackService extends Service {
             "com.vkeys.music.action.REPORT_WRONG_SOURCE";
     /** Force a fresh pool walk for the current song, keeping the blacklist. */
     public static final String ACTION_RESWITCH = "com.vkeys.music.action.RESWITCH";
+    /**
+     * "强制重试": ignore the negative-result cache, the dead-link memory and every platform
+     * breaker, and walk the pool once more. Sent by the player's error state.
+     */
+    public static final String ACTION_FORCE_RETRY = "com.vkeys.music.action.FORCE_RETRY";
     public static final String EXTRA_WRONG_ARTIST = "wrong_artist";
     public static final String ACTION_SYNC = "com.vkeys.music.action.SYNC";
     /** Cycles list loop -> single loop -> shuffle -> sequential. */
@@ -291,6 +302,18 @@ public class PlaybackService extends Service {
      * with {@link #activeSources} once a source has been skipped.
      */
     private final List<MusicSource> raceSources = new ArrayList<>();
+    /**
+     * Sources that answered cleanly "not in my catalogue" during this song. Only a round where
+     * most of the pool gave such an answer is trustworthy enough to cache as "no source".
+     */
+    private final java.util.Set<String> cleanNoMatchSources = new java.util.HashSet<>();
+    /** Sources that actually ran in this song, so the negative-cache confidence is measurable. */
+    private final java.util.Set<String> runSources = new java.util.HashSet<>();
+    /**
+     * Set when the user pressed "强制重试": the round's verdict must not be cached (it exists to
+     * prove the cache wrong), and the stale entry was already dropped before it started.
+     */
+    private boolean bypassNegativeCache = false;
 
     /**
      * Best last-resort stream discovered so far. Played after every relaxed probe has failed,
@@ -422,6 +445,9 @@ public class PlaybackService extends Service {
             case ACTION_RESWITCH:
                 reswitch(true);
                 break;
+            case ACTION_FORCE_RETRY:
+                forceRetry();
+                break;
             case ACTION_CYCLE_PLAY_MODE:
                 cyclePlayMode();
                 break;
@@ -503,6 +529,28 @@ public class PlaybackService extends Service {
             fail("版权受限，无法播放完整版");
             return;
         }
+        // Negative-result cache: the last full round already proved this song has nothing
+        // playable, so answer immediately instead of spending another half minute re-walking
+        // every source, rung and relaxed pass for the same verdict.
+        if (!bypassNegativeCache && NegativeCache.isCached(this, song)) {
+            long left = NegativeCache.remainingMs(this, song);
+            Log.i(TAG, "negative cache hit for '" + song.title + "', "
+                    + (left / 1000) + "s left, not contacting any source");
+            currentSong = song;
+            generation++;
+            cancelRace();
+            releasePlayer();
+            loading = false;
+            prepared = false;
+            playing = false;
+            preview = false;
+            sourceStatus = "";
+            error = "该歌曲暂无可用音源（" + ((left + 59999) / 60000) + " 分钟后可重新尝试）";
+            broadcastState(false);
+            updateNotification();
+            return;
+        }
+        bypassNegativeCache = false;
         currentSong = song;
         generation++;
         final int gen = generation;
@@ -556,6 +604,8 @@ public class PlaybackService extends Service {
         fallbackOrder.clear();
         fallbackStarted = 0;
         trialsAttempted.clear();
+        cleanNoMatchSources.clear();
+        runSources.clear();
         playingProbeIndex = -1;
         durationRejects = 0;
         mismatchCandidate = null;
@@ -663,7 +713,7 @@ public class PlaybackService extends Service {
         if (gen != generation) return;
         // Pending async callbacks for this song must not resurrect the strict pass.
         generation++;
-        int next = generation;
+        final int next = generation;
         cancelRace();
         if (relaxedExhausted) {
             tryLastResort(next);
@@ -671,6 +721,41 @@ public class PlaybackService extends Service {
         }
         Log.w(TAG, "overall load budget exhausted; switching to relaxed (preview) streams");
         tryFallbackPass(0, next);
+        // The watch below must not depend on the relaxed jobs reporting back: bumping the
+        // generation above makes every in-flight relaxed callback return early on its own
+        // guard, so `markRelaxedSourceDone` can never run again for this song and nothing would
+        // ever set relaxedExhausted. That is exactly how the player used to sit on
+        // "正在获取音源…" forever. The watch therefore decides purely on liveness: if no probe
+        // is being prepared and the pool has no unfinished work left, end the round.
+        mainHandler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (next != generation || prepared || playingProbeIndex >= 0) return;
+                if (hasUnfinishedRelaxedWork()) {
+                    // Something is still being probed or resolved; give it one more window.
+                    Log.i(TAG, "budget watch: relaxed work still in flight, waiting one more window");
+                    mainHandler.postDelayed(this, FALLBACK_WATCH_MS);
+                    return;
+                }
+                Log.w(TAG, "budget watch: relaxed pass has nothing left, ending the round");
+                relaxedExhausted = true;
+                tryLastResort(next);
+            }
+        }, FALLBACK_WATCH_MS);
+    }
+
+    /**
+     * {@code true} while the relaxed pass still has something that could produce audio.
+     *
+     * <p>Note what is deliberately <em>not</em> consulted: {@code fallbackJobs.isEmpty()}. That map
+     * only ever grows (it is the per-source lifetime record used for escalation), so it is not a
+     * liveness signal and using it here made the round undecidable.</p>
+     */
+    private boolean hasUnfinishedRelaxedWork() {
+        for (FallbackJob job : fallbackOrder) {
+            if (!job.done) return true;
+        }
+        return false;
     }
 
     /**
@@ -738,6 +823,7 @@ public class PlaybackService extends Service {
         updateNotification();
 
         raceExecutor = Executors.newFixedThreadPool(raceSources.size());
+        for (MusicSource source : raceSources) runSources.add(source.id);
         for (int i = 0; i < raceSources.size(); i++) {
             final int index = i;
             final MusicSource source = raceSources.get(i);
@@ -874,8 +960,18 @@ public class PlaybackService extends Service {
         if (raceStuck < 0) raceStuck = index;
         Log.i(TAG, "race source exhausted: " + source.name
                 + (reason == null || reason.isEmpty() ? "" : " (" + reason + ")"));
-        // Bookkeeping first: the strict rung genuinely produced nothing.
-        SourceHealth.recordFailure(source.id);
+        // Classify before counting. A source that searched its catalogue in 250ms and found no
+        // such song is working perfectly; only a transport-level fault is evidence about the
+        // platform, and only that may trip the breaker.
+        final boolean platformFault = FailureKind.isPlatformFaultMessage(reason)
+                || FailureKind.isRouterTimeout(reason);
+        if (platformFault) {
+            SourceHealth.recordFailure(source.id, reason);
+        } else {
+            SourceHealth.recordNoMatch(source.id, reason);
+            // A clean "not mine" is exactly what makes an empty verdict trustworthy later.
+            cleanNoMatchSources.add(source.id);
+        }
         if (startTrialFor(index, source, gen)) {
             // The trial rung is now in flight; keep the pending count untouched so the race
             // cannot finish before it answers.
@@ -1326,7 +1422,10 @@ public class PlaybackService extends Service {
             started = true;
             startFallbackJob(i, gen);
         }
-        if (!started && start >= activeSources.size() && fallbackOrder.isEmpty()) {
+        // Nothing left to launch and no probe pending: this pass is over. Marking it here lets a
+        // caller that never gets a callback still move on to tryLastResort instead of waiting.
+        if (!started && !hasUnfinishedRelaxedWork()) {
+            Log.i(TAG, "relaxed pass has nothing left to run (start=" + start + ")");
             relaxedExhausted = true;
         }
     }
@@ -1683,6 +1782,11 @@ public class PlaybackService extends Service {
                     playing = true;
                     preview = clip;
                     error = "";
+                    // This song demonstrably *is* playable, so any cached "nothing found" verdict
+                    // is wrong now and must not block the next tap.
+                    if (NegativeCache.isCached(PlaybackService.this, currentSong)) {
+                        NegativeCache.invalidate(PlaybackService.this, currentSong);
+                    }
                     cancelOverallTimeout();
                     cancelFallbackStagger();
                     playingProbeIndex = -1;
@@ -1940,8 +2044,39 @@ public class PlaybackService extends Service {
             rejectedProbes.clear();
             probed.clear();
         }
+        // "搜索其他音源" is also the user overriding the negative cache: they are asserting the
+        // cached "no source" verdict is stale, so drop it before walking the pool again.
+        NegativeCache.invalidate(this, currentSong);
         Log.i(TAG, "re-resolving " + currentSong.title + " with blacklist applied");
         beginSong(currentSong);
+    }
+
+    /**
+     * "强制重试" from the player: drop every trace of the previous verdict for this song and walk
+     * the pool for real.
+     *
+     * <p>Three things would otherwise defeat it: the negative cache (which is the whole point),
+     * the per-URL dead-link memory (a link blamed minutes ago may work now), and the platform
+     * breakers (a source cooling down is exactly what the user is trying to re-test). This is
+     * the one place where bypassing all of that is the correct behaviour, because it is an
+     * explicit user command rather than an automatic decision.</p>
+     */
+    private void forceRetry() {
+        Song song = currentSong;
+        if (song == null) return;
+        bypassNegativeCache = true;
+        NegativeCache.invalidate(this, song);
+        SourceHealth.reset();
+        mismatchCandidate = null;
+        mismatchOrigins.clear();
+        rejectedProbes.clear();
+        probed.clear();
+        RouteCache.remove(this, song);
+        Log.i(TAG, "FORCE RETRY for '" + song.title + "': cache, dead links and breakers cleared");
+        error = "";
+        loading = true;
+        broadcastState(false);
+        beginSong(song);
     }
 
     private void togglePlayback() {
@@ -2239,8 +2374,38 @@ public class PlaybackService extends Service {
         prepared = false;
         preview = false;
         durationMismatch = false;
+        rememberNegativeResult();
         broadcastState(false);
         updateNotification();
+    }
+
+    /**
+     * A song just went through the entire pool -- every source, every quality rung, the trial rung
+     * and the relaxed pass -- and produced nothing. That verdict is worth keeping for a while:
+     * replaying the same song would cost the listener another half minute for the same answer.
+     *
+     * <p>It is only stored when the round was <em>informative</em>: at least half of the sources
+     * that ran answered cleanly "not in my catalogue". If most of them simply could not be
+     * reached, the empty result says nothing about the song and caching it would wrongly tell the
+     * user "暂无可用音源" the moment the network came back.</p>
+     */
+    private void rememberNegativeResult() {
+        Song song = currentSong;
+        if (song == null) return;
+        // A retry the user explicitly asked for must not be swallowed by the very cache it is
+        // trying to disprove.
+        if (bypassNegativeCache) {
+            Log.i(TAG, "not caching a failed round: this attempt was a forced retry");
+            return;
+        }
+        int ran = Math.max(1, runSources.size());
+        int clean = cleanNoMatchSources.size();
+        if (clean * 2 < ran) {
+            Log.i(TAG, "not caching a failed round for '" + song.title + "': only " + clean
+                    + "/" + ran + " sources answered cleanly, the rest errored");
+            return;
+        }
+        NegativeCache.put(this, song, clean);
     }
 
     private void toggleOverlay() {

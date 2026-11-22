@@ -69,7 +69,7 @@ public class ShortVideoMusicSource extends MusicSource {
         String keyword = SongMatch.searchKeyword(song.title, song.artist);
         String url = SEARCH + "?s=" + Http.encode(keyword) + "&type=1004&limit=20&offset=0";
         String cookie = context == null ? "" : CookieStore.cookie(context, CookieStore.NETEASE);
-        JSONObject root = new JSONObject(Http.getJson(url, REFERER, cookie, 3500, 4500));
+        JSONObject root = new JSONObject(Http.getJson(url, REFERER, cookie, 1600, 2400));
         JSONObject result = root.optJSONObject("result");
         JSONArray mvs = result == null ? null : result.optJSONArray("mvs");
         if (mvs == null || mvs.length() == 0) throw new IOException("MV 搜索无结果");
@@ -135,7 +135,7 @@ public class ShortVideoMusicSource extends MusicSource {
         String keyword = SongMatch.searchKeyword(song.title, song.artist);
         String url = SEARCH + "?s=" + Http.encode(keyword) + "&type=1004&limit=20&offset=0";
         String cookie = context == null ? "" : CookieStore.cookie(context, CookieStore.NETEASE);
-        JSONObject root = new JSONObject(Http.getJson(url, REFERER, cookie, 3500, 4500));
+        JSONObject root = new JSONObject(Http.getJson(url, REFERER, cookie, 1600, 2400));
         JSONObject result = root.optJSONObject("result");
         JSONArray mvs = result == null ? null : result.optJSONArray("mvs");
         if (mvs == null || mvs.length() == 0) throw new IOException("MV 搜索无结果");
@@ -191,7 +191,7 @@ public class ShortVideoMusicSource extends MusicSource {
 
     private String streamUrl(String mvId, int expectedMs) throws Exception {
         String url = DETAIL + "?id=" + mvId + "&type=mp4&r=" + System.currentTimeMillis();
-        JSONObject root = new JSONObject(Http.getJson(url, REFERER, "", 3000, 4000));
+        JSONObject root = new JSONObject(Http.getJson(url, REFERER, "", 1600, 2400));
         JSONObject data = root.optJSONObject("data");
         if (data == null) return "";
         // Re-check against the authoritative duration in the detail payload.

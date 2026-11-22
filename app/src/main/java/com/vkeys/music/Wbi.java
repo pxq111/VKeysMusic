@@ -42,7 +42,7 @@ final class Wbi {
         long now = System.currentTimeMillis();
         if (!imgKey.isEmpty() && !subKey.isEmpty() && now - fetchedAt < TTL_MS) return true;
         try {
-            Http.Response response = Http.request(NAV, REFERER, true, 3000, 4000, 256 * 1024);
+            Http.Response response = Http.request(NAV, REFERER, true, 1600, 2400, 256 * 1024);
             if (!response.isOk()) return false;
             JSONObject root = new JSONObject(response.body);
             JSONObject wbi = root.optJSONObject("data") == null

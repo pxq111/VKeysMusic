@@ -119,7 +119,7 @@ final class BiliCookieStore {
     /** @return {buvid3, buvid4} or null when the endpoint could not be reached. */
     private static String[] fetchSpi() {
         try {
-            Http.Response response = Http.request(SPI, REFERER, true, 3000, 4000, 64 * 1024);
+            Http.Response response = Http.request(SPI, REFERER, true, 1600, 2400, 64 * 1024);
             if (!response.isOk()) return null;
             JSONObject root = new JSONObject(response.body);
             JSONObject data = root.optJSONObject("data");

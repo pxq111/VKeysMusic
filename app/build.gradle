@@ -10,10 +10,10 @@ android {
         applicationId "com.vkeys.music"
         minSdk 23
         targetSdk 34
-        // SemVer 3.6.5: PATCH - resolver mechanics. Per-link blacklist (a dead Bilibili video no
-        // longer hides the whole platform), a 2-minute circuit breaker for a platform that keeps
-        // failing, a hard 3s first attempt, and a quality ladder that steps down to a trial
-        // stream instead of reporting the song as unplayable.
+        // SemVer 3.6.5 keeps versionCode 21 and adds the resolver hardening: failure
+        // classification (a clean "not in my catalogue" no longer trips the breaker), a
+        // negative-result cache so an exhausted song answers instantly instead of re-waiting,
+        // and per-hop deadlines that actually fit inside the 3s first attempt.
         versionCode 21
         versionName "3.6.5"
         resConfigs "zh", "en"

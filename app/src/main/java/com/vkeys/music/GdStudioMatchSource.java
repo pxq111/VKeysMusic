@@ -21,8 +21,8 @@ public class GdStudioMatchSource extends MusicSource {
     private static final String REFERER = "https://music.gdstudio.xyz/";
     /**
      * One candidate only. Each extra candidate needs another url round-trip (~300ms+) and the
-     * whole call must fit in the router's 5s deadline, so breadth here would merely truncate
-     * later candidates.
+     * whole call must fit in the router's first-attempt deadline, so breadth here would merely
+     * truncate later candidates.
      */
     private static final int MAX_CANDIDATES = 1;
 
@@ -34,8 +34,31 @@ public class GdStudioMatchSource extends MusicSource {
     /** Marker returned as the primary link so the fallback pass knows not to probe it. */
     private static final String PENDING_FALLBACK = "gdstudio:fallback";
 
+    /**
+     * Per-hop deadlines, deliberately below the router's own window.
+     *
+     * <p>These used to be 3500/4500, which is why one round took 6880ms: the source spent more
+     * time than the router allowed, so its timeout fired late and the whole race waited on it.
+     * A single hop now gives up at 1.6s/2.4s, so search + url (two hops) fits inside the 3s
+     * first attempt; the trial pass gets the wider {@link #TRIAL_*} pair.</p>
+     */
+    private static final int CONNECT_MS = 1600;
+    private static final int READ_MS = 2400;
+    private static final int TRIAL_CONNECT_MS = 2500;
+    private static final int TRIAL_READ_MS = 3500;
+
     public GdStudioMatchSource() {
         super("gdstudio", "GDStudio 跨平台匹配", "按同名同歌手匹配完整音源，2 秒时长强校验", false, false);
+    }
+
+    @Override
+    public long firstAttemptTimeoutMs() {
+        return 3000L;
+    }
+
+    @Override
+    public long trialTimeoutMs() {
+        return 4500L;
     }
 
     @Override
@@ -52,8 +75,8 @@ public class GdStudioMatchSource extends MusicSource {
 
     @Override
     public List<String> candidates(Song song) throws Exception {
-        List<Candidate> matches = rank(song);
-        List<String> urls = resolveUrls(matches, MAX_CANDIDATES, false);
+        List<Candidate> matches = rank(song, CONNECT_MS, READ_MS);
+        List<String> urls = resolveUrls(matches, MAX_CANDIDATES, false, CONNECT_MS, READ_MS);
         if (urls.isEmpty()) throw new IOException("跨平台无可用地址");
         return urls;
     }
@@ -71,18 +94,32 @@ public class GdStudioMatchSource extends MusicSource {
      */
     @Override
     public List<String> fallbackCandidates(Song song) throws Exception {
-        List<Candidate> matches = rank(song);
-        List<String> urls = resolveUrls(matches, FALLBACK_CANDIDATES, true);
+        List<Candidate> matches = rank(song, CONNECT_MS, READ_MS);
+        List<String> urls = resolveUrls(matches, FALLBACK_CANDIDATES, true, CONNECT_MS, READ_MS);
         if (urls.isEmpty()) throw new IOException("跨平台无可用地址");
         return urls;
     }
 
-    private List<Candidate> rank(Song song) throws Exception {
+    /**
+     * Trial rung: the same search, a wider per-hop window, and no duration gate beyond the
+     * title/artist one. This is the step that actually produces sound for a track whose strict
+     * stream the API will not mint.
+     */
+    @Override
+    public List<String> trialCandidates(Song song) throws Exception {
+        List<Candidate> matches = rank(song, TRIAL_CONNECT_MS, TRIAL_READ_MS);
+        List<String> urls = resolveUrls(matches, FALLBACK_CANDIDATES, true,
+                TRIAL_CONNECT_MS, TRIAL_READ_MS);
+        if (!urls.isEmpty()) Log.i(TAG, "trial produced " + urls.size() + " url(s)");
+        return urls;
+    }
+
+    private List<Candidate> rank(Song song, int connectMs, int readMs) throws Exception {
         String query = (song.title + " " + SongMatch.mainArtist(song.artist)).trim();
         String searchUrl = API + "?types=search&source=netease&name=" + Http.encode(query)
                 + "&count=10&pages=1";
         Http.Response search = Http.request(searchUrl, REFERER, true,
-                3500, 4500, 512 * 1024);
+                connectMs, readMs, 512 * 1024);
         if (!search.isOk()) throw new IOException("搜索 HTTP " + search.code);
         org.json.JSONArray array = new org.json.JSONArray(search.body);
 
@@ -106,13 +143,14 @@ public class GdStudioMatchSource extends MusicSource {
         return matches;
     }
 
-    private List<String> resolveUrls(List<Candidate> matches, int limit, boolean fallback) {
+    private List<String> resolveUrls(List<Candidate> matches, int limit, boolean fallback,
+                                     int connectMs, int readMs) {
         List<String> urls = new ArrayList<>();
         List<String> seen = new ArrayList<>();
         for (Candidate candidate : matches) {
             if (urls.size() >= limit || candidate.id.isEmpty()) break;
             try {
-                String url = urlFor(candidate.id);
+                String url = urlFor(candidate.id, connectMs, readMs);
                 if (url.isEmpty() || seen.contains(url)) continue;
                 seen.add(url);
                 Log.i(TAG, (fallback ? "fallback candidate " : "candidate ") + candidate.id
@@ -125,10 +163,10 @@ public class GdStudioMatchSource extends MusicSource {
         return urls;
     }
 
-    private String urlFor(String id) throws Exception {
+    private String urlFor(String id, int connectMs, int readMs) throws Exception {
         String urlApi = API + "?types=url&source=netease&id=" + Http.encode(id);
         Http.Response result = Http.request(urlApi, REFERER, true,
-                3500, 4500, 256 * 1024);
+                connectMs, readMs, 256 * 1024);
         if (!result.isOk()) throw new IOException("取链 HTTP " + result.code);
         String body = result.body.trim();
         if (body.isEmpty()) throw new IOException("完整版地址为空");

@@ -48,7 +48,7 @@ final class NeteaseSearch {
                 + "&type=1&offset=0&limit=" + PAGE_SIZE;
         try {
             String cookie = context == null ? "" : CookieStore.cookie(context, CookieStore.NETEASE);
-            JSONObject root = new JSONObject(Http.getJson(url, REFERER, cookie, 3500, 4500));
+            JSONObject root = new JSONObject(Http.getJson(url, REFERER, cookie, 1600, 2400));
             if (root.optInt("code", -1) != 200) return result;
             JSONObject body = root.optJSONObject("result");
             JSONArray songs = body == null ? null : body.optJSONArray("songs");

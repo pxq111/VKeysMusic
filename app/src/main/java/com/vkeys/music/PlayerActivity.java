@@ -590,9 +590,38 @@ public class PlayerActivity extends Activity {
                 .show();
     }
 
+    /**
+     * Shown when a song came back with no playable stream at all: the negative cache says so, or
+     * the pool really was exhausted. Offers the one action that dismisses every automatic
+     * short-circuit, which is the only useful thing a user can do at that point.
+     */
+    private void showNoSourceRetry() {
+        if (isFinishing() || isDestroyed()) return;
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("没有可用的音源")
+                .setMessage("这首歌在全网音源里暂时都找不到可播放的版本。\n\n"
+                        + "可以点「强制重试」清空缓存重新查找一次。")
+                .setNegativeButton("知道了", null)
+                .setPositiveButton("强制重试", (dialog, which) -> forceRetryCurrentSong())
+                .show();
+    }
+
     // ---------------------------------------------------------------------------------
     // State
     // ---------------------------------------------------------------------------------
+
+    /**
+     * "强制重试": the one command that outranks every automatic decision the router makes.
+     *
+     * <p>It exists because of the negative-result cache. When a song is cached as "no source",
+     * the next tap answers instantly with that verdict; this button is how the user says "I do
+     * not believe you, try again", so it clears the cache, the dead-link memory and the platform
+     * breakers before walking the pool once more.</p>
+     */
+    private void forceRetryCurrentSong() {
+        toast("正在强制重试：清空缓存、重置熔断…");
+        PlaybackLauncher.sendAction(this, PlaybackService.ACTION_FORCE_RETRY);
+    }
 
     private void handleState(Intent state) {
         String title = state.getStringExtra(PlaybackService.EXTRA_TITLE);
@@ -746,6 +775,16 @@ public class PlayerActivity extends Activity {
         if (!error.isEmpty()) {
             if (!error.equals(handledError) && !loading) {
                 handledError = error;
+                // The negative cache answered instead of the pool. An automatic retry would just
+                // hit the same cached verdict again (and, after the launcher's budget, still fail),
+                // so this one state is handled here: tell the user plainly and offer the explicit
+                // "强制重试" override.
+                if (error.contains("暂无可用音源")) {
+                    PlaybackLauncher.onPlaybackStarted(currentSong);
+                    toast(error);
+                    showNoSourceRetry();
+                    return;
+                }
                 PlaybackLauncher.onPlaybackFailed(this, activeQueue, queueIndex, error);
             }
             return;

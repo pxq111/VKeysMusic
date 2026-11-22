@@ -89,10 +89,23 @@ public final class SourceHealth {
     }
 
     /**
-     * Counts one failed resolution for a platform. When the threshold is reached the breaker
-     * opens for {@link #COOLDOWN_MS}.
+     * Counts one <b>platform-fault</b> failure for a source and opens the breaker when the
+     * threshold is reached.
+     *
+     * <p>Call this only when {@link FailureKind#isPlatformFault} says the trouble was transport
+     * level. "I searched your catalogue and this song is not in it" is a healthy answer and must
+     * never reach here: two unlucky songs in a row would otherwise mute a perfectly good source
+     * for two minutes.</p>
      */
     static void recordFailure(String sourceId) {
+        recordFailure(sourceId, "fault");
+    }
+
+    /**
+     * @param detail short tag for the log; kept explicit so a misclassification is visible in
+     *               logcat instead of silently counting a no-match as a fault
+     */
+    static void recordFailure(String sourceId, String detail) {
         if (sourceId == null || sourceId.isEmpty()) return;
         Breaker breaker = BREAKERS.computeIfAbsent(sourceId, k -> new Breaker());
         long now = System.currentTimeMillis();
@@ -105,12 +118,24 @@ public final class SourceHealth {
             breaker.openUntilMs = now + COOLDOWN_MS;
             breaker.trips++;
             Log.w(TAG, "breaker OPEN for " + sourceId + " after "
-                    + breaker.consecutiveFailures + " failures, cooldown "
+                    + breaker.consecutiveFailures + " platform faults (" + detail + "), cooldown "
                     + (COOLDOWN_MS / 1000) + "s (trip #" + breaker.trips + ")");
         } else {
-            Log.i(TAG, "failure " + breaker.consecutiveFailures + "/" + FAILURES_TO_TRIP
-                    + " for " + sourceId);
+            Log.i(TAG, "platform fault " + breaker.consecutiveFailures + "/" + FAILURES_TO_TRIP
+                    + " for " + sourceId + " (" + detail + ")");
         }
+    }
+
+    /**
+     * A source answered correctly but had nothing for this song. Explicitly <b>not</b> a failure:
+     * it is recorded for the log only, and the breaker is left alone.
+     */
+    static void recordNoMatch(String sourceId, String detail) {
+        if (sourceId == null || sourceId.isEmpty()) return;
+        Breaker breaker = BREAKERS.get(sourceId);
+        int faults = breaker == null ? 0 : breaker.consecutiveFailures;
+        Log.i(TAG, "no-match for " + sourceId + " (" + detail + "), breaker untouched"
+                + (faults > 0 ? " at " + faults + "/" + FAILURES_TO_TRIP : ""));
     }
 
     /** Any answer at all proves the platform is reachable; the breaker closes immediately. */

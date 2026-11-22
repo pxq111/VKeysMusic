@@ -73,7 +73,7 @@ public class KugouMusicSource extends MusicSource {
         String keyword = (song.title + " " + SongMatch.mainArtist(song.artist)).trim();
         String url = SEARCH + "?format=json&page=1&pagesize=20&keyword=" + Http.encode(keyword);
         try {
-            Http.Response response = Http.request(url, REFERER, true, 3000, 4000,
+            Http.Response response = Http.request(url, REFERER, true, 1600, 2400,
                     512 * 1024, null);
             if (!response.isOk()) return result;
             JSONObject root = new JSONObject(response.body);
@@ -117,7 +117,7 @@ public class KugouMusicSource extends MusicSource {
         try {
             java.util.Map<String, String> headers = new java.util.HashMap<>();
             headers.put("User-Agent", MOBILE_UA);
-            Http.Response response = Http.request(url, REFERER, true, 2500, 3000,
+            Http.Response response = Http.request(url, REFERER, true, 2000, 2600,
                     256 * 1024, headers);
             if (!response.isOk()) return "";
             JSONObject root = new JSONObject(response.body);
