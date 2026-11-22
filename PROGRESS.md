@@ -1,8 +1,37 @@
 # VKeys Music 2.0 — 项目交接文档
 
+> **2026-11-22 更新（最新一次会话）**
+> 当前版本：**3.4.1** / versionCode 20，已编译并安装到手机（ADUNUT6611004304）
+> **项目已接入 Git**：`git log` 看到 `5263491`（乱码抢救）→ `eb60811`（3.4.1 UI 精装修）
+>
+> ### 本次会话做了什么
+>
+> 1. **修复 GBK 乱码事故**：`PlaybackService.java` 实际损坏 **62 行**（桌面文档原写 41 行，偏少），
+>    已全部恢复，残留检查为 0。恢复依据是**污染前**的 `E:\app-debug.apk`（11-21）里的 dex 字符串表。
+>    ⚠ 教训：`app\build\intermediates` 里 12:20 那份 `.class`/`.dex` 是污染**之后**编译的，
+>    里面同样是乱码，**不能当基准**；而且重新编译会覆盖 `project_dex_archive`，动手前先备份。
+> 2. **3.4.1 界面精装修**：
+>    - `LyricsOverlay.java`：全透明背景 + `usableArea()` 统一窗口原点与拖拽边界（修触控偏移）
+>      + `getRawX/Y` 绝对位移跟手拖动 + 保留描边/阴影
+>    - `PlaybackService.java`：`MediaStyle` 必须写成 `androidx.media.app.NotificationCompat.MediaStyle`
+>      （`androidx.core` 没有这个内部类，写错就是编译失败）
+>    - `AndroidManifest.xml`：注册 `MediaButtonReceiver`，耳机/蓝牙键有归属
+>    - `Curated.java` / `MainActivity.java` / `HomeFeedAdapter.java`：24 位歌手 mid 全部重查
+>      （原先 19/24 是编造的，404）；写真打包进 `res/drawable-nodpi`；`Tile` 新增 `coverRes`
+>    - `HomeFeedAdapter.java`：`ARTIST_COLUMNS = 3`，歌手页 3 列铺满
+>    - `AboutActivity.java` / `activity_about.xml`：更新日志改折叠面板（一句话 + 点击展开）
+>
+> ### 三条纪律（新增）
+>
+> - **改 `.java` 只用 `edit` / `write` 工具**，绝不用 `Set-Content` / `Out-File`
+> - **每次改完就 `git commit`**
+> - 重命名 `res/drawable-nodpi/artist_*.jpg` 时，必须同步 `Curated.portraitResFor()` 的映射
+
+---
+
 > 最后更新：2026-11-15（多源重构 + 2 秒时长强校验 + B站 代理）
 > 项目路径：`C:\Users\user\Documents\deepseek-harness\default-workspace\VKeysMusic`
-> 当前版本：`2.0.0` / versionCode 2
+> 旧版本记录：`2.0.0` / versionCode 2
 > 最新 APK：`VKeysMusic\app-debug.apk`（同时存在 `app\build\outputs\apk\debug\app-debug.apk`）
 > 真机：Honor SER-AN00，Android 16 / API 36
 
