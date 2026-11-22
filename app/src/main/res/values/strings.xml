@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">VKeys 音乐</string>
+    <string name="search_hint">搜索歌名、歌手，例如：晴天</string>
+    <string name="desktop_lyrics">桌面歌词</string>
+    <string name="play_mode">播放模式</string>
+    <string name="queue">播放队列</string>
+    <string name="queue_title">播放队列</string>
+    <string name="queue_empty">队列里还没有歌曲</string>
+    <string name="close">关闭</string>
+</resources>

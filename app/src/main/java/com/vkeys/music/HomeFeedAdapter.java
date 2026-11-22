@@ -1,0 +1,542 @@
+package com.vkeys.music;
+
+import android.content.Context;
+import android.graphics.Typeface;
+import android.view.LayoutInflater;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewGroup.LayoutParams;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageButton;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import androidx.annotation.NonNull;
+import androidx.recyclerview.widget.RecyclerView;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Home feed with three item types:
+ *
+ * <ul>
+ *   <li>{@link Type#BANNER_RAIL} - one row hosting a horizontally scrolling rail of large
+ *       rounded cards (daily mix, charts, saved playlists).</li>
+ *   <li>{@link Type#SECTION} - a bold group title with an optional action.</li>
+ *   <li>{@link Type#SONG} - a list row: cover, title, artist, favourite heart.</li>
+ * </ul>
+ *
+ * <p>Keeping the rail inside one item (rather than nesting a RecyclerView) avoids the nested
+ * scrolling problems entirely and lets the whole page scroll as a single column.</p>
+ */
+final class HomeFeedAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
+
+    enum Type { BANNER_RAIL, SECTION, SONG, GRID, AI_CARD }
+
+    /** Columns used by a grid row: genres are short chips and look wrong at two per row. */
+    private static final int GRID_COLUMNS = 2;
+    private static final int GENRE_COLUMNS = 3;
+
+    /**
+     * The AI entry card shown at the top of the 推荐 feed. It summarises the last generated list
+     * and opens the AI page; tapping it when no key is set still opens that page, which explains
+     * where to put one.
+     */
+    static final class AiCard {
+        final String title;
+        final String subtitle;
+        final String meta;
+        final boolean configured;
+
+        AiCard(String title, String subtitle, String meta, boolean configured) {
+            this.title = title == null ? "" : title;
+            this.subtitle = subtitle == null ? "" : subtitle;
+            this.meta = meta == null ? "" : meta;
+            this.configured = configured;
+        }
+    }
+
+    /** One tile in a two-column grid group (playlists, artists, genres). */
+    static final class Tile {
+        final String title;
+        final String subtitle;
+        final String cover;
+        /** Playlist id for playlist tiles, artist name for artist tiles, genre for genre tiles. */
+        final String key;
+        /** What a tap should do; see {@link Listener#onTileClick}. */
+        final String kind;
+        /**
+         * Icon glyph drawn on the artwork block when the tile has no picture (or while it loads):
+         * playlists get a note, genres their own instrument, artists the initial badge below.
+         */
+        final int glyph;
+
+        Tile(String title, String subtitle, String cover, String key, String kind) {
+            this(title, subtitle, cover, key, kind, ArtworkPlaceholder.GLYPH_NOTE);
+        }
+
+        Tile(String title, String subtitle, String cover, String key, String kind, int glyph) {
+            this.title = title == null ? "" : title;
+            this.subtitle = subtitle == null ? "" : subtitle;
+            this.cover = cover == null ? "" : cover;
+            this.key = key == null ? "" : key;
+            this.kind = kind == null ? "" : kind;
+            this.glyph = glyph;
+        }
+
+        static final String KIND_PLAYLIST = "playlist";
+        static final String KIND_ARTIST = "artist";
+        static final String KIND_GENRE = "genre";
+        /** Local 最近播放 tile; {@code key} is the pseudo id the home screen maps to its page. */
+        static final String KIND_RECENT = "recent";
+        /** Curated scene tile; {@code key} is its index in {@link Curated#scenes()}. */
+        static final String KIND_SCENE = "scene";
+    }
+
+    /** One large card in the banner rail. */
+    static final class Banner {
+        final String title;
+        final String subtitle;
+        final String cover;
+        final List<Song> songs;
+        /** Base tint used when the card has no artwork. */
+        final int tintColor;
+        /**
+         * What tapping this card should do. A saved local playlist carries its store id so the
+         * card can open the playlist page instead of silently starting playback.
+         */
+        final String playlistId;
+        /** Discover-style action tag, e.g. "quick_search"; empty for ordinary cards. */
+        final String action;
+        /** Glyph drawn on the card when no artwork is available. */
+        final int glyph;
+
+        Banner(String title, String subtitle, String cover, List<Song> songs, int tintColor) {
+            this(title, subtitle, cover, songs, tintColor, "", "", ArtworkPlaceholder.GLYPH_NOTE);
+        }
+
+        Banner(String title, String subtitle, String cover, List<Song> songs, int tintColor,
+               String playlistId, String action) {
+            this(title, subtitle, cover, songs, tintColor, playlistId, action,
+                    ArtworkPlaceholder.GLYPH_NOTE);
+        }
+
+        Banner(String title, String subtitle, String cover, List<Song> songs, int tintColor,
+               String playlistId, String action, int glyph) {
+            this.title = title;
+            this.subtitle = subtitle;
+            this.cover = cover == null ? "" : cover;
+            this.songs = songs == null ? new ArrayList<>() : songs;
+            this.tintColor = tintColor;
+            this.playlistId = playlistId == null ? "" : playlistId;
+            this.action = action == null ? "" : action;
+            this.glyph = glyph;
+        }
+
+        boolean opensPlaylist() {
+            return !playlistId.isEmpty();
+        }
+    }
+
+    /** A row in a list group. */
+    static final class Item {
+        final Type type;
+        final String title;
+        final String subtitle;
+        final String tag;
+        final String cover;
+        final Song song;
+        final List<Banner> banners;
+        /** Saved-playlist id this row belongs to, so tapping it can open the playlist page. */
+        final String playlistId;
+        /** Tiles for a {@link Type#GRID} row. */
+        final List<Tile> tiles;
+        /** Payload for a {@link Type#AI_CARD} row. */
+        final AiCard aiCard;
+
+        private Item(Type type, String title, String subtitle, String tag, String cover,
+                     Song song, List<Banner> banners) {
+            this(type, title, subtitle, tag, cover, song, banners, "", null, null);
+        }
+
+        private Item(Type type, String title, String subtitle, String tag, String cover,
+                     Song song, List<Banner> banners, String playlistId) {
+            this(type, title, subtitle, tag, cover, song, banners, playlistId, null, null);
+        }
+
+        private Item(Type type, String title, String subtitle, String tag, String cover,
+                     Song song, List<Banner> banners, String playlistId, List<Tile> tiles) {
+            this(type, title, subtitle, tag, cover, song, banners, playlistId, tiles, null);
+        }
+
+        private Item(Type type, String title, String subtitle, String tag, String cover,
+                     Song song, List<Banner> banners, String playlistId, List<Tile> tiles,
+                     AiCard aiCard) {
+            this.type = type;
+            this.title = title;
+            this.subtitle = subtitle;
+            this.tag = tag;
+            this.cover = cover;
+            this.song = song;
+            this.banners = banners;
+            this.playlistId = playlistId == null ? "" : playlistId;
+            this.tiles = tiles == null ? new ArrayList<>() : tiles;
+            this.aiCard = aiCard;
+        }
+
+        static Item aiCard(AiCard value) {
+            return new Item(Type.AI_CARD, "", "", "", "", null, null, "", null, value);
+        }
+
+        static Item banners(List<Banner> value) {
+            return new Item(Type.BANNER_RAIL, "", "", "", "", null, value);
+        }
+
+        static Item section(String title, String action) {
+            return new Item(Type.SECTION, title, action, "", "", null, null);
+        }
+
+        static Item grid(List<Tile> value) {
+            return new Item(Type.GRID, "", "", "", "", null, null, "", value);
+        }
+
+        static Item song(Song song, String tag) {
+            return new Item(Type.SONG, "", "", tag == null ? "" : tag, "", song, null);
+        }
+
+        /** Song row that also remembers which saved playlist it came from. */
+        static Item songInList(Song song, String tag, String playlistId) {
+            return new Item(Type.SONG, "", "", tag == null ? "" : tag, "", song, null,
+                    playlistId);
+        }
+    }
+
+    interface Listener {
+        void onBannerClick(Banner banner);
+
+        void onSectionAction(String title);
+
+        void onSongClick(Item item);
+
+        void onSongFavorite(Item item, ImageButton button);
+
+        void onTileClick(Tile tile);
+
+        /** The AI entry card was tapped. */
+        void onAiCardClick();
+    }
+
+    private final List<Item> items = new ArrayList<>();
+    private final Listener listener;
+
+    HomeFeedAdapter(Listener listener) {
+        this.listener = listener;
+    }
+
+    /** Replaces the whole feed; a cheap full rebuild is fine for a hand-assembled page. */
+    void submit(List<Item> next) {
+        items.clear();
+        if (next != null) items.addAll(next);
+        notifyDataSetChanged();
+    }
+
+    @Override
+    public int getItemViewType(int position) {
+        return items.get(position).type.ordinal();
+    }
+
+    @NonNull
+    @Override
+    public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+        LayoutInflater inflater = LayoutInflater.from(parent.getContext());
+        switch (Type.values()[viewType]) {
+            case BANNER_RAIL: {
+                // A rail needs to bleed to the screen edge, so it is wrapped here instead of
+                // being constrained inside a padded container.
+                HorizontalScrollView scroll = new HorizontalScrollView(parent.getContext());
+                scroll.setLayoutParams(new RecyclerView.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
+                LinearLayout rail = new LinearLayout(parent.getContext());
+                rail.setOrientation(LinearLayout.HORIZONTAL);
+                rail.setPadding(0, dp(parent.getContext(), 4), 0, dp(parent.getContext(), 4));
+                scroll.addView(rail, new HorizontalScrollView.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
+                scroll.setClipToPadding(false);
+                scroll.setHorizontalScrollBarEnabled(false);
+                scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+                return new Holder(scroll, rail);
+            }
+            case SECTION:
+                return new Holder(inflater.inflate(R.layout.item_home_section, parent, false), null);
+            case GRID: {
+                // Two columns built from vertical LinearLayouts: keeps the feed a single
+                // scrolling column (no nested RecyclerView, no nested-scroll conflicts) while
+                // staying trivial to measure.
+                return new Holder(new LinearLayout(parent.getContext()), null);
+            }
+            case SONG:
+                return new Holder(inflater.inflate(R.layout.item_home_song, parent, false), null);
+            case AI_CARD:
+                return new Holder(inflater.inflate(R.layout.item_ai_card, parent, false), null);
+            default:
+                return new Holder(inflater.inflate(R.layout.item_home_song, parent, false), null);
+        }
+    }
+
+        @Override
+        public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
+        Holder h = (Holder) holder;
+        Item item = items.get(position);
+        // Song rows are floating cards: they need a vertical gap for the shadow to read.
+        if (item.type == Type.SONG) {
+            ViewGroup.MarginLayoutParams lp =
+                    (ViewGroup.MarginLayoutParams) h.itemView.getLayoutParams();
+            int gap = dp(h.itemView.getContext(), 7);
+            if (lp.topMargin != gap || lp.bottomMargin != gap) {
+                lp.topMargin = gap;
+                lp.bottomMargin = gap;
+                h.itemView.setLayoutParams(lp);
+            }
+        }
+        switch (item.type) {
+            case BANNER_RAIL:
+                bindRail(h, item);
+                break;
+            case SECTION: {
+                TextView title = h.itemView.findViewById(R.id.sectionTitle);
+                TextView action = h.itemView.findViewById(R.id.sectionAction);
+                title.setText(item.title);
+                if (item.subtitle == null || item.subtitle.isEmpty()) {
+                    action.setVisibility(View.GONE);
+                } else {
+                    action.setVisibility(View.VISIBLE);
+                    action.setText(item.subtitle);
+                    action.setOnClickListener(v -> listener.onSectionAction(item.title));
+                }
+                break;
+            }
+            case SONG:
+            default:
+                bindSong(h, item);
+                break;
+            case GRID:
+                bindGrid(h, item);
+                break;
+            case AI_CARD:
+                bindAiCard(h, item);
+                break;
+        }
+    }
+
+    /** The AI entry card: locally drawn cover mark, provider label, and the last list's gist. */
+    private void bindAiCard(Holder h, Item item) {
+        AiCard card = item.aiCard;
+        if (card == null) return;
+        Context context = h.itemView.getContext();
+        TextView title = h.itemView.findViewById(R.id.aiCardTitle);
+        TextView subtitle = h.itemView.findViewById(R.id.aiCardSubtitle);
+        TextView meta = h.itemView.findViewById(R.id.aiCardMeta);
+        ImageView icon = h.itemView.findViewById(R.id.aiCardIcon);
+        title.setText(card.title);
+        subtitle.setText(card.subtitle);
+        if (card.meta.isEmpty()) {
+            meta.setVisibility(View.GONE);
+        } else {
+            meta.setVisibility(View.VISIBLE);
+            meta.setText(card.meta);
+        }
+        if (icon != null && icon.getDrawable() == null) {
+            icon.setImageBitmap(ArtworkPlaceholder.aiCover(dp(context, 64)));
+        }
+        title.setTextColor(context.getColor(card.configured
+                ? R.color.text_primary : R.color.text_secondary));
+        h.itemView.setOnClickListener(v -> listener.onAiCardClick());
+    }
+
+    /**
+     * Fills a grid row: tiles flow left-to-right and wrap to a new row, so a short list never
+     * leaves a ragged single column on the left (the bug that crushed every genre chip).
+     *
+     * <p>Genre chips use three columns because they carry only a label; artwork tiles keep two
+     * so the covers stay large enough to identify.</p>
+     */
+    private void bindGrid(Holder h, Item item) {
+        LinearLayout column = (LinearLayout) h.itemView;
+        if (column == null) return;
+        column.removeAllViews();
+        column.setOrientation(LinearLayout.VERTICAL);
+
+            boolean genre = !item.tiles.isEmpty()
+                    && Tile.KIND_GENRE.equals(item.tiles.get(0).kind);
+            boolean artistGrid = !item.tiles.isEmpty()
+                    && Tile.KIND_ARTIST.equals(item.tiles.get(0).kind);
+            int columns = genre ? GENRE_COLUMNS : GRID_COLUMNS;
+            int gutter = dp(column.getContext(), genre ? 4 : 5);
+            column.setPadding(gutter * 2, gutter, gutter * 2, gutter);
+            int tileHeight = dp(column.getContext(), genre ? 96 : (artistGrid ? 132 : 128));
+            LayoutInflater inflater = LayoutInflater.from(column.getContext());
+
+        LinearLayout row = null;
+        int inRow = 0;
+        for (int i = 0; i < item.tiles.size(); i++) {
+            final Tile tile = item.tiles.get(i);
+            if (inRow == 0) {
+                row = new LinearLayout(column.getContext());
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                column.addView(row, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
+            }
+            View card = inflater.inflate(R.layout.item_home_tile, row, false);
+            CoverImageView cover = card.findViewById(R.id.tileCover);
+            TextView title = card.findViewById(R.id.tileTitle);
+            TextView subtitle = card.findViewById(R.id.tileSubtitle);
+            title.setText(tile.title);
+            subtitle.setText(tile.subtitle);
+            subtitle.setVisibility(tile.subtitle.isEmpty() ? View.GONE : View.VISIBLE);
+            boolean artist = Tile.KIND_ARTIST.equals(tile.kind);
+            // The tile layout is recycled, so every binding must reset what the previous tile
+            // changed (glyph placeholders are cheap, per-type geometry is not).
+            cover.setCircularPlaceholder(false);
+            cover.setPadding(0, 0, 0, 0);
+            title.setGravity(android.view.Gravity.START);
+            title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13);
+            LayoutParams coverParams = (LayoutParams) cover.getLayoutParams();
+            if (coverParams != null) {
+                coverParams.height = tileHeight;
+                cover.setLayoutParams(coverParams);
+            }
+            if (genre) {
+                // Genre tiles get a tinted glyph block plus the label: ten identical text
+                // capsules read as a placeholder, an icon per genre reads as content.
+                cover.setVisibility(View.VISIBLE);
+                cover.setCornerRadiusDp(14);
+                cover.setImageDrawable(null);
+                cover.setPlaceholder(tile.title, tile.glyph);
+                title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14);
+                title.setGravity(android.view.Gravity.CENTER);
+                title.setPadding(0, dp(column.getContext(), 10), 0, 0);
+                subtitle.setVisibility(View.GONE);
+            } else if (artist) {
+                // Artist portraits are square tiles; the placeholder is an initial badge, so a
+                // singer without a portrait still gets a distinct colour and letter.
+                cover.setVisibility(View.VISIBLE);
+                cover.setCircularPlaceholder(true);
+                cover.setCornerRadiusDp(46);
+                cover.setPlaceholder(tile.title, tile.glyph);
+                ImageLoader.load(tile.cover, cover);
+            } else {
+                // Playlist tiles: artwork (or its gradient note badge) over the name and count.
+                cover.setVisibility(View.VISIBLE);
+                cover.setCornerRadiusDp(14);
+                cover.setPlaceholder(tile.title, tile.glyph);
+                ImageLoader.load(tile.cover, cover);
+            }
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            lp.setMargins(gutter, gutter, gutter, gutter);
+            card.setOnClickListener(v -> listener.onTileClick(tile));
+            row.addView(card, lp);
+            inRow++;
+            if (inRow == columns) inRow = 0;
+        }
+        // Pad the last row so its cells keep the same width as every other row.
+        if (row != null && inRow != 0) {
+            for (int pad = inRow; pad < columns; pad++) {
+                View spacer = new View(column.getContext());
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                lp.setMargins(gutter, gutter, gutter, gutter);
+                row.addView(spacer, lp);
+            }
+        }
+    }
+    private void bindRail(Holder h, Item item) {
+        LinearLayout rail = h.rail;
+        rail.removeAllViews();
+        // 16dp lead-in and trailing gap so the first card aligns with the page padding.
+        rail.setPadding(dp(h.itemView.getContext(), 16), dp(h.itemView.getContext(), 4),
+                dp(h.itemView.getContext(), 8), dp(h.itemView.getContext(), 4));
+        LayoutInflater inflater = LayoutInflater.from(h.itemView.getContext());
+        for (Banner banner : item.banners) {
+            View card = inflater.inflate(R.layout.item_home_banner, rail, false);
+            TextView title = card.findViewById(R.id.bannerTitle);
+            TextView subtitle = card.findViewById(R.id.bannerSubtitle);
+            CoverImageView cover = card.findViewById(R.id.bannerCover);
+            title.setText(banner.title);
+            subtitle.setText(banner.subtitle);
+            subtitle.setVisibility(banner.subtitle.isEmpty() ? View.GONE : View.VISIBLE);
+            // Every card owns a designed fallback, so a chart without artwork is still a card.
+            cover.setCornerRadiusDp(16);
+            cover.setPlaceholder(banner.title, banner.glyph);
+            if (banner.cover.isEmpty()) {
+                cover.setImageDrawable(null);
+            } else {
+                ImageLoader.load(banner.cover, cover);
+            }
+            card.setBackgroundColor(banner.tintColor);
+            card.setOnClickListener(v -> listener.onBannerClick(banner));
+            rail.addView(card);
+        }
+    }
+
+    private void bindSong(Holder h, Item item) {
+        Song song = item.song;
+        if (song == null) return;
+        CoverImageView cover = h.itemView.findViewById(R.id.rowCover);
+        TextView title = h.itemView.findViewById(R.id.rowTitle);
+        TextView artist = h.itemView.findViewById(R.id.rowArtist);
+        TextView tag = h.itemView.findViewById(R.id.rowTag);
+        ImageButton favorite = h.itemView.findViewById(R.id.rowFavorite);
+
+        title.setText(song.title);
+        // An AI pick may carry the model's one-line reason; it replaces the plain artist line so
+        // the row explains itself instead of repeating a name the user never searched for.
+        String reason = AiRecommender.AI_REASONS.get(song.title + "|" + song.artist);
+        if (reason != null && !reason.isEmpty()) {
+            artist.setText("「" + reason + "」 · " + song.artist);
+        } else {
+            artist.setText(song.artist);
+        }
+        if (item.tag == null || item.tag.isEmpty()) {
+            tag.setVisibility(View.GONE);
+        } else {
+            tag.setVisibility(View.VISIBLE);
+            tag.setText(item.tag);
+        }
+        ImageLoader.load(song.cover, cover);
+        cover.setCornerRadiusDp(12);
+        // Album art missing: a stable per-title gradient with the note mark, never a hole.
+        cover.setPlaceholder(song.title, ArtworkPlaceholder.GLYPH_NOTE);
+
+        boolean fav = Favorites.isFavorite(h.itemView.getContext(), song);
+        favorite.setImageResource(fav ? R.drawable.ic_heart_fill : R.drawable.ic_heart_outline);
+        favorite.setColorFilter(h.itemView.getContext().getColor(
+                fav ? R.color.accent : R.color.text_muted));
+
+        h.itemView.setOnClickListener(v -> listener.onSongClick(item));
+        favorite.setOnClickListener(v -> listener.onSongFavorite(item, favorite));
+    }
+
+    @Override
+    public int getItemCount() {
+        return items.size();
+    }
+
+    private static int dp(Context context, int value) {
+        return Math.round(value * context.getResources().getDisplayMetrics().density);
+    }
+
+    private static final class Holder extends RecyclerView.ViewHolder {
+        final LinearLayout rail;
+
+        Holder(View itemView, LinearLayout rail) {
+            super(itemView);
+            this.rail = rail;
+        }
+    }
+}

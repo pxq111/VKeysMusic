@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Floating mini player: translucent rounded capsule.
+
+  Left: a circular artwork disc. Middle: a single marquee line for the title. Right: exactly
+  three compact icons - favourite, play/pause (no heavy disc), playlist menu. The verbose mode
+  chip that used to live here is gone; the mode is visible in the full player and its queue.
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="62dp"
+    android:background="@drawable/bg_mini_player"
+    android:clickable="true"
+    android:focusable="true"
+    android:foreground="?android:attr/selectableItemBackground"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingLeft="8dp"
+    android:paddingTop="8dp"
+    android:paddingRight="6dp"
+    android:paddingBottom="8dp">
+
+    <!-- Circular artwork. -->
+    <FrameLayout
+        android:layout_width="46dp"
+        android:layout_height="46dp">
+
+        <com.vkeys.music.CoverImageView
+            android:id="@+id/miniCover"
+            android:layout_width="46dp"
+            android:layout_height="46dp"
+            android:contentDescription="封面" />
+
+        <!-- Small playing indicator ring, shown only while audio is running. -->
+        <View
+            android:id="@+id/miniPlayingDot"
+            android:layout_width="10dp"
+            android:layout_height="10dp"
+            android:layout_gravity="bottom|right"
+            android:background="@drawable/bg_mini_playing_dot"
+            android:visibility="gone" />
+    </FrameLayout>
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginLeft="10dp"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/miniTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="marquee"
+            android:fontFamily="sans-serif-medium"
+            android:marqueeRepeatLimit="marquee_forever"
+            android:scrollHorizontally="true"
+            android:singleLine="true"
+            android:text="还没有播放歌曲"
+            android:textColor="@color/text_primary"
+            android:textSize="14sp" />
+
+        <TextView
+            android:id="@+id/miniArtist"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="搜索一首歌开始"
+            android:textColor="@color/text_muted"
+            android:textSize="11sp" />
+    </LinearLayout>
+
+    <ImageButton
+        android:id="@+id/miniFavorite"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:background="?android:attr/selectableItemBackgroundBorderless"
+        android:contentDescription="收藏"
+        android:padding="10dp"
+        android:src="@drawable/ic_heart_outline"
+        android:tint="@color/text_secondary" />
+
+    <ImageButton
+        android:id="@+id/miniPlay"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:background="?android:attr/selectableItemBackgroundBorderless"
+        android:contentDescription="播放或暂停"
+        android:padding="10dp"
+        android:src="@drawable/ic_play_white"
+        android:tint="@color/text_primary" />
+
+    <ImageButton
+        android:id="@+id/miniQueue"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:background="?android:attr/selectableItemBackgroundBorderless"
+        android:contentDescription="播放列表"
+        android:padding="10dp"
+        android:src="@drawable/ic_playlist_menu"
+        android:tint="@color/text_secondary" />
+</LinearLayout>

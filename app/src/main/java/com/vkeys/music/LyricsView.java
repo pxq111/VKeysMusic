@@ -1,0 +1,355 @@
+package com.vkeys.music;
+
+import android.animation.ValueAnimator;
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Typeface;
+import android.text.TextPaint;
+import android.text.TextUtils;
+import android.util.AttributeSet;
+import android.view.MotionEvent;
+import android.view.VelocityTracker;
+import android.view.View;
+import android.view.ViewConfiguration;
+import android.view.animation.DecelerateInterpolator;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+/**
+ * A lightweight lyric canvas: the active line stays centered while neighbouring lines
+ * slide vertically with an eased transition. No RecyclerView or third-party view needed.
+ *
+ * <p>Two modes:</p>
+ * <ul>
+ *   <li><b>Follow</b> (default): highlights and centers the line matching the playback position.</li>
+ *   <li><b>Manual</b> ({@link #setManualScroll(boolean)}): used when the audible stream is a
+ *       substituted version whose timeline does not match the original. Auto highlight and
+ *       auto centering stop, and the user can drag the text freely, because a time-based
+ *       highlight would just be wrong.</li>
+ * </ul>
+ */
+public class LyricsView extends View {
+    private final TextPaint paint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+    private final float density;
+    private List<LrcLine> lines = Collections.emptyList();
+    private int currentIndex = -1;
+    private float linePosition = 0f;
+    private ValueAnimator animator;
+    private String emptyTitle = "暂无歌词";
+    private String emptyHint = "播放歌曲后，歌词会自动出现在这里";
+
+    private boolean manualScroll = false;
+    private float scrollPosition = 0f;
+    private float downY;
+    private float lastY;
+    private float scrollVelocity;
+    private boolean dragging;
+    private VelocityTracker tracker;
+    private final int touchSlop;
+    private float lineHeight;
+    /** Compact rendering for the inline preview on the player page. */
+    private boolean compact = false;
+    /**
+     * User-selected lyric face (null = the platform sans-serif). Resolved once per view; the
+     * font switch recreates the lyric views, so there is no live-update path to maintain.
+     */
+    private Typeface baseTypeface = null;
+
+    /** Applies the user's lyric font. {@code null} restores the system sans-serif. */
+    public void setLyricTypeface(Typeface typeface) {
+        this.baseTypeface = typeface;
+        invalidate();
+    }
+
+    /** Sans-serif for the current weight, honouring the user-selected face when it has one. */
+    private Typeface typefaceFor(boolean bold) {
+        if (baseTypeface != null) {
+            // The bundled face ships a single weight; bold is synthesised by the platform.
+            return bold ? Typeface.create(baseTypeface, Typeface.BOLD) : baseTypeface;
+        }
+        return Typeface.create(Typeface.SANS_SERIF, bold ? Typeface.BOLD : Typeface.NORMAL);
+    }
+
+    public LyricsView(Context context) {
+        this(context, null);
+    }
+
+    public LyricsView(Context context, AttributeSet attrs) {
+        this(context, attrs, 0);
+    }
+
+    public LyricsView(Context context, AttributeSet attrs, int defStyleAttr) {
+        super(context, attrs, defStyleAttr);
+        density = getResources().getDisplayMetrics().density;
+        lineHeight = dp(46);
+        touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
+        paint.setTextAlign(Paint.Align.CENTER);
+        paint.setTypeface(typefaceFor(false));
+        setWillNotDraw(false);
+    }
+
+    /**
+     * Compact mode for the inline preview on the player page: tighter line height and smaller
+     * type, so three lines fit in the gap between metadata and transport without dominating it.
+     */
+    public void setCompact(boolean compact) {
+        this.compact = compact;
+        lineHeight = dp(compact ? 30 : 46);
+        requestLayout();
+        invalidate();
+    }
+
+    public void setLyrics(List<LrcLine> newLines) {
+        if (animator != null) {
+            animator.cancel();
+            animator = null;
+        }
+        lines = newLines == null ? Collections.<LrcLine>emptyList()
+                : Collections.unmodifiableList(new ArrayList<>(newLines));
+        currentIndex = -1;
+        linePosition = 0f;
+        scrollPosition = 0f;
+        invalidate();
+    }
+
+    public void setEmptyText(String title, String hint) {
+        emptyTitle = title == null ? "" : title;
+        emptyHint = hint == null ? "" : hint;
+        invalidate();
+    }
+
+    /** Switches between timeline-following and free manual scrolling. */
+    public void setManualScroll(boolean manual) {
+        if (manualScroll == manual) return;
+        manualScroll = manual;
+        if (animator != null) {
+            animator.cancel();
+            animator = null;
+        }
+        if (!manual) {
+            // Returning to follow mode: resume from the playback position on the next tick.
+            scrollPosition = linePosition;
+            currentIndex = -1;
+        }
+        invalidate();
+    }
+
+    public boolean isManualScroll() {
+        return manualScroll;
+    }
+
+    public void setPosition(int positionMs) {
+        if (lines.isEmpty()) return;
+        // In manual mode the timestamp is deliberately ignored: the audio belongs to a different
+        // timeline, so any highlight derived from it would point at the wrong line.
+        if (manualScroll) return;
+        int index = LrcParser.indexAt(lines, positionMs);
+        if (index == currentIndex) return;
+        currentIndex = index;
+        float target = index < 0 ? 0f : index;
+        if (index < 0) {
+            linePosition = 0f;
+            scrollPosition = 0f;
+            invalidate();
+            return;
+        }
+        if (!isAttachedToWindow()) {
+            linePosition = target;
+            scrollPosition = target;
+            invalidate();
+            return;
+        }
+        if (animator != null) animator.cancel();
+        animator = ValueAnimator.ofFloat(linePosition, target);
+        animator.setDuration(360L);
+        animator.setInterpolator(new DecelerateInterpolator(1.7f));
+        animator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+            @Override
+            public void onAnimationUpdate(ValueAnimator animation) {
+                linePosition = (float) animation.getAnimatedValue();
+                if (!manualScroll) scrollPosition = linePosition;
+                invalidate();
+            }
+        });
+        animator.start();
+    }
+
+    @Override
+    protected void onDraw(Canvas canvas) {
+        super.onDraw(canvas);
+        int width = getWidth();
+        int height = getHeight();
+        if (width <= 0 || height <= 0) return;
+
+        if (lines.isEmpty()) {
+            paint.setTypeface(typefaceFor(false));
+            paint.setTextSize(sp(compact ? 13 : 15));
+            paint.setColor(0xB3FFFFFF);
+            paint.setAlpha(255);
+            canvas.drawText(compact ? "暂无歌词" : emptyTitle, width / 2f, height / 2f - dp(4),
+                    paint);
+            if (!compact) {
+                paint.setTextSize(sp(11));
+                paint.setColor(0x80FFFFFF);
+                canvas.drawText(emptyHint, width / 2f, height / 2f + dp(20), paint);
+            }
+            return;
+        }
+
+        float centerY = height / 2f + dp(2);
+        float position = manualScroll ? scrollPosition : linePosition;
+        // The inline preview shows the active line plus one neighbour on each side.
+        int window = compact ? 1 : 3;
+        int start = Math.max(0, (int) Math.floor(position) - window);
+        int end = Math.min(lines.size() - 1, (int) Math.ceil(position) + window + 1);
+        float maxWidth = width - dp(compact ? 24 : 48);
+
+        for (int i = start; i <= end; i++) {
+            LrcLine line = lines.get(i);
+            if (line.text == null || line.text.trim().isEmpty()) continue;
+            // Manual mode shows a flat, neutral text: no active line, no accent highlight.
+            boolean active = !manualScroll && i == currentIndex;
+            float distance = Math.abs(i - position);
+            // Inactive lines must stay legible against the dark canvas: the previous 150/46
+            // ramp faded them into a watermark. This ramp bottoms out at a readable level.
+            int alpha = active ? 255 : (int) Math.max(140, 205 - distance * 32);
+            // A compact preview keeps neighbours quiet so the active line leads.
+            if (compact && !active) alpha = Math.min(alpha, 170);
+
+            paint.setTypeface(typefaceFor(active));
+
+            paint.setTextSize(sp(compact ? (active ? 15 : 12) : (active ? 21 : 15)));
+            if (manualScroll) {
+                paint.setColor(0xFFD9D4CE);
+            } else {
+                // Active: accent; inactive: a warm light grey that still reads at arm's length.
+                paint.setColor(active ? 0xFFFF6B35 : 0xFFBDB6AE);
+            }
+            paint.setAlpha(alpha);
+
+            CharSequence text = TextUtils.ellipsize(line.text, paint, maxWidth,
+                    TextUtils.TruncateAt.END);
+            float y = centerY + (i - position) * lineHeight;
+            Paint.FontMetrics fm = paint.getFontMetrics();
+            float baseline = y - (fm.ascent + fm.descent) / 2f;
+            canvas.drawText(text.toString(), width / 2f, baseline, paint);
+        }
+    }
+
+    @Override
+    public boolean onTouchEvent(MotionEvent event) {
+        // Touches are only consumed in manual mode; in follow mode the parent keeps scrolling.
+        if (!manualScroll || lines.isEmpty()) return super.onTouchEvent(event);
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                if (animator != null) {
+                    animator.cancel();
+                    animator = null;
+                }
+                downY = event.getY();
+                lastY = downY;
+                scrollVelocity = 0f;
+                dragging = false;
+                if (tracker == null) tracker = VelocityTracker.obtain();
+                tracker.clear();
+                tracker.addMovement(event);
+                return true;
+            case MotionEvent.ACTION_MOVE: {
+                if (tracker != null) tracker.addMovement(event);
+                float dy = event.getY() - downY;
+                if (!dragging && Math.abs(dy) > touchSlop) dragging = true;
+                if (dragging) {
+                    // Natural direction: dragging up reveals later lines.
+                    float deltaLines = (lastY - event.getY()) / lineHeight;
+                    scrollPosition = clampPosition(scrollPosition + deltaLines);
+                    lastY = event.getY();
+                    invalidate();
+                }
+                return true;
+            }
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL: {
+                if (tracker != null) {
+                    tracker.addMovement(event);
+                    tracker.computeCurrentVelocity(1000);
+                    scrollVelocity = tracker.getYVelocity();
+                    tracker.recycle();
+                    tracker = null;
+                }
+                float totalMove = Math.abs(event.getY() - downY);
+                if (dragging && Math.abs(scrollVelocity) > 400) {
+                    fling();
+                } else if (dragging) {
+                    snapToLine();
+                }
+                if (!dragging && totalMove <= touchSlop) performClick();
+                dragging = false;
+                return true;
+            }
+            default:
+                return super.onTouchEvent(event);
+        }
+    }
+
+    /** Eases the free-scrolled text to end on a line boundary. */
+    private void snapToLine() {
+        float target = clampPosition(Math.round(scrollPosition));
+        animateScrollTo(target);
+    }
+
+    private void fling() {
+        float lines = -(scrollVelocity / 1000f) / lineHeight * 6f;
+        float target = clampPosition(Math.round(scrollPosition + lines));
+        animateScrollTo(target);
+    }
+
+    private void animateScrollTo(final float target) {
+        if (animator != null) animator.cancel();
+        animator = ValueAnimator.ofFloat(scrollPosition, target);
+        animator.setDuration(280L);
+        animator.setInterpolator(new DecelerateInterpolator(1.5f));
+        animator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+            @Override
+            public void onAnimationUpdate(ValueAnimator animation) {
+                scrollPosition = (float) animation.getAnimatedValue();
+                invalidate();
+            }
+        });
+        animator.start();
+    }
+
+    private float clampPosition(float value) {
+        if (lines.isEmpty()) return 0f;
+        return Math.max(0f, Math.min(lines.size() - 1, value));
+    }
+
+    @Override
+    public boolean performClick() {
+        super.performClick();
+        return true;
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        if (animator != null) {
+            animator.cancel();
+            animator = null;
+        }
+        if (tracker != null) {
+            tracker.recycle();
+            tracker = null;
+        }
+        super.onDetachedFromWindow();
+    }
+
+    private float dp(float value) {
+        return value * density;
+    }
+
+    private float sp(float value) {
+        return value * getResources().getDisplayMetrics().scaledDensity;
+    }
+}

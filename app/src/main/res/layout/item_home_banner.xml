@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Banner tile: the large rounded card at the top of the feed.
+
+  Unlike the old "bare cover" card this one carries artwork, an overlaid title and a subtitle,
+  so a card is readable without decoding the picture.
+-->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="290dp"
+    android:layout_height="172dp"
+    android:layout_marginRight="12dp"
+    android:background="@drawable/bg_card_shadow"
+    android:clipToOutline="true"
+    android:elevation="1dp">
+
+    <com.vkeys.music.CoverImageView
+        android:id="@+id/bannerCover"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_margin="4dp"
+        android:contentDescription="推荐封面" />
+
+    <!-- Bottom scrim so light artwork still carries white text. -->
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="112dp"
+        android:layout_gravity="bottom"
+        android:background="@drawable/bg_banner_scrim" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:orientation="vertical"
+        android:paddingLeft="16dp"
+        android:paddingRight="16dp"
+        android:paddingBottom="14dp">
+
+        <TextView
+            android:id="@+id/bannerTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:fontFamily="sans-serif-medium"
+            android:maxLines="1"
+            android:text="每日推荐"
+            android:textColor="#FFFFFFFF"
+            android:textSize="17sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/bannerSubtitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="根据你的口味生成"
+            android:textColor="#CCFFFFFF"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <!-- Play affordance. -->
+    <ImageView
+        android:id="@+id/bannerPlay"
+        android:layout_width="38dp"
+        android:layout_height="38dp"
+        android:layout_gravity="top|right"
+        android:layout_marginTop="12dp"
+        android:layout_marginRight="12dp"
+        android:background="@drawable/bg_banner_play"
+        android:contentDescription="播放"
+        android:padding="10dp"
+        android:src="@drawable/ic_play_fill" />
+</FrameLayout>

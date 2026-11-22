@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Tiny round handle for the hairline seek bar: only the active colour reads at 10dp. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
+    <solid android:color="@color/accent" />
+    <size android:width="10dp" android:height="10dp" />
+</shape>

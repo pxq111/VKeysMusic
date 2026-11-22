@@ -1,0 +1,224 @@
+package com.vkeys.music;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Immutable-ish song metadata used across the UI, the service and the API layer.
+ * It deliberately contains no Android types so it can also be exercised by plain Java tests.
+ */
+public class Song {
+    public final String id;
+    public final String mid;
+    public final String title;
+    public final String artist;
+    public final String album;
+    public final String cover;
+    public final String pay;
+    public final int durationSec;
+
+    public Song(String id, String mid, String title, String artist, String album,
+                String cover, String pay, int durationSec) {
+        this.id = safe(id);
+        this.mid = safe(mid);
+        this.title = safe(title);
+        this.artist = safe(artist);
+        this.album = safe(album);
+        this.cover = safe(cover);
+        this.pay = safe(pay);
+        this.durationSec = Math.max(0, durationSec);
+    }
+
+    public boolean hasMid() {
+        return !mid.isEmpty();
+    }
+
+    public String durationLabel() {
+        if (durationSec <= 0) return "--:--";
+        int m = durationSec / 60;
+        int s = durationSec % 60;
+        if (m >= 60) {
+            int h = m / 60;
+            m = m % 60;
+            return String.format(java.util.Locale.US, "%d:%02d:%02d", h, m, s);
+        }
+        return String.format(java.util.Locale.US, "%02d:%02d", m, s);
+    }
+
+    public String metaLine() {
+        StringBuilder sb = new StringBuilder();
+        if (!artist.isEmpty()) sb.append(artist);
+        if (!album.isEmpty()) {
+            if (sb.length() > 0) sb.append("  ·  ");
+            sb.append(album);
+        }
+        if (sb.length() == 0) sb.append("未知歌手");
+        return sb.toString();
+    }
+
+    public String badgeLine() {
+        List<String> bits = new ArrayList<>();
+        if (!pay.isEmpty()) bits.add(pay);
+        if (durationSec > 0) bits.add(durationLabel());
+        if (bits.isEmpty()) bits.add("QQ 音乐");
+        return String.join("  ·  ", bits);
+    }
+
+    public static Song fromVKeys(JSONObject o) {
+        if (o == null) return null;
+        String mid = str(o, "mid");
+        if (mid.isEmpty()) mid = str(o, "songmid");
+        String title = str(o, "song");
+        if (title.isEmpty()) title = str(o, "title");
+        String artist = str(o, "singer");
+        if (artist.isEmpty()) artist = joinSingers(o.optJSONArray("singer_list"));
+        String album = str(o, "album");
+        if (album.isEmpty()) album = str(o, "albumname");
+        String cover = str(o, "cover");
+        if (cover.isEmpty()) {
+            String albumMid = str(o, "albummid");
+            if (!albumMid.isEmpty()) {
+                cover = "https://y.qq.com/music/photo_new/T002R500x500M000" + albumMid + ".jpg";
+            }
+        }
+        String pay = str(o, "pay");
+        int seconds = parseInterval(str(o, "interval"));
+        if (seconds <= 0) seconds = parseInterval(str(o, "duration"));
+        String id = str(o, "id");
+        if (mid.isEmpty() && id.isEmpty()) return null;
+        return new Song(id, mid, title, artist, album, cover, pay, seconds);
+    }
+
+    public static Song fromQQ(JSONObject o) {
+        if (o == null) return null;
+        String mid = str(o, "songmid");
+        if (mid.isEmpty()) mid = str(o, "mid");
+        String title = str(o, "songname");
+        if (title.isEmpty()) title = str(o, "title");
+        String artist = joinSingers(o.optJSONArray("singer"));
+        if (artist.isEmpty()) artist = str(o, "singer");
+        String album = str(o, "albumname");
+        String albumMid = str(o, "albummid");
+        String cover = "";
+        if (!albumMid.isEmpty()) {
+            cover = "https://y.qq.com/music/photo_new/T002R500x500M000" + albumMid + ".jpg";
+        }
+        int seconds = o.optInt("interval", 0);
+        String id = str(o, "songid");
+        if (mid.isEmpty() && id.isEmpty()) return null;
+        return new Song(id, mid, title, artist, album, cover, "", seconds);
+    }
+
+    public JSONObject toJson() {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("id", id);
+            o.put("mid", mid);
+            o.put("title", title);
+            o.put("artist", artist);
+            o.put("album", album);
+            o.put("cover", cover);
+            o.put("pay", pay);
+            o.put("durationSec", durationSec);
+        } catch (Exception ignored) {
+        }
+        return o;
+    }
+
+    public static Song fromJson(JSONObject o) {
+        if (o == null) return null;
+        return new Song(o.optString("id"), o.optString("mid"), o.optString("title"),
+                o.optString("artist"), o.optString("album"), o.optString("cover"),
+                o.optString("pay"), o.optInt("durationSec", 0));
+    }
+
+    public static String encodeList(List<Song> songs) {
+        JSONArray array = new JSONArray();
+        if (songs != null) {
+            for (Song song : songs) {
+                if (song != null) array.put(song.toJson());
+            }
+        }
+        return array.toString();
+    }
+
+    public static List<Song> decodeList(String raw) {
+        List<Song> songs = new ArrayList<>();
+        if (raw == null || raw.trim().isEmpty()) return songs;
+        try {
+            JSONArray array = new JSONArray(raw);
+            for (int i = 0; i < array.length(); i++) {
+                Song song = fromJson(array.optJSONObject(i));
+                if (song != null) songs.add(song);
+            }
+        } catch (Exception ignored) {
+        }
+        return songs;
+    }
+
+    public static String joinSingers(JSONArray array) {
+        if (array == null) return "";
+        List<String> names = new ArrayList<>();
+        for (int i = 0; i < array.length(); i++) {
+            JSONObject item = array.optJSONObject(i);
+            if (item == null) continue;
+            String name = str(item, "name");
+            if (name.isEmpty()) name = str(item, "title");
+            if (!name.isEmpty()) names.add(name);
+        }
+        return String.join(" / ", names);
+    }
+
+    /**
+     * Parses VKeys' human readable duration such as "4分29秒" or a plain seconds value.
+     */
+    public static int parseInterval(String value) {
+        if (value == null) return 0;
+        String v = value.trim();
+        if (v.isEmpty()) return 0;
+        try {
+            if (v.matches("\\d+")) return Integer.parseInt(v);
+        } catch (NumberFormatException ignored) {
+            return 0;
+        }
+        int minutes = 0;
+        int seconds = 0;
+        java.util.regex.Matcher mm = java.util.regex.Pattern
+                .compile("(\\d+)\\s*分").matcher(v);
+        if (mm.find()) {
+            try {
+                minutes = Integer.parseInt(mm.group(1));
+            } catch (NumberFormatException ignored) {
+                minutes = 0;
+            }
+        }
+        java.util.regex.Matcher ss = java.util.regex.Pattern
+                .compile("(\\d+)\\s*秒").matcher(v);
+        if (ss.find()) {
+            try {
+                seconds = Integer.parseInt(ss.group(1));
+            } catch (NumberFormatException ignored) {
+                seconds = 0;
+            }
+        }
+        return minutes * 60 + seconds;
+    }
+
+    public static String str(JSONObject o, String key) {
+        String value = o.optString(key, "");
+        if (value == null || "null".equalsIgnoreCase(value)) return "";
+        return value.trim();
+    }
+
+    private static String safe(String s) {
+        return s == null ? "" : s.trim();
+    }
+
+    @Override
+    public String toString() {
+        return title + " - " + artist;
+    }
+}

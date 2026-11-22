@@ -1,0 +1,2597 @@
+package com.vkeys.music;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
+import android.media.MediaPlayer;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.os.SystemClock;
+import android.util.Log;
+
+import androidx.core.app.NotificationCompat;
+import androidx.media.app.NotificationCompat.MediaStyle;
+import androidx.media.session.MediaButtonReceiver;
+import android.support.v4.media.session.MediaSessionCompat;
+import android.support.v4.media.session.MediaSessionCompat.Callback;
+import android.support.v4.media.session.PlaybackStateCompat;
+import android.support.v4.media.MediaMetadataCompat;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+
+/**
+ * Foreground playback service with a multi-source failover pipeline.
+ *
+ * <p>Two budgets govern loading, and they mean different things:</p>
+ * <ul>
+ *   <li><b>Per resolution</b>: every source gets {@link #SOURCE_TIMEOUT_MS} to produce a URL, and
+ *       every {@code MediaPlayer.prepareAsync()} gets {@link #PREPARE_TIMEOUT_MS}. This makes a
+ *       single slow source unable to stall the app.</li>
+ *   <li><b>Whole song</b>: a phased budget from the moment a song begins. A source that burns its
+ *       whole slot is not free, so each expiry pushes the deadline out by the shortened
+ *       {@link #OVERALL_GRACE_MS} only. This keeps "nothing happened" from lasting forever while
+ *       still letting several sources be tried, and it is cancelled the instant audio actually
+ *       starts.</li>
+ * </ul>
+ *
+ * <p>Duration safety: every source is strict. As soon as {@code onPrepared} reports a real
+ * duration we compare it with the original track duration; if the difference exceeds the source
+ * tolerance the track is discarded and the next candidate/source is tried. This is what protects
+ * LRC alignment from clipped, extended, sped-up or DJ-edited uploads.</p>
+ *
+ * <p><b>Never end with "no song to hear".</b> The strict rule is a routing preference, not a
+ * blocker. Two passes run per song:</p>
+ * <ol>
+ *   <li><b>Strict pass</b> over the pool; every usable link of every source is collected
+ *       ({@link #probePool}) rather than discarded when its length is off.</li>
+ *   <li><b>Fallback pass</b> ({@link MusicSource#fallbackCandidates}) for sources that can search
+ *       freely, so a track that only exists as a Live/clip can still be reached. Links already
+ *       seen in pass 1 are skipped.</li>
+ * </ol>
+ * Only then is the closest-timed stream played, tagged {@code mismatch=true} so the lyrics drop
+ * to manual scrolling and the UI says it is a preview. The loading budget expiring also lands in
+ * the same place instead of failing. Playback only gives up when nothing produced audio.</p>
+ */
+public class PlaybackService extends Service {
+    public static volatile boolean serviceRunning = false;
+
+    private static final String TAG = "VKeysPlayer";
+    private static final String CHANNEL_ID = "vkeys_playback";
+    private static final int NOTIFICATION_ID = 1001;
+    private static final long SOURCE_TIMEOUT_MS = 5000L;
+    /** Relaxed passes run in parallel, so they get a wider window to resolve. */
+    private static final long FALLBACK_TIMEOUT_MS = 6000L;
+    /**
+     * Concurrent race: how long the pool waits for a source to produce a link before moving on
+     * to the refresh round. Shorter than the serial deadline because the race already covers
+     * the whole pool at once.
+     */
+    private static final long RACE_RESOLVE_TIMEOUT_MS = 6500L;
+    /** Interval for the "N/M 源已返回" progress line while sources are still racing. */
+    private static final long RACE_PROGRESS_MS = 400L;
+    /** A higher-priority source answering within this window still gets tested first. */
+    private static final long RACE_TIE_MS = 350L;
+    private static final long PREPARE_TIMEOUT_MS = 5000L;
+    /** Shorter probe: a bad link usually fails fast and the next one deserves the time. */
+    private static final long PROBE_TIMEOUT_MS = 4500L;
+    private static final long FALLBACK_PROBE_TIMEOUT_MS = 6500L;
+    private static final long OVERALL_GRACE_MS = 2000L;
+    private static final long RETRY_DELAY_MS = 250L;
+    /** Parallel relaxed probes are started this far apart to avoid a burst of stream requests. */
+    private static final long FALLBACK_STAGGER_MS = 1200L;
+
+    public static final String ACTION_PLAY = "com.vkeys.music.action.PLAY";
+    public static final String ACTION_TOGGLE = "com.vkeys.music.action.TOGGLE";
+    public static final String ACTION_SEEK = "com.vkeys.music.action.SEEK";
+    public static final String ACTION_STOP = "com.vkeys.music.action.STOP";
+    public static final String ACTION_NEXT = "com.vkeys.music.action.NEXT";
+    public static final String ACTION_PREV = "com.vkeys.music.action.PREV";
+    public static final String ACTION_TOGGLE_OVERLAY = "com.vkeys.music.action.TOGGLE_OVERLAY";
+    public static final String ACTION_SHOW_OVERLAY = "com.vkeys.music.action.SHOW_OVERLAY";
+    public static final String ACTION_HIDE_OVERLAY = "com.vkeys.music.action.HIDE_OVERLAY";
+    public static final String ACTION_TOGGLE_OVERLAY_LOCK =
+            "com.vkeys.music.action.TOGGLE_OVERLAY_LOCK";
+    /** Ban the current source for this song and re-run the pool. */
+    public static final String ACTION_REPORT_WRONG_SOURCE =
+            "com.vkeys.music.action.REPORT_WRONG_SOURCE";
+    /** Force a fresh pool walk for the current song, keeping the blacklist. */
+    public static final String ACTION_RESWITCH = "com.vkeys.music.action.RESWITCH";
+    public static final String EXTRA_WRONG_ARTIST = "wrong_artist";
+    public static final String ACTION_SYNC = "com.vkeys.music.action.SYNC";
+    /** Cycles list loop -> single loop -> shuffle -> sequential. */
+    public static final String ACTION_CYCLE_PLAY_MODE = "com.vkeys.music.action.CYCLE_PLAY_MODE";
+    /** Jumps to {@link #EXTRA_QUEUE_INDEX} of the current queue. */
+    public static final String ACTION_PLAY_INDEX = "com.vkeys.music.action.PLAY_INDEX";
+
+    public static final String BROADCAST_STATE = "com.vkeys.music.STATE";
+    public static final String EXTRA_SONG_ID = "song_id";
+    public static final String EXTRA_MID = "mid";
+    public static final String EXTRA_TITLE = "title";
+    public static final String EXTRA_ARTIST = "artist";
+    public static final String EXTRA_ALBUM = "album";
+    public static final String EXTRA_COVER = "cover";
+    public static final String EXTRA_PAY = "pay";
+    public static final String EXTRA_DURATION_SEC = "duration_sec";
+    public static final String EXTRA_SEEK_MS = "seek_ms";
+    public static final String EXTRA_QUEUE_JSON = "queue_json";
+    public static final String EXTRA_QUEUE_INDEX = "queue_index";
+
+    public static final String EXTRA_PLAYING = "state_playing";
+    public static final String EXTRA_PREPARED = "state_prepared";
+    public static final String EXTRA_LOADING = "state_loading";
+    public static final String EXTRA_POSITION_MS = "state_position";
+    public static final String EXTRA_DURATION_MS = "state_duration";
+    public static final String EXTRA_OVERLAY_ON = "state_overlay";
+    public static final String EXTRA_ERROR = "state_error";
+    public static final String EXTRA_LYRICS = "state_lyrics";
+    public static final String EXTRA_SOURCE_STATUS = "state_source_status";
+    public static final String EXTRA_PREVIEW = "state_preview";
+    public static final String EXTRA_HAS_NEXT = "state_has_next";
+    public static final String EXTRA_HAS_PREV = "state_has_prev";
+    public static final String EXTRA_OVERLAY_LOCKED = "state_overlay_locked";
+    /** Current {@link PlayMode#id}. */
+    public static final String EXTRA_PLAY_MODE = "state_play_mode";
+    /** Human readable play mode, so the UI never has to duplicate the table. */
+    public static final String EXTRA_PLAY_MODE_LABEL = "state_play_mode_label";
+    public static final String EXTRA_PLAY_MODE_GLYPH = "state_play_mode_glyph";
+    /** Drawable resource id of the play-mode icon, so the UI never has to map modes itself. */
+    public static final String EXTRA_PLAY_MODE_ICON = "state_play_mode_icon";
+    public static final String EXTRA_QUEUE_SIZE = "state_queue_size";
+    public static final String EXTRA_QUEUE_POSITION = "state_queue_position";
+    public static final String EXTRA_QUEUE_TITLES = "state_queue_titles";
+    public static final String EXTRA_QUEUE_ARTISTS = "state_queue_artists";
+    /** True when the audible stream is a substituted version whose length differs. */
+    public static final String EXTRA_DURATION_MISMATCH = "state_duration_mismatch";
+    /** Source label that supplied the substituted stream. */
+    public static final String EXTRA_MISMATCH_SOURCE = "state_mismatch_source";
+    /** Absolute millisecond difference between the substituted stream and the original. */
+    public static final String EXTRA_MISMATCH_DELTA_MS = "state_mismatch_delta";
+
+    /** Source that produced a working stream for the song. */
+    public static final String EXTRA_RESOLVED_SOURCE_ID = "resolved_source_id";
+    public static final String EXTRA_RESOLVED_SOURCE_NAME = "resolved_source_name";
+
+    private static final String PREFS_QUEUE = "playback_queue";
+    private static final String KEY_QUEUE_JSON = "queue_json";
+    private static final String KEY_QUEUE_INDEX = "queue_index";
+    /** The queue is persisted so a restarted service still knows its neighbours. */
+    private static final int MAX_PERSISTED = 300;
+
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private ExecutorService networkExecutor;
+    private ExecutorService sourceExecutor;
+    private ExecutorService probeExecutor;
+    private MediaPlayer player;
+    private Song currentSong;
+    private List<Song> queue = Collections.emptyList();
+    private int queueIndex = -1;
+    private PlayMode playMode = PlayMode.LOOP_ALL;
+    /** Generator for shuffle; seeded from the clock once per process. */
+    private final java.util.Random random = new java.util.Random(System.nanoTime());
+    private List<LrcLine> lyrics = Collections.emptyList();
+    private String lyricText = "";
+    private LyricsOverlay overlay;
+    private SourceRepository sourceRepository;
+    private List<MusicSource> activeSources = Collections.emptyList();
+    private MusicSource activeSource;
+    private AudioManager audioManager;
+    private AudioFocusRequest focusRequest;
+
+    /** Queue of URLs belonging to the source currently being attempted. */
+    private List<String> sourceUrls = new ArrayList<>();
+    private int sourceUrlIndex = 0;
+
+    private int generation = 0;
+    private int prepareToken = 0;
+    private int lastPositionMs = 0;
+    private int durationMs = 0;
+    private boolean prepared = false;
+    private boolean playing = false;
+    private boolean loading = false;
+    private boolean preview = false;
+    private boolean foregroundStarted = false;
+    private boolean restoredOverlay = false;
+    private String error = "";
+    private String sourceStatus = "";
+    private Runnable prepareTimeout;
+    private Runnable overallTimeout;
+
+    /** Number of links discarded so far because their duration did not match. */
+    private int durationRejects = 0;
+    /** Url -> probe handed back by any source in this song's strict pass, and its outcome. */
+    private final Map<String, Probe> probed = new HashMap<>();
+    private final List<Probe> rejectedProbes = new ArrayList<>();
+    /** Relaxed-pass probes are resolved in parallel and claimed here one by one. */
+    private final Map<String, List<FallbackJob>> fallbackJobs = new HashMap<>();
+    private final List<FallbackJob> fallbackOrder = new ArrayList<>();
+    private int fallbackStarted = 0;
+    private Runnable fallbackStagger;
+    /** Index (in rejectedProbes) of the rejected stream currently being preparation-tested. */
+    private int playingProbeIndex = -1;
+    /** URL handed to the player last; lets a failed fallback be excluded from the next pick. */
+    private String preparingUrl = "";
+
+    /**
+     * Executor dedicated to one concurrent race. Every racing task checks {@link #raceId}; when a
+     * race is superseded (song changed, user skipped, proxy switched off) the old executor is
+     * shut down so long network calls from the losing sources are interrupted instead of
+     * quietly completing in the background.
+     */
+    private ExecutorService raceExecutor;
+    /**
+     * Lyric-alignment analysis. Deliberately a single dedicated thread: decoding 30 s of audio
+     * is CPU-bound and must never compete with the main thread or the source race.
+     */
+    private ExecutorService vadExecutor;
+    /** Final onset shift applied to the current song's lyrics, 0 when not aligned. */
+    private long lyricShiftMs = 0;
+    /** Bumped whenever lyrics or the song change, so a late analysis cannot patch them. */
+    private int lyricToken = 0;
+    /**
+     * Stream currently being played plus the source that produced it. Kept so the VAD pass can
+     * be (re)started when the lyrics arrive after playback already began, which is the common
+     * case because lyric fetching is asynchronous.
+     */
+    private String activeStreamUrl = "";
+    private MusicSource activeStreamSource;
+    /** True once the onset analysis was queued for {@link #activeStreamUrl}. */
+    private boolean onsetAnalysisStarted = false;
+    /** Onset shift measured by the ensemble vote, applied once lyrics are available. */
+    private long measuredOnsetMs = 0;
+    /** True when the stream currently playing came from the relaxed/last-resort pass. */
+    private boolean activeStreamIsFallback = false;
+    /** Monotonic id of the current race; stale in-flight results are compared against it. */
+    private int raceId = 0;
+    /** True while a race is in progress, so the last finisher knows it is the end of the pool. */
+    private boolean raceActive = false;
+    /** Indices of sources that already answered (with or without a link) in the current race. */
+    private final List<Integer> raceResolved = new ArrayList<>();
+    /** Arrived-but-not-yet-prepared links, keyed by the source index they belong to. */
+    private final Map<Integer, List<String>> raceCandidates = new LinkedHashMap<>();
+    /** Sources still resolving in the current race. */
+    private int racePending = 0;
+    /** Source index currently being preparation-tested, -1 when none. */
+    private int racePreparing = -1;
+    /** Source index that won the current race, -1 before there is a winner. */
+    private int raceWinner = -1;
+    /** First source that came back empty; used for the status line when the pool is exhausted. */
+    private int raceStuck = -1;
+    private long raceStartedAt = 0L;
+
+    /**
+     * Best last-resort stream discovered so far. Played after every relaxed probe has failed,
+     * and only if it still produces audio.
+     */
+    private Mismatched mismatchCandidate;
+    /** Sources whose relaxed pass has already produced the candidate above. */
+    private final List<String> mismatchOrigins = new ArrayList<>();
+    /** Set once the relaxed pass has fully failed: nothing else can be tried. */
+    private boolean relaxedExhausted = false;
+    /** Currently playing stream is a last-resort substituted version. */
+    private boolean durationMismatch = false;
+    /** The current attempt came from the resolved-URL cache rather than the source pool. */
+    private boolean cachedPlayback = false;
+    private String degradedSourceName = "";
+    private long degradedDeltaMs = 0;
+
+    private final Runnable ticker = new Runnable() {
+        @Override
+        public void run() {
+            if (player == null || !prepared) return;
+            try {
+                lastPositionMs = player.getCurrentPosition();
+                if (durationMs <= 0) durationMs = player.getDuration();
+            } catch (Exception ignored) {
+            }
+            overlay.setPosition(lastPositionMs);
+            broadcastState(false);
+            if (playing) mainHandler.postDelayed(this, 400L);
+        }
+    };
+
+    private final AudioManager.OnAudioFocusChangeListener focusListener =
+            new AudioManager.OnAudioFocusChangeListener() {
+                @Override
+                public void onAudioFocusChange(int focusChange) {
+                    if (focusChange == AudioManager.AUDIOFOCUS_LOSS
+                            || focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+                        mainHandler.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                pauseInternal();
+                            }
+                        });
+                    }
+                }
+            };
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        serviceRunning = true;
+        networkExecutor = Executors.newFixedThreadPool(3);
+        sourceExecutor = Executors.newCachedThreadPool();
+        probeExecutor = Executors.newCachedThreadPool();
+        // One thread on purpose: VAD analysis is CPU-bound and only one song is aligned at a time.
+        vadExecutor = Executors.newSingleThreadExecutor();
+        overlay = new LyricsOverlay(this);
+        sourceRepository = new SourceRepository(this);
+        playMode = PlayMode.load(this);
+        restoreQueue();
+        audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        createNotificationChannel();
+        // The session must exist before the first startForeground, otherwise Android renders the
+        // notification as a plain alert on the first song.
+        ensureMediaSession();
+        // The proxy must exist before any source tries to route a stream through it; the service
+        // can be started without MainActivity having run first.
+        if (sourceExecutor != null) {
+            sourceExecutor.execute(() -> LocalStreamProxy.get().start());
+        }
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        String action = intent == null ? "" : intent.getAction();
+        if (ACTION_STOP.equals(action)) {
+            shutdown();
+            return START_NOT_STICKY;
+        }
+
+        ensureForeground();
+
+        if (!restoredOverlay) {
+            restoredOverlay = true;
+            if (overlay.isEnabledInPrefs()) overlay.show();
+        }
+
+        if (intent == null) {
+            broadcastState(true);
+            return START_STICKY;
+        }
+
+        switch (action) {
+            case ACTION_PLAY:
+                playFromIntent(intent);
+                break;
+            case ACTION_TOGGLE:
+                togglePlayback();
+                break;
+            case ACTION_SEEK:
+                seekTo(intent.getIntExtra(EXTRA_SEEK_MS, 0));
+                break;
+            case ACTION_NEXT:
+                nextTrack();
+                break;
+            case ACTION_PREV:
+                previousTrack();
+                break;
+            case ACTION_TOGGLE_OVERLAY:
+                toggleOverlay();
+                break;
+            case ACTION_SHOW_OVERLAY:
+                showOverlay();
+                break;
+            case ACTION_HIDE_OVERLAY:
+                overlay.hide();
+                broadcastState(false);
+                break;
+            case ACTION_TOGGLE_OVERLAY_LOCK:
+                overlay.toggleLocked();
+                overlay.setPosition(lastPositionMs);
+                broadcastState(false);
+                break;
+            case ACTION_REPORT_WRONG_SOURCE:
+                android.util.Log.i(TAG, "ACTION_REPORT_WRONG_SOURCE received");
+                reportWrongSource(intent.getStringExtra(EXTRA_WRONG_ARTIST));
+                break;
+            case ACTION_RESWITCH:
+                reswitch(true);
+                break;
+            case ACTION_CYCLE_PLAY_MODE:
+                cyclePlayMode();
+                break;
+            case ACTION_PLAY_INDEX:
+                playAtIndex(intent.getIntExtra(EXTRA_QUEUE_INDEX, -1));
+                break;
+            case ACTION_SYNC:
+                broadcastState(true);
+                break;
+            default:
+                broadcastState(true);
+                break;
+        }
+        return START_STICKY;
+    }
+
+    private void playFromIntent(Intent intent) {
+        String mid = value(intent.getStringExtra(EXTRA_MID));
+        String title = value(intent.getStringExtra(EXTRA_TITLE));
+        if (mid.isEmpty()) {
+            fail("版权受限，无法播放完整版");
+            return;
+        }
+
+        Song song = new Song(
+                intent.getStringExtra(EXTRA_SONG_ID), mid, title,
+                intent.getStringExtra(EXTRA_ARTIST),
+                intent.getStringExtra(EXTRA_ALBUM),
+                intent.getStringExtra(EXTRA_COVER),
+                intent.getStringExtra(EXTRA_PAY),
+                intent.getIntExtra(EXTRA_DURATION_SEC, 0));
+        queue = Song.decodeList(intent.getStringExtra(EXTRA_QUEUE_JSON));
+        queueIndex = intent.getIntExtra(EXTRA_QUEUE_INDEX, -1);
+        if (queueIndex < 0 || queueIndex >= queue.size()) {
+            queueIndex = -1;
+            for (int i = 0; i < queue.size(); i++) {
+                if (queue.get(i).mid.equals(song.mid)) {
+                    queueIndex = i;
+                    break;
+                }
+            }
+        }
+        if (queue.isEmpty()) {
+            queue = Collections.singletonList(song);
+            queueIndex = 0;
+        } else {
+            // The tapped song must stay addressable from the queue: with a stale index, "next"
+            // would jump to whatever happens to sit at that position.
+            int at = queueIndex >= 0 && queueIndex < queue.size() ? queueIndex : -1;
+            if (at < 0) at = indexOf(queue, song);
+            if (at < 0) {
+                List<Song> copy = new ArrayList<>(queue);
+                copy.add(0, song);
+                queue = copy;
+                at = 0;
+            }
+            queueIndex = at;
+        }
+        saveQueue();
+        beginSong(song);
+    }
+
+    private static int indexOf(List<Song> songs, Song song) {
+        if (songs == null || song == null) return -1;
+        for (int i = 0; i < songs.size(); i++) {
+            Song candidate = songs.get(i);
+            if (candidate == null) continue;
+            if (!song.mid.isEmpty() && song.mid.equals(candidate.mid)) return i;
+            if (song.mid.isEmpty() && song.title.equals(candidate.title)
+                    && song.artist.equals(candidate.artist)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private void beginSong(Song song) {
+        if (song == null || !song.hasMid()) {
+            fail("版权受限，无法播放完整版");
+            return;
+        }
+        currentSong = song;
+        generation++;
+        final int gen = generation;
+        // Kill any race left over from the previous song before touching its state.
+        cancelRace();
+        releasePlayer();
+        lyrics = Collections.emptyList();
+        lyricText = "";
+        // New song: any shift measured for the previous stream is meaningless now, and a
+        // still-running analysis must not patch the new lyrics.
+        lyricShiftMs = 0;
+        measuredOnsetMs = 0;
+        onsetAnalysisStarted = false;
+        activeStreamUrl = "";
+        activeStreamSource = null;
+        activeStreamIsFallback = false;
+        lyricToken++;
+        overlay.setLyrics(lyrics);
+        overlay.setPosition(0);
+        loading = true;
+        error = "";
+        preview = false;
+        prepared = false;
+        playing = false;
+        lastPositionMs = 0;
+        durationMs = song.durationSec * 1000;
+        sourceStatus = "准备音源…";
+        activeSources = sourceRepository.playbackSources();
+        // Sources the user has reported as "wrong version" for THIS song are skipped entirely.
+        java.util.Set<String> blocked = SourceBlacklist.blockedSources(this, song);
+        if (!blocked.isEmpty()) {
+            List<MusicSource> filtered = new ArrayList<>();
+            for (MusicSource source : activeSources) {
+                if (blocked.contains(source.id)) {
+                    Log.i(TAG, "skip blacklisted source " + source.name);
+                } else {
+                    filtered.add(source);
+                }
+            }
+            activeSources = filtered;
+        }
+        if (activeSources.isEmpty()) {
+            fail("这首歌的所有音源都已被你拉黑，可在设置里清空黑名单");
+            return;
+        }
+        activeSource = null;
+        cancelFallbackStagger();
+        probed.clear();
+        rejectedProbes.clear();
+        fallbackJobs.clear();
+        fallbackOrder.clear();
+        fallbackStarted = 0;
+        playingProbeIndex = -1;
+        durationRejects = 0;
+        mismatchCandidate = null;
+        mismatchOrigins.clear();
+        relaxedExhausted = false;
+        durationMismatch = false;
+        raceStuck = -1;
+        cachedPlayback = false;
+        degradedSourceName = "";
+        degradedDeltaMs = 0;
+        broadcastState(true);
+        updateNotification();
+        Log.i(TAG, "begin song=" + song.title + " artist=" + song.artist
+                + " expected=" + (song.durationSec * 1000) + "ms sources=" + activeSources.size()
+                + " mode=" + playMode.name() + " queue=" + queue.size() + "@" + queueIndex);
+
+        scheduleOverallBudget(gen, 0);
+
+        // Fast path: a fresh cached URL skips the whole pool and starts instantly.
+        RouteCache.Entry cached = RouteCache.lookup(this, song);
+        if (cached != null) {
+            MusicSource cachedSource = findSource(cached.sourceId);
+            if (cachedSource != null) {
+                cachedPlayback = true;
+                // The cache path never enters trySource(), so activeSource must be restored here
+                // or "report wrong source" would have nothing to ban.
+                activeSource = cachedSource;
+                sourceStatus = "缓存命中 · " + cachedSource.playbackLabel() + "，正在连接…";
+                broadcastState(false);
+                preparePlayer(cached.url, cachedSource, gen, -1, false);
+                backgroundLyrics(song, gen);
+                return;
+            }
+        }
+
+        startRace(gen);
+
+        backgroundLyrics(song, gen);
+    }
+
+    /** Recreates the source object for a cached entry so its headers/labels still apply. */
+    private MusicSource findSource(String sourceId) {
+        for (MusicSource source : activeSources) {
+            if (source.id.equals(sourceId)) return source;
+        }
+        return null;
+    }
+
+    private void backgroundLyrics(final Song song, final int gen) {
+        if (networkExecutor == null) return;
+        networkExecutor.execute(new Runnable() {
+            @Override
+            public void run() {
+                String rawLrc = ApiClient.getLyrics(song.mid, song.id);
+                if (gen != generation) return;
+                mainHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (gen == generation) applyLyrics(rawLrc);
+                    }
+                });
+            }
+        });
+    }
+
+    /**
+     * Phased loading budget. Each expiry extends the deadline by {@link #OVERALL_GRACE_MS} so a
+     * source that already consumed its full slot cannot fail the whole song outright, but the
+     * loading state still always terminates. Counts every source that started trying, so a
+     * run of fast failures cannot be replayed indefinitely either.
+     */
+    private void scheduleOverallBudget(final int gen, final int expiries) {
+        cancelOverallTimeout();
+        if (gen != generation) return;
+        overallTimeout = new Runnable() {
+            @Override
+            public void run() {
+                if (gen != generation || prepared) return;
+                int next = expiries + 1;
+                // Allow one grace extension per source in the pool (plus one spare), so a big
+                // pool still gets a fair chance while an exhausted one stops quickly.
+                int allowed = Math.max(2, activeSources.size()) + 1;
+                if (next <= allowed) {
+                    Log.w(TAG, "overall budget expiry " + next + "/" + allowed
+                            + ", extending loading window");
+                    scheduleOverallBudget(gen, next);
+                    return;
+                }
+                Log.w(TAG, "overall load budget exhausted after " + expiries
+                        + " extensions; degrading to last-resort stream if available");
+                onOverallBudgetExhausted(gen);
+            }
+        };
+        mainHandler.postDelayed(overallTimeout, OVERALL_GRACE_MS);
+    }
+
+    /**
+     * Loading budget reached: stop the strict pass and jump straight to the relaxed streams.
+     *
+     * <p>This used to hard-fail immediately. It now degrades instead, because the user's
+     * priority is "play something rather than nothing": an audible substituted version with
+     * clearly disabled lyric sync beats a dead player.</p>
+     */
+    private void onOverallBudgetExhausted(int gen) {
+        if (gen != generation) return;
+        // Pending async callbacks for this song must not resurrect the strict pass.
+        generation++;
+        int next = generation;
+        cancelRace();
+        if (relaxedExhausted) {
+            tryLastResort(next);
+            return;
+        }
+        Log.w(TAG, "overall load budget exhausted; switching to relaxed (preview) streams");
+        tryFallbackPass(0, next);
+    }
+
+    /**
+     * Strict pass. One source produces up to a few ranked links; each is preparation-tested in
+     * turn. A link with the wrong duration is <em>recorded</em>, never thrown away: that record is
+     * what makes a preview possible when the whole pool turns out to have no exact version.
+     */
+    /**
+     * Strict pass, <b>concurrent race</b>.
+     *
+     * <p>Every source in the pool resolves at the same time. Each result that comes back with a
+     * usable link is preparation-tested in arrival order; the first stream that passes the
+     * existing 2-second duration gate wins and the rest of the race is cancelled. The old
+     * serial walk meant a dead source could burn its full five seconds before the next one was
+     * even asked, so a pool of six sources could keep the user waiting for half a minute.</p>
+     *
+     * <p>Termination is what the old code got wrong: when the last source was exhausted without
+     * a duration rejection, {@link #tryFallbackPass(int, int)} returned silently and the service
+     * stayed in {@code loading} forever. This race therefore keeps an explicit
+     * {@link #racePending} count and, when it hits zero without a winner, always falls through to
+     * the relaxed pass, which in turn always ends in {@link #tryLastResort(int)} or
+     * {@link #fail(String)}.</p>
+     *
+     * <p>Priority is preserved for near-ties: a high-priority source that answers within
+     * {@link #RACE_TIE_MS} of the first completion still gets its turn before a lower-ranked
+     * one that merely answered a hair earlier.</p>
+     */
+    private void startRace(final int gen) {
+        if (gen != generation) return;
+        cancelRace();
+        if (activeSources.isEmpty()) {
+            fail(failureSummary());
+            return;
+        }
+        final int id = ++raceId;
+        raceActive = true;
+        raceResolved.clear();
+        raceCandidates.clear();
+        racePending = activeSources.size();
+        raceWinner = -1;
+        raceStuck = -1;
+        raceStartedAt = SystemClock.elapsedRealtime();
+        sourceStatus = activeSources.size() > 1
+                ? "多源并发解析中（" + activeSources.size() + " 个音源）…"
+                : "正在解析 " + activeSources.get(0).name + "…";
+        broadcastState(false);
+        updateNotification();
+
+        raceExecutor = Executors.newFixedThreadPool(activeSources.size());
+        for (int i = 0; i < activeSources.size(); i++) {
+            final int index = i;
+            final MusicSource source = activeSources.get(i);
+            raceExecutor.execute(new Runnable() {
+                @Override
+                public void run() {
+                    // Nothing in a pool worker may ever escape: an uncaught exception there kills
+                    // the whole process (the crash this replaces was exactly that). The whole
+                    // body is wrapped, and every exit path reports exactly one result.
+                    List<String> urls = new ArrayList<>();
+                    String failure = null;
+                    long started = SystemClock.elapsedRealtime();
+                    try {
+                        List<String> resolved = source.candidates(currentSong);
+                        if (resolved != null) urls = resolved;
+                    } catch (Throwable t) {
+                        // Includes Error-free lookup failures and any RuntimeException: a broken
+                        // source must never take the app down with it.
+                        failure = messageOf(t);
+                        Log.w(TAG, "race[" + index + "/" + source.name + "] threw", t);
+                    }
+                    List<String> usable = new ArrayList<>();
+                    try {
+                        for (String candidate : urls) {
+                            if (candidate != null && !candidate.isEmpty()
+                                    && !source.isPlaceholder(candidate)) {
+                                usable.add(candidate);
+                            }
+                        }
+                    } catch (Throwable t) {
+                        failure = messageOf(t);
+                        usable.clear();
+                    }
+                    final List<String> resolved = usable;
+                    final String reason = failure;
+                    final long elapsed = SystemClock.elapsedRealtime() - started;
+                    mainHandler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            try {
+                                if (id != raceId || gen != generation) return;
+                                Log.i(TAG, "race[" + index + "/" + source.name + "] "
+                                        + (resolved.isEmpty() ? "empty " : "ok " + resolved.size()
+                                        + " url(s) ") + "in " + elapsed + "ms"
+                                        + (reason == null ? "" : " " + reason));
+                                if (resolved.isEmpty()) {
+                                    onRaceSourceEmpty(index, source, reason, gen);
+                                } else {
+                                    onRaceSourceReady(index, source, resolved, gen);
+                                }
+                            } catch (Throwable t) {
+                                // A bookkeeping slip must not crash the main thread; treat the
+                                // source as unusable and let the race continue.
+                                Log.e(TAG, "race callback failed for source " + source.name, t);
+                                try {
+                                    onRaceSourceEmpty(index, source, "内部错误", gen);
+                                } catch (Throwable ignored) {
+                                }
+                            }
+                        }
+                    });
+                }
+            });
+        }
+        scheduleRaceProgress(gen);
+        mainHandler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    if (id != raceId || gen != generation) return;
+                    Log.w(TAG, "race deadline hit, moving on with the sources that answered");
+                    finishRaceWithCandidates(gen);
+                } catch (Throwable t) {
+                    Log.e(TAG, "race deadline handler failed", t);
+                }
+            }
+        }, RACE_RESOLVE_TIMEOUT_MS);
+    }
+
+    /** Periodic "N/M 源已返回" line; stops on its own once the race is over. */
+    private void scheduleRaceProgress(final int gen) {
+        mainHandler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (gen != generation || !raceActive || raceWinner >= 0) return;
+                int total = activeSources.size();
+                sourceStatus = "多源并发解析中（" + raceResolved.size() + "/" + total
+                        + " 源已返回，竞速中…）";
+                broadcastState(false);
+                scheduleRaceProgress(gen);
+            }
+        }, RACE_PROGRESS_MS);
+    }
+
+    /** A source finished with at least one link; it joins the preparation queue. */
+    private void onRaceSourceReady(int index, MusicSource source, List<String> urls, int gen) {
+        if (gen != generation || raceWinner >= 0) return;
+        raceCandidates.put(index, urls);
+        raceResolved.add(index);
+        racePending--;
+        maybeClaimRace(gen, false);
+    }
+
+    /**
+     * A source finished with nothing. When it happens to be the last remaining source, the pool
+     * is truly exhausted -- that is the exact point the old code hung on.
+     */
+    private void onRaceSourceEmpty(int index, MusicSource source, String reason, int gen) {
+        if (gen != generation || raceWinner >= 0) return;
+        raceResolved.add(index);
+        if (raceStuck < 0) raceStuck = index;
+        racePending--;
+        Log.i(TAG, "race source exhausted: " + source.name
+                + (reason == null || reason.isEmpty() ? "" : " (" + reason + ")"));
+        if (racePending <= 0 && raceCandidates.isEmpty() && racePreparing < 0) {
+            // Nothing arrived and nothing is being prepared: the strict pass is over.
+            Log.w(TAG, "race: every source came back empty, entering relaxed pass");
+            raceActive = false;
+            tryFallbackPass(0, gen);
+            return;
+        }
+        maybeClaimRace(gen, false);
+    }
+
+    /**
+     * A preparation attempt finished without producing audio. Once the last in-flight attempt
+     * and the last unresolving source are both gone, the race is over and the pool moves on.
+     */
+    private void onRaceAttemptDone(int index, int gen) {
+        if (gen != generation || raceWinner >= 0) return;
+        if (racePreparing == index) racePreparing = -1;
+        maybeClaimRace(gen, false);
+    }
+
+    /**
+     * Chooses the next source to preparation-test, in arrival order, so the fastest source gets
+     * the player first. A higher-priority source that answers within {@link #RACE_TIE_MS} of the
+     * first arrival is allowed to overtake it, which keeps the intended source order meaningful
+     * without reintroducing a serial wait.
+     */
+    private void maybeClaimRace(int gen, boolean force) {
+        if (gen != generation || raceWinner >= 0 || racePreparing >= 0) return;
+        if (raceCandidates.isEmpty()) {
+            if (racePending <= 0) {
+                Log.w(TAG, "race: no playable candidate left, entering relaxed pass");
+                raceActive = false;
+                tryFallbackPass(0, gen);
+            }
+            return;
+        }
+        // Arrival order: first key inserted is the earliest finisher.
+        int pick = raceCandidates.keySet().iterator().next();
+        long now = SystemClock.elapsedRealtime();
+        if (!force && racePending > 0 && now - raceStartedAt < RACE_TIE_MS) {
+            // A better-ranked source may still land inside the tie window; wait for it once.
+            for (int index = 0; index < pick; index++) {
+                if (!raceResolved.contains(index)) {
+                    mainHandler.postDelayed(new Runnable() {
+                        @Override
+                        public void run() {
+                            maybeClaimRace(gen, true);
+                        }
+                    }, Math.max(60L, RACE_TIE_MS - (now - raceStartedAt)));
+                    return;
+                }
+            }
+        }
+        racePreparing = pick;
+        sourceUrls = raceCandidates.remove(pick);
+        sourceUrlIndex = 0;
+        final MusicSource source = activeSources.get(pick);
+        activeSource = source;
+        final int index = pick;
+        Log.i(TAG, "race claim source=" + source.name + " urls=" + sourceUrls.size());
+        prepareCurrentUrl(source, gen, index);
+    }
+
+    /** The strict duration gate passed: this source wins and everything else is dropped. */
+    private void onRaceWon(MusicSource source, int index) {
+        if (raceWinner >= 0) return;
+        raceWinner = index;
+        raceActive = false;
+        racePreparing = -1;
+        cancelRace();
+        Log.i(TAG, "race winner=" + source.name + " after "
+                + (SystemClock.elapsedRealtime() - raceStartedAt) + "ms");
+        // Light touch: the playback status line carries the "竞速胜出" wording.
+    }
+
+    /**
+     * Every candidate that arrived before the deadline was tried without a strict match. An
+     * exact version may still be one of the queued candidates, so it is attempted once more
+     * without cancelling anything, then handed to the relaxed pass.
+     */
+    private void finishRaceWithCandidates(int gen) {
+        if (gen != generation || raceWinner >= 0) return;
+        raceActive = false;
+        if (!raceCandidates.isEmpty()) {
+            racePending = 0;
+            maybeClaimRace(gen, true);
+            mainHandler.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    if (gen != generation || raceWinner >= 0) return;
+                    if (loading && !prepared) {
+                        Log.w(TAG, "race: queued candidates did not yield a match, relaxing");
+                        tryFallbackPass(0, gen);
+                    }
+                }
+            }, PREPARE_TIMEOUT_MS + 500L);
+            return;
+        }
+        tryFallbackPass(0, gen);
+    }
+
+    /** Stops the current race and interrupts every in-flight resolution. */
+    private void cancelRace() {
+        raceId++;
+        raceActive = false;
+        raceCandidates.clear();
+        raceResolved.clear();
+        racePending = 0;
+        racePreparing = -1;
+        ExecutorService executor = raceExecutor;
+        raceExecutor = null;
+        if (executor != null) executor.shutdownNow();
+    }
+
+    /**
+     * Single-source strict pass, kept for the paths that intentionally retry one source (a
+     * cached URL that turned out to be revoked, or a blacklist-driven re-run) rather than the
+     * whole pool.
+     */
+    private void trySource(final int gen, final int index) {
+        if (gen != generation) return;
+        if (index >= activeSources.size()) {
+            // Pool exhausted: the relaxed pass and the last-resort stream take it from here.
+            tryFallbackPass(0, gen);
+            return;
+        }
+        final MusicSource source = activeSources.get(index);
+        activeSource = source;
+        loading = true;
+        prepared = false;
+        error = "";
+        sourceUrls = new ArrayList<>();
+        sourceUrlIndex = 0;
+        sourceStatus = "正在尝试 " + source.name + "…";
+        broadcastState(false);
+        updateNotification();
+        Log.i(TAG, "trySource[" + index + "/" + activeSources.size() + "] "
+                + source.name + " strict=" + source.isStrictDuration());
+
+        final long started = SystemClock.elapsedRealtime();
+        final Future<List<String>> future = sourceExecutor.submit(() -> {
+            List<String> urls = source.candidates(currentSong);
+            return urls == null ? new ArrayList<String>() : urls;
+        });
+        networkExecutor.execute(new Runnable() {
+            @Override
+            public void run() {
+                List<String> urls = null;
+                String failure = null;
+                try {
+                    urls = future.get(SOURCE_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+                } catch (TimeoutException e) {
+                    future.cancel(true);
+                    failure = "解析超时";
+                } catch (ExecutionException e) {
+                    failure = messageOf(e.getCause());
+                } catch (Exception e) {
+                    failure = messageOf(e);
+                }
+                if (gen != generation) return;
+                final List<String> resolved = urls;
+                final String reason = failure;
+                final long elapsed = SystemClock.elapsedRealtime() - started;
+                Log.i(TAG, "resolve[" + source.name + "] "
+                        + (resolved != null && !resolved.isEmpty() ? "ok " + resolved.size() + " url(s)"
+                        : "failed") + " in " + elapsed + "ms "
+                        + (reason == null ? "" : reason));
+                mainHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (gen != generation) return;
+                        if (resolved == null || resolved.isEmpty()) {
+                            onSourceFailed(gen, index, source, reason);
+                            return;
+                        }
+                        sourceUrls = resolved;
+                        sourceUrlIndex = 0;
+                        prepareCurrentUrl(source, gen, index);
+                    }
+                });
+            }
+        });
+    }
+
+    /** Tries the next URL the current source produced, or hands the turn back to the pool. */
+    private void prepareCurrentUrl(MusicSource source, int gen, int sourceIndex) {
+        if (gen != generation) return;
+        if (sourceUrlIndex >= sourceUrls.size()) {
+            onSourceFailed(gen, sourceIndex, source, "候选均已失效");
+            return;
+        }
+        String url = sourceUrls.get(sourceUrlIndex);
+        sourceStatus = sourceUrls.size() > 1
+                ? "源「" + source.name + "」第 " + (sourceUrlIndex + 1) + "/" + sourceUrls.size() + " 个候选…"
+                : "源「" + source.name + "」缓冲中…";
+        broadcastState(false);
+        preparePlayer(url, source, gen, sourceIndex, false);
+    }
+
+    private void onSourceFailed(int gen, int index, MusicSource source, String reason) {
+        if (gen != generation) return;
+        // A cached URL was expired or revoked (typically 403): drop it and rerun the real pool.
+        if (cachedPlayback) {
+            cachedPlayback = false;
+            RouteCache.remove(this, currentSong);
+            Log.w(TAG, "cached URL failed for " + (currentSong == null ? "?" : currentSong.title)
+                    + " -> re-routing through the pool");
+            sourceStatus = "缓存已失效，重新全网匹配…";
+            loading = true;
+            broadcastState(false);
+            updateNotification();
+            mainHandler.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    if (gen == generation) startRace(gen);
+                }
+            }, 120L);
+            return;
+        }
+        String shortReason = reason == null || reason.trim().isEmpty() ? "不可用" : reason;
+        if (shortReason.length() > 42) shortReason = shortReason.substring(0, 42);
+        Log.i(TAG, "onSourceFailed[" + index + "] " + source.name + " -> next=" + (index + 1));
+        if (raceActive && raceWinner < 0) {
+            // Still inside the race: this candidate is simply out, other sources keep racing.
+            sourceStatus = "「" + source.name + "」" + shortReason + "，继续竞速中…";
+            loading = true;
+            broadcastState(false);
+            updateNotification();
+            onRaceAttemptDone(index, gen);
+            return;
+        }
+        if (loading) {
+            sourceStatus = "「" + source.name + "」失败：" + shortReason + "，切换中…";
+        }
+        loading = true;
+        broadcastState(false);
+        updateNotification();
+        final int next = index + 1;
+        if (next >= activeSources.size()) {
+            // Last source of the pool is gone. The old code posted trySource(size), which
+            // returned immediately without touching the relaxed pass *or* fail(), leaving the
+            // service stuck on "<source> 失败，切换中…" forever. Always continue here.
+            mainHandler.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    if (gen != generation) return;
+                    Log.w(TAG, "pool exhausted, entering relaxed pass");
+                    tryFallbackPass(0, gen);
+                }
+            }, RETRY_DELAY_MS);
+            return;
+        }
+        mainHandler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (gen == generation) trySource(gen, next);
+            }
+        }, RETRY_DELAY_MS);
+    }
+
+    /**
+     * The current source is out of candidates: hand over to the next source, and start the
+     * relaxed pass for it now rather than after the whole pool has been walked. Waiting would
+     * mean a user staring at a spinner for tens of seconds before the first audible stream is
+     * even requested -- and the fallback is precisely what those sources are here for.
+     */
+    private void skipToNextSource(int gen, int sourceIndex, MusicSource source, String reason) {
+        if (gen != generation) return;
+        loading = true;
+        broadcastState(false);
+        updateNotification();
+        if (raceActive && raceWinner < 0) {
+            // Inside the race the remaining sources are already in flight; do not restart the
+            // whole pool, just retire this candidate and let the others finish.
+            onRaceAttemptDone(sourceIndex, gen);
+            return;
+        }
+        tryFallbackPass(sourceIndex + 1, gen);
+        final int next = sourceIndex + 1;
+        mainHandler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (gen != generation) return;
+                if (next >= activeSources.size()) {
+                    tryLastResort(gen);
+                } else {
+                    trySource(gen, next);
+                }
+            }
+        }, RETRY_DELAY_MS);
+    }
+
+    /**
+     * Relaxed pass over sources {@code start..end}.
+     *
+     * <p>These calls cost the same as a strict resolution, so they are all started at once and
+     * with a staggered delay: whichever source finds a usable stream first wins, and the rest are
+     * dropped once audio starts. Sources that cannot search broadly (QQ-mid and unsigned-Kugou
+     * resolvers) return nothing and are skipped for free.</p>
+     */
+    private void tryFallbackPass(final int start, final int gen) {
+        if (gen != generation) return;
+        boolean started = false;
+        for (int i = Math.max(0, start); i < activeSources.size(); i++) {
+            if (fallbackJobs.containsKey(activeSources.get(i).id)) continue;
+            started = true;
+            startFallbackJob(i, gen);
+        }
+        if (!started && start >= activeSources.size() && fallbackOrder.isEmpty()) {
+            relaxedExhausted = true;
+        }
+    }
+
+    private void startFallbackJob(final int index, final int gen) {
+        final MusicSource source = activeSources.get(index);
+        final long delay = FALLBACK_STAGGER_MS * fallbackStarted;
+        fallbackStarted++;
+        List<FallbackJob> jobs = new ArrayList<>();
+        jobs.add(new FallbackJob());
+        fallbackJobs.put(source.id, jobs);
+        Log.i(TAG, "relaxed pass queued for " + source.name + " in " + delay + "ms");
+        Runnable start = new Runnable() {
+            @Override
+            public void run() {
+                if (gen != generation) return;
+                resolveFallbackList(source, gen);
+            }
+        };
+        if (delay <= 0) {
+            mainHandler.post(start);
+        } else {
+            mainHandler.postDelayed(start, delay);
+        }
+    }
+
+    private void resolveFallbackList(final MusicSource source, final int gen) {
+        final Future<List<String>> future = sourceExecutor.submit(() -> {
+            List<String> urls = source.fallbackCandidates(currentSong);
+            return urls == null ? new ArrayList<String>() : urls;
+        });
+        networkExecutor.execute(new Runnable() {
+            @Override
+            public void run() {
+                List<String> urls = null;
+                String failure = null;
+                long started = SystemClock.elapsedRealtime();
+                try {
+                    urls = future.get(FALLBACK_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+                } catch (TimeoutException e) {
+                    future.cancel(true);
+                    failure = "解析超时";
+                } catch (ExecutionException e) {
+                    failure = messageOf(e.getCause());
+                } catch (Exception e) {
+                    failure = messageOf(e);
+                }
+                final List<String> resolved = urls;
+                final String reason = failure;
+                final long elapsed = SystemClock.elapsedRealtime() - started;
+                mainHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (gen != generation) return;
+                        int usable = 0;
+                        if (resolved != null) {
+                            for (String url : resolved) {
+                                if (url == null || url.isEmpty() || source.isPlaceholder(url)) {
+                                    continue;
+                                }
+                                if (probed.containsKey(url)) continue;
+                                enqueueFallbackProbe(source, url);
+                                usable++;
+                            }
+                        }
+                        Log.i(TAG, "relaxed[" + source.name + "] "
+                                + (usable > 0 ? "ok " + usable + " url(s)" : "empty")
+                                + " in " + elapsed + "ms " + (reason == null ? "" : reason));
+                        if (usable == 0) {
+                            markRelaxedSourceDone(source, gen);
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    private void enqueueFallbackProbe(MusicSource source, String url) {
+        FallbackJob job = new FallbackJob();
+        job.url = url;
+        job.source = source;
+        job.generation = generation;
+        fallbackOrder.add(job);
+        List<FallbackJob> sourceJobs = fallbackJobs.get(source.id);
+        if (sourceJobs == null) {
+            sourceJobs = new ArrayList<>();
+            fallbackJobs.put(source.id, sourceJobs);
+        }
+        sourceJobs.add(job);
+        probeFallbackLink(job);
+    }
+
+    private void probeFallbackLink(final FallbackJob job) {
+        if (job.generation != generation) return;
+        final MusicSource source = job.source;
+        final long expected = currentSong == null ? 0 : currentSong.durationSec * 1000L;
+        probeExecutor.execute(new Runnable() {
+            @Override
+            public void run() {
+                // A relaxed link may already play in MediaPlayer further down the line; this probe
+                // only answers "does it produce audio, and how long is it?".
+                int actual = MediaProbe.duration(job.url, playbackHeaders(source));
+                if (job.generation != generation) return;
+                final int measured = actual;
+                mainHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (job.generation != generation) return;
+                        job.done = true;
+                        if (measured <= 0) {
+                            Log.w(TAG, "relaxed probe failed source=" + source.name + " " + job.url);
+                            markRelaxedSourceDone(source, job.generation);
+                            return;
+                        }
+                        long delta = expected > 0 ? Math.abs(measured - expected) : 0L;
+                        Log.i(TAG, "relaxed probe source=" + source.name + " duration="
+                                + measured + " delta=" + delta + "ms");
+                        rememberMismatch(job.url, source, delta, job.generation);
+                        claimMismatch(job.generation);
+                        markRelaxedSourceDone(source, job.generation);
+                    }
+                });
+            }
+        });
+    }
+
+    private void markRelaxedSourceDone(MusicSource source, int gen) {
+        if (gen != generation) return;
+        List<FallbackJob> jobs = fallbackJobs.get(source.id);
+        if (jobs == null) jobs = Collections.emptyList();
+        for (FallbackJob job : jobs) {
+            if (!job.done) return;
+        }
+        for (int i = 0; i < activeSources.size(); i++) {
+            if (!activeSources.get(i).id.equals(source.id)) continue;
+            if (i + 1 < activeSources.size() && !fallbackJobs.containsKey(activeSources.get(i + 1).id)) {
+                // Escalation: this source could not help, bring the next one forward.
+                startFallbackJob(i + 1, gen);
+            }
+            break;
+        }
+        boolean allStarted = fallbackJobs.size() >= activeSources.size();
+        if (allStarted) {
+            boolean allDone = true;
+            for (FallbackJob job : fallbackOrder) {
+                if (!job.done) {
+                    allDone = false;
+                    break;
+                }
+            }
+            relaxedExhausted = allDone;
+            if (allDone) tryLastResort(gen);
+        }
+    }
+
+    private void claimMismatch(int gen) {
+        if (gen != generation || prepared || playingProbeIndex >= 0) return;
+        if (mismatchCandidate == null || mismatchCandidate.gen != gen) return;
+        tryLastResort(gen);
+    }
+
+    /**
+     * Records the best unusable stream seen so far. "Best" means the one most likely to be the
+     * same song: the smallest duration difference wins, because a version that is 5s off is a
+     * better fallback than a 30s DJ edit.
+     */
+    private void rememberMismatch(String url, MusicSource source, long deltaMs, int gen) {
+        if (gen != generation || url == null || url.isEmpty()) return;
+        Mismatched candidate = new Mismatched(url, source, deltaMs, gen);
+        if (mismatchCandidate == null || mismatchCandidate.gen != generation) {
+            mismatchCandidate = candidate;
+            Log.i(TAG, "remembered fallback candidate source=" + source.name
+                    + " delta=" + deltaMs + "ms");
+            return;
+        }
+        if (deltaMs < mismatchCandidate.deltaMs) {
+            mismatchCandidate = candidate;
+            mismatchOrigins.clear();
+            Log.i(TAG, "better fallback candidate source=" + source.name
+                    + " delta=" + deltaMs + "ms");
+        }
+    }
+
+    /**
+     * Plays the remembered mismatched stream, tagged as degraded so the lyrics switch to manual
+     * scrolling and the UI explains why. A stream that is already known to be playable (from the
+     * strict pass) goes straight to the player; one only measured by the relaxed pass is first
+     * proved to be a real audio stream, because a mislabeled page must not become "prepared".
+     */
+    private void tryLastResort(int gen) {
+        if (gen != generation) return;
+        if (prepared) return;
+        if (playingProbeIndex >= 0) return;
+        if (mismatchCandidate != null && mismatchCandidate.gen == generation) {
+            Mismatched candidate = mismatchCandidate;
+            Log.i(TAG, "all sources failed; trying last-resort stream from " + candidate.source.name
+                    + " (delta " + candidate.deltaMs + "ms)");
+            sourceStatus = "所有音源时长不符，改用替代版预览…";
+            loading = true;
+            broadcastState(false);
+            mainHandler.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    if (gen != generation || prepared) return;
+                    preparePlayer(candidate.url, candidate.source, gen, -1, true);
+                }
+            }, RETRY_DELAY_MS);
+            return;
+        }
+        // Nothing usable from the relaxed pass ever arrived: work through whatever the strict
+        // pass already proved playable, closest-timed first.
+        if (!rejectedProbes.isEmpty()) {
+            List<Probe> sorted = new ArrayList<>(rejectedProbes);
+            Collections.sort(sorted, (a, b) -> Long.compare(a.deltaMs, b.deltaMs));
+            for (Probe probe : sorted) {
+                if (probe.triedAsFallback) continue;
+                probe.triedAsFallback = true;
+                Log.i(TAG, "last resort after relaxed pass: " + probe.source.name
+                        + " delta=" + probe.deltaMs + "ms");
+                sourceStatus = "改用已通过的替代版预览…";
+                loading = true;
+                broadcastState(false);
+                preparePlayer(probe.url, probe.source, gen, -1, true);
+                return;
+            }
+        }
+        fail(failureSummary());
+    }
+
+    private String failureSummary() {
+        if (durationRejects > 0) {
+            return "联网音源都没有可用的音频（已尝试 " + durationRejects
+                    + " 个候选），请检查网络或稍后重试";
+        }
+        return "暂时没有找到可用的音源，请检查网络或稍后重试";
+    }
+
+    /**
+     * Opens {@code url} and starts it. The strict duration comparison happens here, in
+     * {@code onPrepared}, because that is where the real media length first exists.
+     *
+     * @param lastResort true for a stream that is being played <em>despite</em> a duration
+     *                   mismatch. It is accepted as an explicitly labelled substitution, and the
+     *                   gate is skipped instead of rejecting the one stream that can produce
+     *                   sound -- the bug that used to leave the player silent.
+     */
+    private void preparePlayer(final String url, final MusicSource source, final int gen,
+                               final int sourceIndex, final boolean lastResort) {
+        // Last line of defence: a source may hand back an empty or malformed URL (a playlist
+        // entry with no songmid, an API that answered 200 with no url). setDataSource("") would
+        // throw on a background callback, so it is rejected here as an ordinary attempt failure.
+        if (url == null || url.trim().isEmpty()
+                || !(url.startsWith("http://") || url.startsWith("https://"))) {
+            Log.w(TAG, "rejecting unusable url from "
+                    + (source == null ? "?" : source.name) + ": \"" + url + "\"");
+            onAttemptFailed(source, gen, sourceIndex, sourceUrlIndex, "音源地址为空", lastResort);
+            return;
+        }
+        releasePlayer();
+        preparingUrl = url;
+        final int token = ++prepareToken;
+        loading = true;
+        prepared = false;
+        broadcastState(false);
+        try {
+            final MediaPlayer mp = new MediaPlayer();
+            player = mp;
+            AudioAttributes attributes = new AudioAttributes.Builder()
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .build();
+            mp.setAudioAttributes(attributes);
+            mp.setWakeMode(getApplicationContext(), PowerManager.PARTIAL_WAKE_LOCK);
+
+            mp.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
+                @Override
+                public void onPrepared(MediaPlayer mediaPlayer) {
+                    if (gen != generation || token != prepareToken || mediaPlayer != player) {
+                        try {
+                            mediaPlayer.release();
+                        } catch (Exception ignored) {
+                        }
+                        return;
+                    }
+                    cancelPrepareTimeout();
+                    int actual = 0;
+                    try {
+                        actual = mediaPlayer.getDuration();
+                    } catch (Exception ignored) {
+                    }
+                    int expected = currentSong == null ? 0 : currentSong.durationSec * 1000;
+                    if (actual <= 0) {
+                        // Nothing audible: a stream of unknown length cannot be a preview.
+                        Log.w(TAG, "prepared without duration, discarding: " + url);
+                        releasePlayer();
+                        onAttemptFailed(source, gen, sourceIndex, -1, "音频为空", lastResort);
+                        return;
+                    }
+
+                    // ---- strict duration gate ------------------------------------------
+                    // A wrong duration means wrong content (clip, extended edit, sped-up mix)
+                    // and therefore drifted lyrics, so it is never accepted as a normal result.
+                    // It is not thrown away either: every such stream stays playable and is
+                    // ranked by how close it is, so the closest one can serve as a preview.
+                    if (!lastResort && source.isStrictDuration() && expected > 0) {
+                        int delta = Math.abs(actual - expected);
+                        int tolerance = source.durationToleranceMs();
+                        Log.i(TAG, "duration-check source=" + source.name
+                                + " expected=" + expected + "ms actual=" + actual + "ms delta="
+                                + delta + "ms tolerance=" + tolerance + "ms");
+                        if (delta > tolerance) {
+                            durationRejects++;
+                            Log.w(TAG, "duration-check REJECT source=" + source.name
+                                    + " delta=" + delta + "ms > " + tolerance + "ms");
+                            recordRejected(new Probe(url, source, delta, actual, gen));
+                            releasePlayer();
+                            sourceUrlIndex++;
+                            if (sourceUrlIndex < sourceUrls.size()) {
+                                sourceStatus = "「" + source.name + "」时长差 " + (delta / 1000.0)
+                                        + " 秒，换下一个候选…";
+                                broadcastState(false);
+                                mainHandler.postDelayed(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        if (gen == generation) {
+                                            prepareCurrentUrl(source, gen, sourceIndex);
+                                        }
+                                    }
+                                }, 120L);
+                            } else {
+                                sourceStatus = "「" + source.name + "」音频时长与原曲相差 "
+                                        + (delta / 1000.0) + " 秒，切换音源…";
+                                broadcastState(false);
+                                skipToNextSource(gen, sourceIndex, source, "时长不符");
+                            }
+                            return;
+                        }
+                    }
+
+                    boolean clip = looksLikePreview(actual, expected);
+                    if (clip && !source.fallback && !lastResort) {
+                        Log.i(TAG, "source " + source.name + " returned preview " + actual + "ms");
+                        sourceStatus = "源「" + source.name + "」仅返回试听，切换中…";
+                        broadcastState(false);
+                        releasePlayer();
+                        // A trial clip is still audible, so it stays a candidate: the user asked
+                        // for sound over silence, and the banner says what it is.
+                        recordRejected(new Probe(url, source, Math.abs(actual - expected), actual, gen));
+                        skipToNextSource(gen, sourceIndex, source, "试听片段");
+                        return;
+                    }
+                    prepared = true;
+                    loading = false;
+                    playing = true;
+                    preview = clip;
+                    error = "";
+                    cancelOverallTimeout();
+                    cancelFallbackStagger();
+                    playingProbeIndex = -1;
+                    durationMs = actual;
+                    // The strict gate (or the relaxed/last-resort path) accepted this stream:
+                    // the race is decided, everyone still resolving is no longer needed.
+                    if (raceWinner < 0 && raceActive) onRaceWon(source, sourceIndex);
+                    else cancelRace();
+                    // Degraded mode: the stream is audible but its timeline does not match the
+                    // original recording, so the UI must stop auto-following the lyrics.
+                    durationMismatch = lastResort;
+                    if (lastResort) {
+                        degradedSourceName = source.name;
+                        degradedDeltaMs = expected > 0 ? Math.abs(actual - expected) : 0L;
+                        Log.w(TAG, "playing DEGRADED stream source=" + source.name
+                                + " delta=" + degradedDeltaMs + "ms actual=" + actual + "ms");
+                    } else {
+                        degradedSourceName = "";
+                        degradedDeltaMs = 0;
+                    }
+                    try {
+                        mediaPlayer.start();
+                    } catch (Exception e) {
+                        fail("播放器启动失败");
+                        return;
+                    }
+                    activeSource = source;
+                    requestAudioFocus();
+                    scheduleTicker();
+                    sourceStatus = lastResort
+                            ? "替代版预览 · " + source.playbackLabel()
+                            : (clip ? "试听片段 · " : "竞速胜出 · ") + source.playbackLabel();
+                    // Only a normally accepted stream is worth remembering; a substituted version
+                    // must not poison the cache for the next play.
+                    Context ctx = PlaybackService.this;
+                    if (!lastResort) {
+                        RouteCache.put(ctx, currentSong, source, url);
+                        cachedPlayback = false;
+                    } else {
+                        if (cachedPlayback) RouteCache.remove(ctx, currentSong);
+                        cachedPlayback = false;
+                    }
+                    // Playback actually started: this is the moment worth remembering as a
+                    // listening-history event (not the tap, not a failed resolve).
+                    if (currentSong != null) RecentStore.record(ctx, currentSong);
+                    Log.i(TAG, "prepared source=" + source.name + " url=" + sourceUrlIndex
+                            + " duration=" + durationMs + " preview=" + preview
+                            + " mismatch=" + durationMismatch
+                            + (durationMismatch ? " delta=" + degradedDeltaMs + "ms" : ""));
+                    broadcastState(false);
+                    updateNotification();
+                    retryLyricsIfEmpty(source, gen);
+                    // A non-original stream (video upload, cover, live take) usually carries an
+                    // intro the studio LRC knows nothing about, so the first vocal line is
+                    // measured and the timeline shifted by that amount.
+                    activeStreamUrl = url;
+                    activeStreamSource = source;
+                    activeStreamIsFallback = durationMismatch || lastResort;
+                    if (activeStreamIsFallback) {
+                        alignLyricsToAudio(source, url, gen);
+                    }
+                }
+            });
+            mp.setOnErrorListener(new MediaPlayer.OnErrorListener() {
+                @Override
+                public boolean onError(MediaPlayer mediaPlayer, int what, int extra) {
+                    if (gen != generation || token != prepareToken || mediaPlayer != player) {
+                        return true;
+                    }
+                    cancelPrepareTimeout();
+                    releasePlayer();
+                    onAttemptFailed(source, gen, sourceIndex, sourceUrlIndex,
+                            "播放器错误：" + what + "/" + extra, lastResort);
+                    return true;
+                }
+            });
+            mp.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
+                @Override
+                public void onCompletion(MediaPlayer mediaPlayer) {
+                    if (mediaPlayer != player) return;
+                    playing = false;
+                    prepared = false;
+                    try {
+                        lastPositionMs = mediaPlayer.getDuration();
+                    } catch (Exception ignored) {
+                    }
+                    stopTicker();
+                    overlay.setPosition(lastPositionMs);
+                    broadcastState(false);
+                    updateNotification();
+                    // End of track: the play mode decides whether anything follows.
+                    mainHandler.postDelayed(new Runnable() {
+                        @Override
+                        public void run() {
+                            onTrackFinished(gen);
+                        }
+                    }, 150L);
+                }
+            });
+
+            mp.setDataSource(getApplicationContext(), Uri.parse(url),
+                    playbackHeaders(source));
+            final long timeoutMs = lastResort ? FALLBACK_PROBE_TIMEOUT_MS : PREPARE_TIMEOUT_MS;
+            prepareTimeout = new Runnable() {
+                @Override
+                public void run() {
+                    if (gen != generation || token != prepareToken || prepared) return;
+                    Log.w(TAG, "prepare timeout " + (timeoutMs / 1000) + "s source=" + source.name
+                            + (lastResort ? " (fallback)" : ""));
+                    if (lastResort) {
+                        // The replacement stream did not open in time. Whatever else is known to
+                        // be playable gets its turn instead of leaving the user with a dead player.
+                        Log.w(TAG, "fallback stream timed out, trying the next known-good one");
+                    }
+                    releasePlayer();
+                    onAttemptFailed(source, gen, sourceIndex, sourceUrlIndex, "加载超时", lastResort);
+                }
+            };
+            mainHandler.postDelayed(prepareTimeout, timeoutMs);
+            mp.prepareAsync();
+        } catch (Exception e) {
+            cancelPrepareTimeout();
+            releasePlayer();
+            onAttemptFailed(source, gen, sourceIndex, sourceUrlIndex, messageOf(e), lastResort);
+        }
+    }
+
+    /**
+     * One preparation attempt did not produce audio. Strict attempts walk the candidates of the
+     * current source and then the pool; a failed last-resort attempt immediately tries the
+     * next-best stream that is already known to be playable.
+     */
+    private void onAttemptFailed(MusicSource source, int gen, int sourceIndex,
+                                 int failedUrlIndex, String reason, boolean lastResort) {
+        if (gen != generation) return;
+        if (lastResort) {
+            if (mismatchCandidate != null && mismatchCandidate.url != null
+                    && mismatchCandidate.url.equals(preparingUrl)) {
+                // Never retry the same stream: it just failed.
+                mismatchOrigins.add(mismatchCandidate.source.id);
+            }
+            mismatchCandidate = null;
+            sourceStatus = "替代版流不可用，改用其他替代源…";
+            loading = true;
+            broadcastState(false);
+            mainHandler.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    if (gen == generation) tryLastResort(gen);
+                }
+            }, RETRY_DELAY_MS);
+            return;
+        }
+        if (failedUrlIndex >= 0) sourceUrlIndex = failedUrlIndex + 1;
+        if (sourceUrlIndex < sourceUrls.size()) {
+            prepareCurrentUrl(source, gen, sourceIndex);
+        } else {
+            onSourceFailed(gen, sourceIndex, source, reason);
+        }
+        // A preparation test ended without a strict match: the race may now be over even when
+        // no source produced another candidate, so the pool must not wait for anything else.
+        if (raceActive && raceWinner < 0) onRaceAttemptDone(sourceIndex, gen);
+    }
+
+    /** Keeps the closest-timed replacement stream; earlier records stay available as backups. */
+    private void recordRejected(Probe probe) {
+        if (probe == null || probe.url == null || probe.url.isEmpty()) return;
+        if (probed.containsKey(probe.url)) return;
+        probed.put(probe.url, probe);
+        rejectedProbes.add(probe);
+        rememberMismatch(probe.url, probe.source, probe.deltaMs, probe.gen);
+    }
+
+    /**
+     * QQ lyrics may be empty for tracks whose mid drifted; once audio is actually playing we know
+     * the song is real, so a second broader attempt is worth one background request.
+     */
+    private void retryLyricsIfEmpty(MusicSource source, int gen) {
+        if (!lyrics.isEmpty() || networkExecutor == null) return;
+        final Song song = currentSong;
+        if (song == null) return;
+        networkExecutor.execute(new Runnable() {
+            @Override
+            public void run() {
+                String raw = ApiClient.getLyricsFallback(song);
+                if (raw == null || raw.trim().isEmpty()) return;
+                if (gen != generation) return;
+                mainExecutorApply(raw);
+            }
+        });
+    }
+
+    private void mainExecutorApply(final String raw) {
+        mainHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (lyrics.isEmpty()) applyLyrics(raw);
+            }
+        });
+    }
+
+    /**
+     * Headers for MediaPlayer. The default QQ Referer only makes sense for QQ-hosted CDNs; every
+     * other platform rejects a foreign Referer, so source-specific headers always win.
+     */
+    private Map<String, String> playbackHeaders(MusicSource source) {
+        Map<String, String> headers = new HashMap<>();
+        headers.put("User-Agent", Http.UA);
+        headers.put("Accept", "*/*");
+        Map<String, String> extra = source == null ? null : source.playbackHeaders();
+        if (extra != null) headers.putAll(extra);
+        if (!headers.containsKey("Referer")) headers.put("Referer", Http.QQ_REFERER);
+        return headers;
+    }
+
+    private boolean looksLikePreview(int actualMs, int expectedMs) {
+        if (actualMs <= 0 || expectedMs <= 0) return false;
+        if (actualMs <= 65000 && expectedMs > 100000) return true;
+        return expectedMs > 110000 && actualMs < expectedMs * 0.72;
+    }
+
+    /**
+     * The user says the current audio is the wrong version (e.g. a cover). Ban the source that
+     * produced it for this song, drop the cached URL so it cannot be replayed, then re-run the
+     * pool with that source excluded. Repeated reports walk further down the pool.
+     */
+    private void reportWrongSource(String wrongArtist) {
+        if (currentSong == null || activeSource == null) {
+            error = "当前没有正在播放的音源";
+            broadcastState(false);
+            return;
+        }
+        Song song = currentSong;
+        MusicSource bad = activeSource;
+        SourceBlacklist.add(this, song, bad, wrongArtist);
+        RouteCache.remove(this, song);
+        Log.i(TAG, "user reported wrong source " + bad.name + " for " + song.title);
+        reswitch(false);
+    }
+
+    /** Restarts resolution for the current song with the blacklist applied. */
+    private void reswitch(boolean clearMismatchForSong) {
+        if (currentSong == null) return;
+        if (clearMismatchForSong) {
+            // An explicit "search again" means "the song, as I asked for it": drop the recalled
+            // replacement so every source is retried honestly from scratch.
+            mismatchCandidate = null;
+            mismatchOrigins.clear();
+            rejectedProbes.clear();
+            probed.clear();
+        }
+        Log.i(TAG, "re-resolving " + currentSong.title + " with blacklist applied");
+        beginSong(currentSong);
+    }
+
+    private void togglePlayback() {
+        if (player == null || !prepared) return;
+        try {
+            if (playing) {
+                player.pause();
+                playing = false;
+                lastPositionMs = player.getCurrentPosition();
+                stopTicker();
+            } else {
+                requestAudioFocus();
+                player.start();
+                playing = true;
+                scheduleTicker();
+            }
+            broadcastState(false);
+            updateNotification();
+        } catch (Exception e) {
+            fail("播放控制失败");
+        }
+    }
+
+    private void pauseInternal() {
+        if (player == null || !prepared || !playing) return;
+        try {
+            player.pause();
+            playing = false;
+            lastPositionMs = player.getCurrentPosition();
+            stopTicker();
+            broadcastState(false);
+            updateNotification();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void seekTo(int ms) {
+        if (player == null || !prepared) return;
+        int clamped = Math.max(0, Math.min(ms, durationMs > 0 ? durationMs : ms));
+        try {
+            player.seekTo(clamped);
+            lastPositionMs = clamped;
+            overlay.setPosition(clamped);
+            broadcastState(false);
+        } catch (Exception ignored) {
+        }
+    }
+
+    // ---------------------------------------------------------------------------------
+    // Queue / play mode
+    // ---------------------------------------------------------------------------------
+
+    /**
+     * End of track. The mode decides what happens: single loop restarts, list loop and shuffle
+     * find another track, sequential stops. Every branch keeps the queue and index in sync so the
+     * UI's next/previous state stays truthful.
+     */
+    private void onTrackFinished(int gen) {
+        if (gen != generation) return;
+        if (!queue.isEmpty() && queueIndex >= 0) {
+            int next = playMode.nextIndex(queueIndex, queue.size(), random);
+            if (next < 0) {
+                Log.i(TAG, "queue finished (sequential), stopping");
+                playing = false;
+                sourceStatus = "播放完毕";
+                broadcastState(false);
+                updateNotification();
+                return;
+            }
+            if (next == queueIndex) {
+                Log.i(TAG, "single loop: replaying " + currentSong.title);
+                beginSong(currentSong);
+            } else {
+                Log.i(TAG, "auto next " + queueIndex + " -> " + next + " (" + playMode.name() + ")");
+                queueIndex = next;
+                saveQueue();
+                beginSong(queue.get(queueIndex));
+            }
+            return;
+        }
+        if (playMode == PlayMode.LOOP_ONE && currentSong != null) {
+            beginSong(currentSong);
+            return;
+        }
+        playing = false;
+        prepared = false;
+        broadcastState(false);
+        updateNotification();
+    }
+
+    private void nextTrack() {
+        if (queue.isEmpty()) return;
+        if (queueIndex < 0) queueIndex = 0;
+        int next = playMode.nextIndex(queueIndex, queue.size(), random);
+        if (next < 0) {
+            error = "已是最后一首（顺序播放）";
+            broadcastState(false);
+            return;
+        }
+        queueIndex = next;
+        saveQueue();
+        beginSong(queue.get(queueIndex));
+    }
+
+    private void previousTrack() {
+        if (queue.isEmpty()) return;
+        // A deliberate "previous" mid-track restarts the song first, like every player does.
+        if (lastPositionMs > 5000) {
+            seekTo(0);
+            return;
+        }
+        if (queueIndex < 0) queueIndex = 0;
+        int previous = playMode.previousIndex(queueIndex, queue.size(), random);
+        if (previous < 0 || previous == queueIndex) {
+            seekTo(0);
+            return;
+        }
+        queueIndex = previous;
+        saveQueue();
+        beginSong(queue.get(queueIndex));
+    }
+
+    private void playAtIndex(int index) {
+        if (queue.isEmpty()) return;
+        if (index < 0 || index >= queue.size()) return;
+        if (index == queueIndex && prepared) return;
+        queueIndex = index;
+        saveQueue();
+        beginSong(queue.get(queueIndex));
+    }
+
+    private void cyclePlayMode() {
+        playMode = playMode.next();
+        PlayMode.save(this, playMode);
+        Log.i(TAG, "play mode -> " + playMode.name());
+        broadcastState(false);
+        updateNotification();
+    }
+
+    private void saveQueue() {
+        try {
+            List<Song> snapshot = queue.size() > MAX_PERSISTED
+                    ? new ArrayList<>(queue.subList(0, MAX_PERSISTED))
+                    : queue;
+            int index = Math.min(queueIndex, snapshot.size() - 1);
+            getSharedPreferences(PREFS_QUEUE, MODE_PRIVATE).edit()
+                    .putString(KEY_QUEUE_JSON, Song.encodeList(snapshot))
+                    .putInt(KEY_QUEUE_INDEX, index)
+                    .commit();
+        } catch (Exception e) {
+            Log.w(TAG, "saveQueue failed", e);
+        }
+    }
+
+    private void restoreQueue() {
+        if (!queue.isEmpty()) return;
+        try {
+            SharedPreferences prefs = getSharedPreferences(PREFS_QUEUE, MODE_PRIVATE);
+            String raw = prefs.getString(KEY_QUEUE_JSON, "");
+            List<Song> restored = Song.decodeList(raw);
+            if (restored.isEmpty()) return;
+            queue = restored;
+            queueIndex = Math.max(0, Math.min(prefs.getInt(KEY_QUEUE_INDEX, 0), restored.size() - 1));
+            Log.i(TAG, "restored queue " + restored.size() + "@" + queueIndex);
+        } catch (Exception e) {
+            Log.w(TAG, "restoreQueue failed", e);
+        }
+    }
+
+    private void applyLyrics(String rawLrc) {
+        lyricText = rawLrc == null ? "" : rawLrc;
+        lyrics = parseLyricsWithShift(lyricText, lyricShiftMs);
+        overlay.setLyrics(lyrics);
+        overlay.setPosition(lastPositionMs);
+        // The onset may have been measured while this LRC request was still in flight.
+        if (measuredOnsetMs > 0 && lyricShiftMs == 0 && !lyrics.isEmpty()) {
+            applyLyricShift(measuredOnsetMs, generation, lyricToken);
+        } else if (measuredOnsetMs == 0 && !onsetAnalysisStarted && prepared
+                && activeStreamSource != null && !activeStreamUrl.isEmpty()
+                && activeStreamIsFallback) {
+            // Lyrics arrived before the analysis ran: start it now, it no longer has to wait.
+            alignLyricsToAudio(activeStreamSource, activeStreamUrl, generation);
+        }
+        broadcastState(true);
+    }
+
+    /** Parses the LRC and applies a positive shift when the stream has a longer intro. */
+    private static List<LrcLine> parseLyricsWithShift(String raw, long shiftMs) {
+        List<LrcLine> parsed = LrcParser.parse(raw);
+        if (shiftMs == 0 || parsed.isEmpty()) return parsed;
+        List<LrcLine> shifted = new ArrayList<>(parsed.size());
+        for (LrcLine line : parsed) {
+            long shiftedTime = line.timeMs + shiftMs;
+            shifted.add(new LrcLine((int) Math.max(0, shiftedTime), line.text));
+        }
+        return shifted;
+    }
+
+    /**
+     * Finds where the first voice starts in the audio that is actually playing and shifts the
+     * lyric timeline by the difference. Runs entirely on {@link #vadExecutor}; the decoded head
+     * is analysed by three independent detectors whose onsets are voted on.
+     *
+     * <p>The measurement does not depend on the lyrics: the onset is stored as
+     * {@link #measuredOnsetMs} and applied by {@link #applyLyricShift} as soon as lyrics exist.
+     * Lyrics arrive asynchronously, so waiting for them here would silently skip every song
+     * whose LRC request finished after playback started.</p>
+     *
+     * <p>Only a stream that starts <em>later</em> than the lyric's first line is corrected: an
+     * earlier start means the lyrics themselves lead the recording, which a shift cannot fix
+     * and which manual scrolling already handles.</p>
+     */
+    private void alignLyricsToAudio(final MusicSource source, final String url, final int gen) {
+        if (vadExecutor == null || source == null || url == null || url.isEmpty()) return;
+        if (onsetAnalysisStarted) return;
+        onsetAnalysisStarted = true;
+        final Map<String, String> headers = playbackHeaders(source);
+        final int token = ++lyricToken;
+        try {
+            vadExecutor.execute(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        if (gen != generation || token != lyricToken) return;
+                        long started = SystemClock.elapsedRealtime();
+                        short[] pcm = PcmDecoder.decodeHead(url, VoiceOnsetDetector.WINDOW_SECONDS,
+                                headers);
+                        if (pcm.length == 0) {
+                            Log.i(TAG, "vad: no pcm decoded, skipping alignment");
+                            return;
+                        }
+                        VoiceOnsetDetector.Result result = VoiceOnsetDetector.analyze(pcm);
+                        final long shift = VoiceOnsetDetector.shiftFrom(result);
+                        Log.i(TAG, "vad: " + result.reason + " shift=" + shift
+                                + "ms analysed=" + pcm.length + " samples in "
+                                + (SystemClock.elapsedRealtime() - started) + "ms");
+                        if (shift <= 0) return;
+                        mainHandler.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                onOnsetMeasured(shift, gen, token);
+                            }
+                        });
+                    } catch (Throwable t) {
+                        // Analysis is a best-effort enhancement: never disturb playback.
+                        Log.w(TAG, "vad analysis failed", t);
+                    }
+                }
+            });
+        } catch (Exception e) {
+            Log.w(TAG, "vad scheduling failed: " + e.getMessage());
+        }
+    }
+
+    /** Main-thread handover of a measured shift; applies now or when the lyrics show up. */
+    private void onOnsetMeasured(long shiftMs, int gen, int token) {
+        if (gen != generation || token != lyricToken) return;
+        if (shiftMs <= 0) return;
+        measuredOnsetMs = shiftMs;
+        if (lyrics.isEmpty()) {
+            Log.i(TAG, "vad: shift " + shiftMs + "ms recorded, waiting for lyrics");
+            return;
+        }
+        applyLyricShift(shiftMs, gen, token);
+    }
+
+    /** Applies a measured onset shift on the main thread and tells the user. */
+    private void applyLyricShift(long shiftMs, int gen, int token) {
+        if (gen != generation || token != lyricToken || lyrics.isEmpty()) return;
+        // A stream that starts earlier than the lyrics cannot be repaired by shifting forward.
+        if (shiftMs <= 0) return;
+        if (shiftMs == lyricShiftMs) return;
+        lyricShiftMs = shiftMs;
+        lyrics = parseLyricsWithShift(lyricText, lyricShiftMs);
+        overlay.setLyrics(lyrics);
+        overlay.setPosition(lastPositionMs);
+        sourceStatus = "歌词已智能对齐（偏差 " + (shiftMs / 1000.0) + " 秒）· "
+                + (activeSource == null ? "" : activeSource.playbackLabel());
+        Log.i(TAG, "lyrics shifted by " + shiftMs + "ms for source "
+                + (activeSource == null ? "?" : activeSource.name));
+        broadcastState(true);
+        updateNotification();
+    }
+
+    private void fail(String reason) {
+        cancelOverallTimeout();
+        cancelFallbackStagger();
+        cancelRace();
+        error = reason == null || reason.trim().isEmpty() ? failureSummary() : reason;
+        loading = false;
+        sourceStatus = "";
+        stopTicker();
+        releasePlayer();
+        playing = false;
+        prepared = false;
+        preview = false;
+        durationMismatch = false;
+        broadcastState(false);
+        updateNotification();
+    }
+
+    private void toggleOverlay() {
+        if (overlay.isShowing()) {
+            overlay.hide();
+            broadcastState(false);
+        } else {
+            showOverlay();
+        }
+    }
+
+    private void showOverlay() {
+        if (overlay.show()) {
+            overlay.setLyrics(lyrics);
+            overlay.setPosition(lastPositionMs);
+            broadcastState(false);
+        } else {
+            overlay.rememberEnabled(false);
+            error = "请在系统设置中允许“显示在其他应用上层”";
+            broadcastState(false);
+        }
+    }
+
+    private void scheduleTicker() {
+        mainHandler.removeCallbacks(ticker);
+        mainHandler.post(ticker);
+    }
+
+    private void stopTicker() {
+        mainHandler.removeCallbacks(ticker);
+    }
+
+    private void cancelPrepareTimeout() {
+        if (prepareTimeout != null) {
+            mainHandler.removeCallbacks(prepareTimeout);
+            prepareTimeout = null;
+        }
+    }
+
+    private void cancelOverallTimeout() {
+        if (overallTimeout != null) {
+            mainHandler.removeCallbacks(overallTimeout);
+            overallTimeout = null;
+        }
+    }
+
+    private void cancelFallbackStagger() {
+        if (fallbackStagger != null) {
+            mainHandler.removeCallbacks(fallbackStagger);
+            fallbackStagger = null;
+        }
+    }
+
+    private void releasePlayer() {
+        cancelPrepareTimeout();
+        stopTicker();
+        if (player != null) {
+            try {
+                player.reset();
+            } catch (Exception ignored) {
+            }
+            try {
+                player.release();
+            } catch (Exception ignored) {
+            }
+            player = null;
+        }
+        prepared = false;
+        playing = false;
+    }
+
+    private void ensureForeground() {
+        if (!foregroundStarted) {
+            startForeground(NOTIFICATION_ID, buildNotification());
+            foregroundStarted = true;
+        }
+    }
+
+    // ---------------------------------------------------------------------------------
+    // Media session (what turns the notification into a real media card)
+    // ---------------------------------------------------------------------------------
+
+    private MediaSessionCompat mediaSession;
+    /** Bitmaps for the notification, decoded off the main thread and kept current. */
+    private final java.util.Map<String, android.graphics.Bitmap> coverCache =
+            new java.util.HashMap<>();
+
+    /**
+     * Creates the session once and keeps it in sync with playback.
+     *
+     * <p>Without an active session whose token is handed to {@code MediaStyle}, EMUI/HarmonyOS
+     * renders this as an ordinary notification - a collapsed row with no cover and no transport
+     * buttons in the shade or on the lock screen. The callbacks mirror the intents the
+     * notification already sends, so both paths do exactly the same thing.</p>
+     */
+    private void ensureMediaSession() {
+        if (mediaSession != null) return;
+        try {
+            mediaSession = new MediaSessionCompat(this, "VKeysMusic");
+            mediaSession.setFlags(MediaSessionCompat.FLAG_HANDLES_MEDIA_BUTTONS
+                    | MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS);
+            mediaSession.setCallback(new MediaSessionCompat.Callback() {
+                @Override
+                public void onPlay() {
+                    if (!playing) togglePlayback();
+                }
+
+                @Override
+                public void onPause() {
+                    if (playing) togglePlayback();
+                }
+
+                @Override
+                public void onSkipToNext() {
+                    nextTrack();
+                }
+
+                @Override
+                public void onSkipToPrevious() {
+                    previousTrack();
+                }
+
+                @Override
+                public void onStop() {
+                    shutdown();
+                }
+
+                @Override
+                public void onSeekTo(long positionMs) {
+                    seekTo((int) Math.max(0, Math.min(Integer.MAX_VALUE, positionMs)));
+                }
+            });
+            mediaSession.setActive(true);
+            refreshMediaSession();
+            Log.i(TAG, "media session created");
+        } catch (Throwable e) {
+            Log.w(TAG, "media session unavailable: " + e);
+            mediaSession = null;
+        }
+    }
+
+    /** Pushes the current track, playback state and transport actions into the session. */
+    private void refreshMediaSession() {
+        if (mediaSession == null) return;
+        try {
+            Song song = currentSong;
+            MediaMetadataCompat.Builder metadata = new MediaMetadataCompat.Builder()
+                    .putString(MediaMetadataCompat.METADATA_KEY_TITLE,
+                            song == null ? "VKeys 音乐" : song.title)
+                    .putString(MediaMetadataCompat.METADATA_KEY_ARTIST,
+                            song == null ? "" : song.artist)
+                    .putString(MediaMetadataCompat.METADATA_KEY_ALBUM,
+                            song == null ? "" : song.album)
+                    .putLong(MediaMetadataCompat.METADATA_KEY_DURATION,
+                            durationMs > 0 ? durationMs : Math.max(0, song == null
+                                    ? 0 : song.durationSec * 1000L));
+            if (song != null && !song.cover.isEmpty()) {
+                android.graphics.Bitmap art = coverCache.get(song.cover);
+                if (art != null) {
+                    metadata.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, art);
+                    metadata.putBitmap(MediaMetadataCompat.METADATA_KEY_ART, art);
+                } else {
+                    loadCoverAsync(song.cover);
+                }
+            }
+            mediaSession.setMetadata(metadata.build());
+
+            int state = playing ? PlaybackStateCompat.STATE_PLAYING
+                    : (prepared ? PlaybackStateCompat.STATE_PAUSED
+                    : (loading ? PlaybackStateCompat.STATE_BUFFERING
+                    : PlaybackStateCompat.STATE_NONE));
+            PlaybackStateCompat.Builder playback = new PlaybackStateCompat.Builder()
+                    .setActions(PlaybackStateCompat.ACTION_PLAY
+                            | PlaybackStateCompat.ACTION_PAUSE
+                            | PlaybackStateCompat.ACTION_PLAY_PAUSE
+                            | PlaybackStateCompat.ACTION_SKIP_TO_NEXT
+                            | PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS
+                            | PlaybackStateCompat.ACTION_STOP
+                            | PlaybackStateCompat.ACTION_SEEK_TO)
+                    .setState(state, lastPositionMs,
+                            playing ? 1f : 0f);
+            mediaSession.setPlaybackState(playback.build());
+        } catch (Throwable e) {
+            Log.w(TAG, "refreshMediaSession failed: " + e);
+        }
+    }
+
+    /** Decodes one cover and re-posts the notification once it is ready. */
+    private void loadCoverAsync(final String url) {
+        if (url == null || url.isEmpty() || coverLoading.contains(url)) return;
+        coverLoading.add(url);
+        new Thread(() -> {
+            android.graphics.Bitmap bitmap = null;
+            java.net.HttpURLConnection conn = null;
+            try {
+                conn = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+                conn.setConnectTimeout(6000);
+                conn.setReadTimeout(8000);
+                conn.setRequestProperty("User-Agent", Http.UA);
+                conn.setRequestProperty("Referer", Http.QQ_REFERER);
+                try (java.io.InputStream in = conn.getInputStream()) {
+                    bitmap = android.graphics.BitmapFactory.decodeStream(in);
+                }
+            } catch (Exception ignored) {
+                // No cover is acceptable: the card simply shows its default artwork.
+            } finally {
+                if (conn != null) conn.disconnect();
+                coverLoading.remove(url);
+            }
+            final android.graphics.Bitmap art = bitmap;
+            if (art == null) return;
+            mainHandler.post(() -> {
+                coverCache.put(url, art);
+                if (art.getByteCount() > 2 * 1024 * 1024) {
+                    // Very large art slows down notification rendering on EMUI; keep it bounded.
+                    android.graphics.Bitmap scaled = android.graphics.Bitmap.createScaledBitmap(
+                            art, 512, 512, true);
+                    coverCache.put(url, scaled);
+                }
+                refreshMediaSession();
+                updateNotification();
+            });
+        }, "vkeys-cover").start();
+    }
+
+    /** URLs whose cover is being fetched, so one missing image is not retried in a loop. */
+    private final java.util.Set<String> coverLoading =
+            java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
+
+    private Notification buildNotification() {
+        Intent contentIntent = new Intent(this, PlayerActivity.class);
+        contentIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        PendingIntent content = PendingIntent.getActivity(this, 10, contentIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
+        String title = currentSong == null ? "VKeys 音乐" : currentSong.title;
+        String text;
+        if (currentSong == null) text = "搜索一首歌，开始播放";
+        else if (loading) text = sourceStatus.isEmpty() ? "正在加载…" : sourceStatus;
+        else if (!error.isEmpty()) text = error;
+        else {
+            text = currentSong.artist + (playing ? "  ·  正在播放" : "  ·  已暂停")
+                    + "  ·  " + playMode.label;
+            if (durationMismatch) text = "替代版预览 · " + currentSong.artist;
+            if (queue.size() > 1 && queueIndex >= 0) {
+                text = text + " (" + (queueIndex + 1) + "/" + queue.size() + ")";
+            }
+        }
+
+        ensureMediaSession();
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(this, CHANNEL_ID);
+        builder.setSmallIcon(R.drawable.ic_stat_music)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setContentIntent(content)
+                .setColor(0xFFFA2D48)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setShowWhen(false)
+                .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setPriority(NotificationCompat.PRIORITY_LOW);
+
+        // Cover art is what makes a media card look like a player instead of an alert.
+        Song song = currentSong;
+        if (song != null && !song.cover.isEmpty()) {
+            android.graphics.Bitmap art = coverCache.get(song.cover);
+            if (art != null) builder.setLargeIcon(art);
+        } else if (song != null) {
+            builder.setLargeIcon(defaultArtwork());
+        }
+
+        NotificationCompat.Action prev = new NotificationCompat.Action(
+                R.drawable.ic_prev_white, "上一首", servicePendingIntent(ACTION_PREV, 13));
+        NotificationCompat.Action toggle = new NotificationCompat.Action(
+                playing ? R.drawable.ic_pause_white : R.drawable.ic_play_white,
+                playing ? "暂停" : "播放", servicePendingIntent(ACTION_TOGGLE, 11));
+        NotificationCompat.Action next = new NotificationCompat.Action(
+                R.drawable.ic_next_white, "下一首", servicePendingIntent(ACTION_NEXT, 14));
+        builder.addAction(prev).addAction(toggle).addAction(next);
+
+        // MediaStyle + the session token is the part EMUI recognises as a media card: it then
+        // renders the cover, the transport row, and mirrors it onto the lock screen.
+        androidx.media.app.NotificationCompat.MediaStyle style =
+                new androidx.media.app.NotificationCompat.MediaStyle()
+                .setShowActionsInCompactView(0, 1, 2);
+        if (mediaSession != null) style.setMediaSession(mediaSession.getSessionToken());
+        builder.setStyle(style);
+
+        Notification notification = builder.build();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            notification.flags |= Notification.FLAG_NO_CLEAR;
+        }
+        refreshMediaSession();
+        return notification;
+    }
+
+    /** A neutral placeholder so the card never renders with a blank square. */
+    private android.graphics.Bitmap defaultArtwork() {
+        try {
+            return android.graphics.BitmapFactory.decodeResource(getResources(),
+                    R.mipmap.ic_launcher);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private PendingIntent servicePendingIntent(String action, int requestCode) {
+        Intent intent = new Intent(this, PlaybackService.class).setAction(action);
+        return PendingIntent.getService(this, requestCode, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    private void updateNotification() {
+        if (!foregroundStarted) return;
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (nm != null) nm.notify(NOTIFICATION_ID, buildNotification());
+        } catch (Exception e) {
+            Log.w(TAG, "updateNotification failed", e);
+        }
+    }
+
+    private void broadcastState(boolean includeLyrics) {
+        Intent state = new Intent(BROADCAST_STATE);
+        state.setPackage(getPackageName());
+        state.putExtra(EXTRA_PLAYING, playing);
+        state.putExtra(EXTRA_PREPARED, prepared);
+        state.putExtra(EXTRA_LOADING, loading);
+        state.putExtra(EXTRA_POSITION_MS, lastPositionMs);
+        state.putExtra(EXTRA_DURATION_MS, durationMs);
+        state.putExtra(EXTRA_OVERLAY_ON, overlay != null && overlay.isShowing());
+        state.putExtra(EXTRA_OVERLAY_LOCKED, overlay != null && overlay.isLocked());
+        state.putExtra(EXTRA_ERROR, error);
+        state.putExtra(EXTRA_SOURCE_STATUS, sourceStatus);
+        state.putExtra(EXTRA_PREVIEW, preview);
+        state.putExtra(EXTRA_DURATION_MISMATCH, durationMismatch);
+        state.putExtra(EXTRA_MISMATCH_SOURCE, degradedSourceName == null ? "" : degradedSourceName);
+        state.putExtra(EXTRA_MISMATCH_DELTA_MS, (int) Math.min(Integer.MAX_VALUE, degradedDeltaMs));
+        state.putExtra(EXTRA_RESOLVED_SOURCE_ID, activeSource == null ? "" : activeSource.id);
+        state.putExtra(EXTRA_RESOLVED_SOURCE_NAME,
+                activeSource == null ? "" : activeSource.name);
+        state.putExtra(EXTRA_HAS_NEXT, playMode.hasNext(queueIndex, queue.size()));
+        state.putExtra(EXTRA_HAS_PREV, playMode.hasPrevious(queueIndex, queue.size()));
+        state.putExtra(EXTRA_PLAY_MODE, playMode.id);
+        state.putExtra(EXTRA_PLAY_MODE_LABEL, playMode.label);
+        state.putExtra(EXTRA_PLAY_MODE_GLYPH, playMode.label);
+        state.putExtra(EXTRA_PLAY_MODE_ICON, playMode.iconRes);
+        state.putExtra(EXTRA_QUEUE_SIZE, queue.size());
+        state.putExtra(EXTRA_QUEUE_POSITION, queueIndex);
+        if (includeLyrics && !queue.isEmpty()) {
+            // The queue panel only refreshes with a full state, so it is shipped with the lyrics
+            // payload (a handful of KB) instead of on every 400ms position tick.
+            List<String> titles = new ArrayList<>();
+            List<String> artists = new ArrayList<>();
+            for (Song song : queue) {
+                titles.add(song == null ? "" : song.title);
+                artists.add(song == null ? "" : song.artist);
+            }
+            state.putStringArrayListExtra(EXTRA_QUEUE_TITLES, new ArrayList<>(titles));
+            state.putStringArrayListExtra(EXTRA_QUEUE_ARTISTS, new ArrayList<>(artists));
+        }
+        if (currentSong != null) {
+            state.putExtra(EXTRA_SONG_ID, currentSong.id);
+            state.putExtra(EXTRA_MID, currentSong.mid);
+            state.putExtra(EXTRA_TITLE, currentSong.title);
+            state.putExtra(EXTRA_ARTIST, currentSong.artist);
+            state.putExtra(EXTRA_ALBUM, currentSong.album);
+            state.putExtra(EXTRA_COVER, currentSong.cover);
+            state.putExtra(EXTRA_PAY, currentSong.pay);
+            state.putExtra(EXTRA_DURATION_SEC, currentSong.durationSec);
+        }
+        if (includeLyrics) state.putExtra(EXTRA_LYRICS, lyricText);
+        sendBroadcast(state);
+    }
+
+    private void createNotificationChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        if (nm == null) return;
+        NotificationChannel channel = new NotificationChannel(
+                CHANNEL_ID, "音乐播放", NotificationManager.IMPORTANCE_LOW);
+        channel.setDescription("播放控制与桌面歌词");
+        channel.setShowBadge(false);
+        nm.createNotificationChannel(channel);
+    }
+
+    private boolean requestAudioFocus() {
+        if (audioManager == null) return false;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            if (focusRequest == null) {
+                AudioAttributes attributes = new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build();
+                focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                        .setAudioAttributes(attributes)
+                        .setWillPauseWhenDucked(true)
+                        .setOnAudioFocusChangeListener(focusListener, mainHandler)
+                        .build();
+            }
+            return audioManager.requestAudioFocus(focusRequest)
+                    == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+        }
+        return audioManager.requestAudioFocus(focusListener, AudioManager.STREAM_MUSIC,
+                AudioManager.AUDIOFOCUS_GAIN) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+    }
+
+    private void abandonAudioFocus() {
+        if (audioManager == null) return;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && focusRequest != null) {
+                audioManager.abandonAudioFocusRequest(focusRequest);
+            } else {
+                audioManager.abandonAudioFocus(focusListener);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void shutdown() {
+        generation++;
+        cancelOverallTimeout();
+        cancelFallbackStagger();
+        releasePlayer();
+        if (overlay != null) {
+            overlay.hide();
+            overlay.rememberEnabled(false);
+        }
+        abandonAudioFocus();
+        releaseMediaSession();
+        if (foregroundStarted) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE);
+            } else {
+                stopForeground(true);
+            }
+            foregroundStarted = false;
+        }
+        if (networkExecutor != null) networkExecutor.shutdownNow();
+        if (sourceExecutor != null) sourceExecutor.shutdownNow();
+        if (probeExecutor != null) probeExecutor.shutdownNow();
+        stopSelf();
+    }
+
+    /** Ends the media card cleanly so the shade does not keep a ghost session around. */
+    private void releaseMediaSession() {
+        if (mediaSession == null) return;
+        try {
+            mediaSession.setActive(false);
+            mediaSession.setCallback(null);
+            mediaSession.release();
+        } catch (Throwable ignored) {
+        }
+        mediaSession = null;
+    }
+
+    @Override
+    public void onDestroy() {
+        serviceRunning = false;
+        generation++;
+        cancelOverallTimeout();
+        cancelFallbackStagger();
+        cancelRace();
+        releasePlayer();
+        if (overlay != null) overlay.hide();
+        abandonAudioFocus();
+        releaseMediaSession();
+        if (networkExecutor != null) networkExecutor.shutdownNow();
+        if (sourceExecutor != null) sourceExecutor.shutdownNow();
+        if (probeExecutor != null) probeExecutor.shutdownNow();
+        if (vadExecutor != null) vadExecutor.shutdownNow();
+        super.onDestroy();
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+
+    private static String messageOf(Throwable throwable) {
+        if (throwable == null) return "未知错误";
+        String message = throwable.getMessage();
+        if (message == null || message.trim().isEmpty()) return throwable.getClass().getSimpleName();
+        String sanitized = sanitizeReason(message);
+        return sanitized.length() > 90 ? sanitized.substring(0, 90) : sanitized;
+    }
+
+    /**
+     * Upstream APIs answer with their own internal Chinese error strings (VKeys' "系统运行错误"
+     * being the notorious one). Those must never reach a toast, so any message that carries
+     * server-internal wording is replaced by a neutral, actionable line.
+     */
+    private static String sanitizeReason(String message) {
+        String clean = message.replace('\n', ' ').replace('\r', ' ').trim();
+        for (String leak : UPSTREAM_NOISE) {
+            if (clean.contains(leak)) return "该音源暂不可用";
+        }
+        return clean;
+    }
+
+    private static final String[] UPSTREAM_NOISE = {
+            "系统运行错误", "系统错误", "服务器内部", "Internal Server Error",
+            "系统繁忙", "系统异常"
+    };
+
+    private static String value(String input) {
+        return input == null ? "" : input.trim();
+    }
+
+    /** A stream that carries the right song but the wrong length, kept for last-resort playback. */
+    private static final class Mismatched {
+        final String url;
+        final MusicSource source;
+        final long deltaMs;
+        final int gen;
+
+        Mismatched(String url, MusicSource source, long deltaMs, int gen) {
+            this.url = url;
+            this.source = source;
+            this.deltaMs = deltaMs;
+            this.gen = gen;
+        }
+    }
+
+    /** A stream that produced audio but failed the duration gate during the strict pass. */
+    private static final class Probe {
+        final String url;
+        final MusicSource source;
+        final long deltaMs;
+        final int actualMs;
+        final int gen;
+        /** Already handed to the player once as a preview. */
+        boolean triedAsFallback;
+
+        Probe(String url, MusicSource source, long deltaMs, int actualMs, int gen) {
+            this.url = url;
+            this.source = source;
+            this.deltaMs = deltaMs;
+            this.actualMs = actualMs;
+            this.gen = gen;
+        }
+
+        boolean sameStreamAs(Mismatched candidate) {
+            return candidate != null && candidate.url != null && candidate.url.equals(url);
+        }
+    }
+
+    /** One relaxed-pass link: probe it, and when it fails, move on without waiting for the rest. */
+    private static final class FallbackJob {
+        String url;
+        MusicSource source;
+        int generation;
+        boolean done;
+    }
+}
+

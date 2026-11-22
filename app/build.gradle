@@ -1,0 +1,57 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.vkeys.music'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.vkeys.music"
+        minSdk 23
+        targetSdk 34
+        // SemVer 3.6.3: PATCH - conversation reuse matched nothing (the sidebar filter skipped
+        // every title starting with 音乐), and completion waited for a trailing "}]" that the
+        // site's rendering never produces.
+        versionCode 19
+        versionName "3.6.3"
+        resConfigs "zh", "en"
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    // AboutActivity reads VERSION_NAME / VERSION_CODE from BuildConfig.
+    buildFeatures {
+        buildConfig true
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}
+
+dependencies {
+    implementation 'androidx.constraintlayout:constraintlayout:2.1.4'
+    // Page separation between the player and the full-screen lyrics view.
+    implementation 'androidx.viewpager2:viewpager2:1.1.0'
+    // Per-song immersive background tint extracted from the artwork.
+    implementation 'androidx.palette:palette:1.0.0'
+    // Multi-view-type home feed (banner rail + song rows).
+    implementation 'androidx.recyclerview:recyclerview:1.3.2'
+    // AI endpoints only: OkHttp brings its own connection handling and TLS setup, which the
+    // platform HttpURLConnection lacks on several Android builds (connection abort on reuse).
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    // Real media card in the notification shade / lock screen (required by EMUI's media panel).
+    implementation 'androidx.media:media:1.7.0'
+}

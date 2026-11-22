@@ -1,0 +1,1138 @@
+package com.vkeys.music;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.pm.PackageManager;
+import android.graphics.Typeface;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.InputFilter;
+import android.text.InputType;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.EditText;
+import android.widget.ImageButton;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Home screen.
+ *
+ * <p>Layout hierarchy: a fixed top bar (search pill + settings), a horizontal category tab rail,
+ * a scrolling {@link HomeFeedAdapter} feed, a floating mini player, and a fixed bottom
+ * navigation bar. The feed and the mini player are constrained above the navigation so nothing
+ * is ever hidden behind it.</p>
+ */
+public class MainActivity extends Activity {
+    private static final int REQ_NOTIFICATION = 402;
+
+    /** Top tab rail: six content sections. */
+    private static final String[] TABS = {
+            "推荐", "排行榜", "我的歌单", "热门歌手", "分类曲风", "AI 推荐"};
+    private static final int TAB_RECOMMEND = 0;
+    private static final int TAB_CHARTS = 1;
+    private static final int TAB_SCENES = 2;
+    private static final int TAB_ARTISTS = 3;
+    private static final int TAB_GENRES = 4;
+    private static final int TAB_AI = 5;
+
+    /**
+     * Fixed first tile of 我的歌单: it has no stored id, its tracks are read live from
+     * {@link Favorites} every time the tab is rendered.
+     */
+    private static final String LIKED_KEY = "liked";
+    /** Pseudo playlist id of the 最近播放 tile; opens {@link RecentActivity}. */
+    private static final String RECENT_KEY = "__recent__";
+    /** Legacy saved-playlist ids entered the store as {@code qq_<dissid>}; no longer shown. */
+    private static final String LEGACY_IMPORT_PREFIX = "qq_";
+
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private ExecutorService ioExecutor;
+    private PlaylistStore playlistStore;
+    private SourceRepository sourceRepository;
+
+    // Tab rail
+    private LinearLayout tabContainer;
+    private int selectedTab = TAB_RECOMMEND;
+
+    // Feed
+    private RecyclerView homeFeed;
+    private HomeFeedAdapter feedAdapter;
+    /** Grid data per tab, filled lazily and cached so a tab switch is instant. */
+    private final List<HomeFeedAdapter.Tile> myPlaylistTiles = new ArrayList<>();
+    private final List<HomeFeedAdapter.Tile> artistTiles = new ArrayList<>();
+    private final List<HomeFeedAdapter.Tile> genreTiles = new ArrayList<>();
+    private boolean artistsRequested = false;
+    private boolean aiCardWarm = false;
+
+    // Mini player
+    private TextView miniTitle;
+    private TextView miniArtist;
+    private ImageButton miniPlay;
+    private ImageButton miniFavorite;
+    private ImageButton miniQueue;
+    private CoverImageView miniCover;
+    private View miniPlayingDot;
+    private Song currentSong;
+
+    // Bottom nav
+    private LinearLayout navHome;
+    private LinearLayout navDiscover;
+    private LinearLayout navRecent;
+    private LinearLayout navMine;
+    /** Floating 新建歌单 pill, only shown on the 我的歌单 tab. */
+    private View createPlaylistButton;
+
+    private List<Song> chartSongs = new ArrayList<>();
+    /** Queue the last play() call used, so a failed resolution can be retried from here too. */
+    private List<Song> lastQueue = new ArrayList<>();
+    private int lastQueueIndex = -1;
+
+    /** Remembers the queue before handing it to the service (retry needs it later). */
+    private void play(List<Song> queue, int index) {
+        lastQueue = new ArrayList<>(queue);
+        lastQueueIndex = index;
+        // Names-only entries (AI picks, charts without a mid) are completed first; entries that
+        // already carry one start immediately and warm the rest of the queue in the background.
+        ResolvingPlayback.playResilient(this, queue, index);
+    }
+
+    private boolean receiverRegistered = false;
+    private boolean hasSong = false;
+    private boolean playing = false;
+    private boolean prepared = false;
+    private boolean loading = false;
+    private boolean hasNext = false;
+    private boolean favorited = false;
+    private String lastCover = "";
+    private String lastError = "";
+
+    private final BroadcastReceiver stateReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent != null) updatePlaybackUi(intent);
+        }
+    };
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_main);
+        ioExecutor = Executors.newFixedThreadPool(2);
+        playlistStore = new PlaylistStore(this);
+        sourceRepository = new SourceRepository(this);
+        bindViews();
+        buildTabs();
+        buildFeed();
+        wireActions();
+        wireBottomNav();
+        registerStateReceiver();
+        requestNotificationPermission();
+        // Warm the loopback stream proxy and the Bilibili fingerprint in the background.
+        new Thread(() -> {
+            LocalStreamProxy.get().start();
+            BiliCookieStore.cookieHeader(this);
+        }, "vkeys-warmup").start();
+        loadChart();
+    }
+
+    // ---------------------------------------------------------------------------------
+    // Views
+    // ---------------------------------------------------------------------------------
+
+    private void bindViews() {
+        tabContainer = findViewById(R.id.tabContainer);
+        homeFeed = findViewById(R.id.homeFeed);
+        miniTitle = findViewById(R.id.miniTitle);
+        miniArtist = findViewById(R.id.miniArtist);
+        miniPlay = findViewById(R.id.miniPlay);
+        miniFavorite = findViewById(R.id.miniFavorite);
+        miniQueue = findViewById(R.id.miniQueue);
+        miniCover = findViewById(R.id.miniCover);
+        miniPlayingDot = findViewById(R.id.miniPlayingDot);
+        navHome = findViewById(R.id.navHome);
+        navDiscover = findViewById(R.id.navDiscover);
+        navRecent = findViewById(R.id.navRecent);
+        navMine = findViewById(R.id.navMine);
+        createPlaylistButton = findViewById(R.id.createPlaylistButton);
+    }
+
+    /** Horizontal category rail; the selected tab is bold, larger and accent-coloured. */
+    private void buildTabs() {
+        tabContainer.removeAllViews();
+        for (int i = 0; i < TABS.length; i++) {
+            final int index = i;
+            TextView tab = new TextView(this);
+            tab.setText(TABS[i]);
+            tab.setClickable(true);
+            tab.setFocusable(true);
+            tab.setPadding(dp(2), dp(6), dp(2), dp(8));
+            tab.setOnClickListener(v -> selectTab(index));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.rightMargin = dp(22);
+            tabContainer.addView(tab, lp);
+        }
+        selectTab(0);
+    }
+
+    private void selectTab(int index) {
+        selectedTab = index;
+        for (int i = 0; i < tabContainer.getChildCount(); i++) {
+            View child = tabContainer.getChildAt(i);
+            if (!(child instanceof TextView)) continue;
+            TextView tab = (TextView) child;
+            boolean active = i == index;
+            // Keep the selected tab centred in the rail so it never sits half off-screen.
+            if (active) tabContainer.post(() -> centreTab(tab));
+            tab.setTextSize(TypedValue.COMPLEX_UNIT_SP, active ? 18 : 15);
+            tab.setTextColor(getColor(active ? R.color.text_primary : R.color.text_muted));
+            tab.setTypeface(Typeface.create("sans-serif", active
+                    ? Typeface.BOLD : Typeface.NORMAL));
+        }
+        ensureTabData(index);
+        // The create-playlist pill belongs to 我的歌单 only; every other tab stays uncluttered.
+        if (createPlaylistButton != null) {
+            createPlaylistButton.setVisibility(index == TAB_SCENES ? View.VISIBLE : View.GONE);
+        }
+        if (homeFeed != null) {
+            buildFeed();
+        }
+    }
+
+    /** Scrolls the tab rail so the selected tab is roughly centred. */
+    private void centreTab(View tab) {
+        View parent = (View) tabContainer.getParent();
+        if (!(parent instanceof android.widget.HorizontalScrollView)) return;
+        android.widget.HorizontalScrollView scroll =
+                (android.widget.HorizontalScrollView) parent;
+        int target = tab.getLeft() - (scroll.getWidth() - tab.getWidth()) / 2;
+        scroll.smoothScrollTo(Math.max(0, target), 0);
+    }
+
+    /**
+     * Loads the data a tab needs the first time it is opened.
+     *
+     * <p>Lazy on purpose: fetching every tab's content at startup would triple the network work
+     * for sections the user may never open.</p>
+     */
+    private void ensureTabData(int index) {
+        // 我的歌单 / 最近曲目 are read straight from local storage when the feed is built, so
+        // there is nothing to prefetch for them.
+        if (index == TAB_ARTISTS && !artistsRequested) {
+            artistsRequested = true;
+            // Curated artists with distinct real artwork; a failed portrait falls back to the
+            // per-artist initial badge drawn by the tile itself.
+            for (Curated.Artist artist : Curated.artists()) {
+                artistTiles.add(new HomeFeedAdapter.Tile(artist.name, "热门歌曲", artist.cover,
+                        artist.name, HomeFeedAdapter.Tile.KIND_ARTIST,
+                        ArtworkPlaceholder.GLYPH_MIC));
+            }
+        }
+        if (index == TAB_GENRES && genreTiles.isEmpty()) {
+            // Each genre owns a hue, so the grid is not ten copies of one gradient. The key
+            // (search keyword) stays the tile key; colour travels with the glyph seed.
+            for (String[] genre : DiscoverApi.GENRES) {
+                genreTiles.add(new HomeFeedAdapter.Tile(genre[0], "", "", genre[1],
+                        HomeFeedAdapter.Tile.KIND_GENRE,
+                        ArtworkPlaceholder.glyphForGenre(genre[1])));
+            }
+        }
+    }
+
+    /**
+     * Rebuilds the 我的歌单 grid from local storage: the fixed "我喜欢的音乐" entry (red-heart
+     * favourites) followed by every playlist the user created on this device, newest first.
+     *
+     * <p>Purely local: no playlist API is called here. The list is rebuilt on every tab switch and
+     * on {@code onResume} so a playlist created or deleted elsewhere shows up immediately.</p>
+     */
+    private void rebuildPlaylistTiles() {
+        myPlaylistTiles.clear();
+        int liked = Favorites.list(this).size();
+        List<Favorites.Entry> likedEntries = Favorites.list(this);
+        myPlaylistTiles.add(new HomeFeedAdapter.Tile("我喜欢的音乐",
+                liked == 0 ? "还没有收藏" : liked + " 首 · 红心收藏",
+                likedCover(), LIKED_KEY, HomeFeedAdapter.Tile.KIND_PLAYLIST,
+                ArtworkPlaceholder.GLYPH_HEART));
+        for (Playlist playlist : playlistStore.getAll()) {
+            if (playlist.id.startsWith(LEGACY_IMPORT_PREFIX)) continue;
+            myPlaylistTiles.add(new HomeFeedAdapter.Tile(playlist.name,
+                    playlist.songs.size() == 0 ? "空歌单" : playlist.songs.size() + " 首",
+                    playlistCover(playlist), playlist.id,
+                    HomeFeedAdapter.Tile.KIND_PLAYLIST, ArtworkPlaceholder.GLYPH_NOTE));
+        }
+        // 最近播放 is the fourth local collection: it mirrors the 最近播放 page one-to-one, so
+        // the two never disagree about what was played last.
+        List<Song> recent = recentSongs();
+        if (!recent.isEmpty()) {
+            String cover = "";
+            for (Song song : recent) {
+                if (!song.cover.isEmpty()) {
+                    cover = song.cover;
+                    break;
+                }
+            }
+            myPlaylistTiles.add(new HomeFeedAdapter.Tile("最近播放",
+                    recent.size() + " 首 · 本机记录", cover, RECENT_KEY,
+                    HomeFeedAdapter.Tile.KIND_RECENT, ArtworkPlaceholder.GLYPH_CLOCK));
+        }
+    }
+
+    /** Cover of the most recently favourited song, used as the 我喜欢的音乐 artwork. */
+    private String likedCover() {
+        List<Favorites.Entry> entries = Favorites.list(this);
+        return entries.isEmpty() ? "" : entries.get(0).cover;
+    }
+
+    /** A local playlist shows its first track's artwork, or nothing when it is still empty. */
+    private String playlistCover(Playlist playlist) {
+        for (Song song : playlist.songs) {
+            if (!song.cover.isEmpty()) return song.cover;
+        }
+        return playlist.cover;
+    }
+
+    /** Tracks shown by the 我的歌单 detail page: favourites, or a stored playlist's own songs. */
+    private List<Song> songsOfPlaylist(String playlistId) {
+        List<Song> songs = new ArrayList<>();
+        if (LIKED_KEY.equals(playlistId)) {
+            for (Favorites.Entry entry : Favorites.list(this)) {
+                songs.add(new Song("", entry.mid, entry.title, entry.artist, "", entry.cover, "",
+                        entry.durationSec));
+            }
+            return songs;
+        }
+        Playlist playlist = playlistStore.find(playlistId);
+        if (playlist != null) songs.addAll(playlist.songs);
+        return songs;
+    }
+
+    private boolean isLikedPlaylist(String playlistId) {
+        return LIKED_KEY.equals(playlistId);
+    }
+
+    private void buildFeed() {
+        if (homeFeed == null) return;
+        if (feedAdapter == null) {
+            homeFeed.setLayoutManager(new LinearLayoutManager(this));
+            feedAdapter = new HomeFeedAdapter(new FeedListener());
+            homeFeed.setAdapter(feedAdapter);
+            homeFeed.setItemAnimator(null);
+            homeFeed.setHasFixedSize(false);
+        }
+        feedAdapter.submit(buildFeedItems());
+    }
+
+    /**
+     * Assembles the feed for the selected tab.
+     *
+     * <p>Every tab is built from the same four row types (banner rail, section header, song row,
+     * two-column grid), so switching tabs is a data swap rather than a different layout file.</p>
+     */
+    private List<HomeFeedAdapter.Item> buildFeedItems() {
+        List<HomeFeedAdapter.Item> items = new ArrayList<>();
+        List<HomeFeedAdapter.Banner> banners = new ArrayList<>();
+
+        switch (selectedTab) {
+            case TAB_CHARTS: {
+                // 排行榜: the three headline boards, each one a real card with its own cover.
+                // No "完整榜单见上方卡片" filler and no loading placeholder rows: the list simply
+                // appears when the chart arrives.
+                banners.add(chartBanner("热歌榜", "大家都在听", chartSongs,
+                        ArtworkPlaceholder.GLYPH_ROCK, "热歌榜"));
+                banners.add(chartBanner("新歌榜", "新歌抢先听", newSongs(), 
+                        ArtworkPlaceholder.GLYPH_SPARKLE, "新歌榜"));
+                banners.add(chartBanner("飙升榜", "上升最快", surgingSongs(),
+                        ArtworkPlaceholder.GLYPH_FAST, "飙升榜"));
+                items.add(HomeFeedAdapter.Item.banners(banners));
+                if (!chartSongs.isEmpty()) {
+                    int rank = 1;
+                    List<Song> top = new ArrayList<>();
+                    for (Song song : chartSongs) {
+                        top.add(song);
+                        if (++rank > 30) break;
+                    }
+                    items.add(HomeFeedAdapter.Item.section("今日热歌", ""));
+                    for (Song song : top) {
+                        items.add(HomeFeedAdapter.Item.song(song, ""));
+                    }
+                }
+                return items;
+            }
+            case TAB_SCENES: {
+                // 我的歌单: a fixed "我喜欢的音乐" entry plus locally created playlists, in a
+                // two-column grid. Nothing here touches the network.
+                rebuildPlaylistTiles();
+                items.add(HomeFeedAdapter.Item.section("我的歌单", ""));
+                items.add(HomeFeedAdapter.Item.grid(myPlaylistTiles));
+                return items;
+            }
+            case TAB_ARTISTS: {
+                // 热门歌手: artist grid; a singer without a portrait still gets an initial badge.
+                items.add(HomeFeedAdapter.Item.section("热门歌手", ""));
+                if (!artistTiles.isEmpty()) {
+                    items.add(HomeFeedAdapter.Item.grid(artistTiles));
+                }
+                return items;
+            }
+            case TAB_GENRES: {
+                // 分类曲风: one tinted glyph tile per genre, tap searches that genre.
+                items.add(HomeFeedAdapter.Item.section("按曲风听歌", ""));
+                items.add(HomeFeedAdapter.Item.grid(genreTiles));
+                return items;
+            }
+            case TAB_AI: {
+                ensureAiPreview();
+                return buildAiItems();
+            }
+            case TAB_RECOMMEND:
+            default: {
+                // 推荐: what the user was just listening to, the AI entry, then the daily mix.
+                // 猜你喜欢 used to repeat the very same chart songs under a second heading, so it
+                // is gone; 最近播放 is real, local, and changes every day.
+                items.add(HomeFeedAdapter.Item.aiCard(aiCard()));
+                List<Song> recent = recentSongs();
+                if (!recent.isEmpty()) {
+                    items.add(HomeFeedAdapter.Item.section("最近播放", "全部"));
+                    int shown = 0;
+                    for (Song song : recent) {
+                        items.add(HomeFeedAdapter.Item.song(song, ""));
+                        if (++shown >= 12) break;
+                    }
+                }
+                List<Song> daily = dailySongs();
+                if (!daily.isEmpty()) {
+                    banners.add(new HomeFeedAdapter.Banner("每日 30 首", daily.size() + " 首 · 按今天的热度",
+                            daily.get(0).cover, daily, 0xFF23262C, "", "",
+                            ArtworkPlaceholder.GLYPH_PLAY));
+                    items.add(HomeFeedAdapter.Item.section("为你准备", ""));
+                    items.add(HomeFeedAdapter.Item.banners(banners));
+                }
+                return items;
+            }
+        }
+    }
+
+    /** A chart card: real artwork when the chart has any, otherwise a fixed gradient + glyph. */
+    private HomeFeedAdapter.Banner chartBanner(String title, String subtitle, List<Song> songs,
+                                               int glyph, String seed) {
+        String cover = "";
+        for (Song song : songs) {
+            if (!song.cover.isEmpty()) {
+                cover = song.cover;
+                break;
+            }
+        }
+        // The chart name is the seed, so 热歌榜/新歌榜/飙升榜 always get three distinct colours.
+        return new HomeFeedAdapter.Banner(title, subtitle, cover, songs,
+                ArtworkPlaceholder.colorFromText(seed), "", "", glyph);
+    }
+
+    /** The 40 newest chart entries, reversed so the freshest sits first. */
+    private List<Song> newSongs() {
+        List<Song> out = new ArrayList<>(chartSongs);
+        java.util.Collections.reverse(out);
+        return out;
+    }
+
+    /** A stable shuffle of the chart: "飙升" needs a different order every launch. */
+    private List<Song> surgingSongs() {
+        List<Song> out = new ArrayList<>(chartSongs);
+        java.util.Collections.shuffle(out, new java.util.Random(System.currentTimeMillis() / 86400000L));
+        return out;
+    }
+
+    /** Recently played, newest first, from local storage only. */
+    private List<Song> recentSongs() {
+        List<Song> out = new ArrayList<>();
+        for (RecentStore.Entry entry : RecentStore.list(this)) {
+            out.add(entry.asSong());
+            if (out.size() >= 40) break;
+        }
+        return out;
+    }
+
+    private HomeFeedAdapter.AiCard aiCard() {
+        // The card is honest about the two states that matter: a list exists, or it does not.
+        boolean loggedIn = DoubaoBackground.get().hasSession();
+        AiRecommender.Result cached = AiRecommender.cached(this);
+        String subtitle;
+        String meta;
+        if (cached != null && !cached.songs.isEmpty()) {
+            subtitle = "已生成 " + cached.songs.size() + " 首 · "
+                    + cached.songs.get(0).title + " 等";
+            meta = "豆包";
+        } else if (!loggedIn) {
+            subtitle = "先在设置里登录一次豆包，之后一键出歌";
+            meta = "未登录";
+        } else {
+            subtitle = "点一下，豆包按你的口味挑 20 首";
+            meta = "已登录";
+        }
+        return new HomeFeedAdapter.AiCard("AI 专属推荐", subtitle, meta, loggedIn);
+    }
+
+    /** The AI tab: the same entry card followed by the current recommendation list. */
+    private List<HomeFeedAdapter.Item> buildAiItems() {
+        List<HomeFeedAdapter.Item> items = new ArrayList<>();
+        items.add(HomeFeedAdapter.Item.aiCard(aiCard()));
+        AiRecommender.Result cached = AiRecommender.cached(this);
+        if (cached != null && !cached.songs.isEmpty()) {
+            int index = 1;
+            for (Song song : cached.songs) {
+                items.add(HomeFeedAdapter.Item.song(song, "AI " + index++));
+            }
+        }
+        return items;
+    }
+
+    /**
+     * Once per process, fills the AI tab with a list so it is never an empty card: a cached list
+     * is used as-is, otherwise the recommender runs (it falls back to the classic list without a
+     * key, so this never leaves the tab blank).
+     */
+    private void ensureAiPreview() {
+        if (aiCardWarm) return;
+        aiCardWarm = true;
+        if (AiRecommender.cached(this) != null && !AiRecommender.isStale(this)) return;
+        ioExecutor.execute(() -> {
+            final AiRecommender.Result result = AiRecommender.recommend(this);
+            mainHandler.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (selectedTab == TAB_AI || selectedTab == TAB_RECOMMEND) buildFeed();
+            });
+        });
+    }
+
+    /** First 30 songs of the chart, the "每日 30 首" queue. */
+    private List<Song> dailySongs() {
+        List<Song> out = new ArrayList<>();
+        for (Song song : chartSongs) {
+            out.add(song);
+            if (out.size() >= 30) break;
+        }
+        return out;
+    }
+
+    private void wireActions() {
+        findViewById(R.id.settingsButton).setOnClickListener(v ->
+                startActivity(new Intent(this, SettingsActivity.class)));
+        findViewById(R.id.searchEntry).setOnClickListener(v ->
+                startActivity(new Intent(this, SearchActivity.class)));
+
+        findViewById(R.id.miniPlayer).setOnClickListener(v -> {
+            if (hasSong) PlaybackLauncher.openPlayer(this);
+            else startActivity(new Intent(this, SearchActivity.class));
+        });
+        miniPlay.setOnClickListener(v -> {
+            if (!hasSong || !prepared) {
+                startActivity(new Intent(this, SearchActivity.class));
+                return;
+            }
+            PlaybackLauncher.sendAction(this, PlaybackService.ACTION_TOGGLE);
+        });
+        miniFavorite.setOnClickListener(v -> {
+            if (currentSong == null) {
+                toast("当前没有歌曲");
+                return;
+            }
+            favorited = Favorites.toggle(this, currentSong);
+            renderMiniFavorite();
+            buildFeed();
+        });
+        miniQueue.setOnClickListener(v -> {
+            if (hasSong) PlaybackLauncher.openPlayer(this);
+            else toast("当前没有播放列表");
+        });
+        if (createPlaylistButton != null) {
+            createPlaylistButton.setOnClickListener(v -> showCreatePlaylistDialog());
+        }
+    }
+
+    private void wireBottomNav() {
+        navHome.setOnClickListener(v -> {
+            selectTab(TAB_RECOMMEND);
+            homeFeed.smoothScrollToPosition(0);
+        });
+        navDiscover.setOnClickListener(v ->
+                startActivity(new Intent(this, DiscoverActivity.class)));
+        // "最近播放" is its own page: the top tabs already cover browsing, so the bottom bar
+        // must not duplicate any of them.
+        navRecent.setOnClickListener(v ->
+                startActivity(new Intent(this, RecentActivity.class)));
+        navMine.setOnClickListener(v ->
+                startActivity(new Intent(this, MineActivity.class)));
+        renderBottomNav(0);
+    }
+
+    private void renderBottomNav(int active) {
+        LinearLayout[] items = {navHome, navDiscover, navRecent, navMine};
+        int[] icons = {R.id.navHomeIcon, R.id.navDiscoverIcon, R.id.navRecentIcon,
+                R.id.navMineIcon};
+        int[] labels = {R.id.navHomeLabel, R.id.navDiscoverLabel, R.id.navRecentLabel,
+                R.id.navMineLabel};
+        for (int i = 0; i < items.length; i++) {
+            boolean on = i == active;
+            int color = getColor(on ? R.color.accent : R.color.text_muted);
+            ImageView icon = items[i].findViewById(icons[i]);
+            TextView label = items[i].findViewById(labels[i]);
+            if (icon != null) icon.setColorFilter(color);
+            if (label != null) label.setTextColor(color);
+        }
+    }
+
+    private final class FeedListener implements HomeFeedAdapter.Listener {
+        @Override
+        public void onBannerClick(HomeFeedAdapter.Banner banner) {
+            // A saved playlist always opens its own page: the user wants to see the track list
+            // and pick a song, not have playback start for them from card #1.
+            if (banner.opensPlaylist()) {
+                openPlaylist(banner.playlistId);
+                return;
+            }
+            if (banner.songs.isEmpty()) {
+                // A card with no tracks has nothing to start: open the matching search instead
+                // of silently doing nothing.
+                Intent intent = new Intent(MainActivity.this, SearchActivity.class);
+                intent.putExtra(SearchActivity.EXTRA_QUERY, banner.title);
+                startActivity(intent);
+                return;
+            }
+            play(banner.songs, 0);
+            toast("正在匹配 " + banner.songs.get(0).title + "…");
+        }
+
+        @Override
+        public void onSectionAction(String title) {
+            if ("全部".equals(title)) {
+                startActivity(new Intent(MainActivity.this, RecentActivity.class));
+            }
+        }
+
+        @Override
+        public void onAiCardClick() {
+            // The card is always reachable: with a key it generates, without one the AI page
+            // explains where to put it and still hands out a playable list.
+            startActivity(new Intent(MainActivity.this, AiActivity.class));
+        }
+
+        @Override
+        public void onSongClick(HomeFeedAdapter.Item item) {
+            if (item.song == null) return;
+            List<Song> queue = sourceFor(item.song);
+            play(queue, Math.max(0, queue.indexOf(item.song)));
+            toast("正在匹配 " + item.song.title + "…");
+        }
+
+        @Override
+        public void onSongFavorite(HomeFeedAdapter.Item item, ImageButton button) {
+            if (item.song == null) return;
+            boolean now = Favorites.toggle(MainActivity.this, item.song);
+            button.setImageResource(now ? R.drawable.ic_heart_fill : R.drawable.ic_heart_outline);
+            button.setColorFilter(getColor(now ? R.color.accent : R.color.text_muted));
+            if (currentSong != null && item.song.mid.equals(currentSong.mid)) {
+                favorited = now;
+                renderMiniFavorite();
+            }
+            // The 我的歌单 grid shows the heart count and the newest heart's artwork.
+            if (selectedTab == TAB_SCENES) buildFeed();
+        }
+
+        @Override
+        public void onTileClick(HomeFeedAdapter.Tile tile) {
+            if (HomeFeedAdapter.Tile.KIND_SCENE.equals(tile.kind)) {
+                // A curated scene carries its songs directly: playing one starts the whole scene.
+                try {
+                    int index = Integer.parseInt(tile.key);
+                    List<Curated.Scene> scenes = Curated.scenes();
+                    if (index >= 0 && index < scenes.size()) {
+                        Curated.Scene scene = scenes.get(index);
+                        if (!scene.songs.isEmpty()) {
+                            // Resolve each curated song to a catalogue entry before playing.
+                            resolveAndPlay(scene.songs);
+                            return;
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+                toast("这个歌单暂时不可用");
+            } else if (HomeFeedAdapter.Tile.KIND_RECENT.equals(tile.kind)) {
+                startActivity(new Intent(MainActivity.this, RecentActivity.class));
+            } else if (HomeFeedAdapter.Tile.KIND_PLAYLIST.equals(tile.kind)) {
+                // 我喜欢的音乐 and every local playlist open the same local detail page, which
+                // renders the tracks itself (empty playlists included).
+                openPlaylist(tile.key);
+            } else if (HomeFeedAdapter.Tile.KIND_ARTIST.equals(tile.kind)) {
+                // An artist opens as a search: the timed source pool then finds that artist's
+                // popular tracks through the normal pipeline.
+                Intent intent = new Intent(MainActivity.this, SearchActivity.class);
+                intent.putExtra(SearchActivity.EXTRA_QUERY, tile.key);
+                startActivity(intent);
+            } else if (HomeFeedAdapter.Tile.KIND_GENRE.equals(tile.kind)) {
+                Intent intent = new Intent(MainActivity.this, SearchActivity.class);
+                intent.putExtra(SearchActivity.EXTRA_QUERY, tile.key);
+                startActivity(intent);
+            }
+        }
+    }
+
+    /**
+     * Curated songs already carry a catalogue {@code mid}, so they can be queued directly; only
+     * entries without one need a name lookup.
+     */
+    private void resolveAndPlay(List<Song> songs) {
+        if (songs.isEmpty()) {
+            toast("这些歌曲暂时无法播放");
+            return;
+        }
+        // Songs without a mid are no longer discarded: ResolvingPlayback looks them up in the
+        // QQ catalogue first, which is exactly what a curated list needs.
+        play(new ArrayList<>(songs), 0);
+        toast("正在匹配 " + songs.get(0).title + "…");
+    }
+
+    /**
+     * Opens the local playlist page for either the fixed 我喜欢的音乐 entry or a stored playlist.
+     *
+     * <p>The fixed entry always exists; a stored id is verified first so a stale grid tile left
+     * over from a deletion shows a message instead of an empty page.</p>
+     */
+    private void openPlaylist(String playlistId) {
+        if (playlistId == null || playlistId.isEmpty()) {
+            toast("歌单不存在");
+            return;
+        }
+        if (!isLikedPlaylist(playlistId) && playlistStore.find(playlistId) == null) {
+            toast("歌单已被删除");
+            buildFeed();
+            return;
+        }
+        Intent intent = new Intent(this, PlaylistDetailActivity.class);
+        intent.putExtra(PlaylistDetailActivity.EXTRA_PLAYLIST_ID, playlistId);
+        startActivity(intent);
+    }
+
+    /** "新建歌单" dialog: a single name field, stored locally through {@link PlaylistStore}. */
+    private void showCreatePlaylistDialog() {
+        int pad = dp(20);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(pad, dp(4), pad, 0);
+
+        TextView explanation = new TextView(this);
+        explanation.setText("歌单只保存在本机，不联网。创建后可以往里添加歌曲。");
+        explanation.setTextColor(getColor(R.color.text_secondary));
+        explanation.setTextSize(12);
+        explanation.setLineSpacing(dp(2), 1f);
+        box.addView(explanation);
+
+        EditText nameInput = new EditText(this);
+        nameInput.setHint("歌单名称，例如「通勤路上」");
+        nameInput.setSingleLine(true);
+        nameInput.setInputType(InputType.TYPE_CLASS_TEXT);
+        nameInput.setFilters(new InputFilter[]{new InputFilter.LengthFilter(40)});
+        nameInput.setTextColor(getColor(R.color.text_primary));
+        nameInput.setHintTextColor(getColor(R.color.text_muted));
+        nameInput.setBackgroundResource(R.drawable.bg_edittext);
+        nameInput.setPadding(dp(12), dp(10), dp(12), dp(10));
+        nameInput.setTextSize(13);
+        LinearLayout.LayoutParams inputLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        inputLp.topMargin = dp(14);
+        box.addView(nameInput, inputLp);
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("新建歌单")
+                .setView(box)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("创建", null)
+                .create();
+        dialog.setOnShowListener(d -> {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                    .setTextColor(getColor(R.color.text_primary));
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE)
+                    .setTextColor(getColor(R.color.text_secondary));
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+                String name = nameInput.getText().toString().trim();
+                if (name.isEmpty()) {
+                    nameInput.setError("请输入歌单名称");
+                    return;
+                }
+                Playlist created = playlistStore.create(name);
+                if (created == null) {
+                    nameInput.setError("歌单名称无效");
+                    return;
+                }
+                dialog.dismiss();
+                selectTab(TAB_SCENES);
+                if (homeFeed != null) homeFeed.smoothScrollToPosition(0);
+                toast("已创建「" + created.name + "」");
+            });
+        });
+        dialog.show();
+    }
+
+    /** Queue a tapped row belongs to: the chart when present, otherwise the row alone. */
+    private List<Song> sourceFor(Song song) {
+        for (Song candidate : chartSongs) {
+            if (candidate.mid.equals(song.mid)) return chartSongs;
+        }
+        List<Song> single = new ArrayList<>();
+        single.add(song);
+        return single;
+    }
+
+    // ---------------------------------------------------------------------------------
+    // Data loading
+    // ---------------------------------------------------------------------------------
+
+    private void loadChart() {
+        ioExecutor.execute(() -> {
+            final List<Song> songs = ChartService.hotSongs();
+            mainHandler.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                chartSongs = songs;
+                buildFeed();
+            });
+        });
+    }
+
+    private void showQqPlaylists() {
+        String uin = QqPlaylistApi.resolveUin(this);
+        if (uin.isEmpty()) {
+            new AlertDialog.Builder(this)
+                    .setTitle("还没有登录 QQ 音乐")
+                    .setMessage("需要先扫码登录 QQ 音乐才能拉取你的歌单。现在去授权？")
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("去授权", (dialog, which) ->
+                            startActivity(new Intent(this, AuthActivity.class)))
+                    .show();
+            return;
+        }
+        toast("正在拉取 QQ " + uin + " 的歌单…");
+        ioExecutor.execute(() -> {
+            List<QqPlaylistApi.Entry> entries;
+            String failure = null;
+            try {
+                entries = QqPlaylistApi.list(this, uin);
+            } catch (Exception e) {
+                entries = new ArrayList<>();
+                failure = e.getMessage();
+            }
+            final List<QqPlaylistApi.Entry> result = entries;
+            final String error = failure;
+            mainHandler.post(() -> showQqPlaylistDialog(uin, result, error));
+        });
+    }
+
+    private void showQqPlaylistDialog(String uin, List<QqPlaylistApi.Entry> entries,
+                                      String error) {
+        if (isFinishing() || isDestroyed()) return;
+        if (entries.isEmpty()) {
+            String message = error == null || error.isEmpty()
+                    ? "这个账号下没有可导入的歌单（「我喜欢」除外）。"
+                    : error;
+            new AlertDialog.Builder(this)
+                    .setTitle("QQ " + uin)
+                    .setMessage(message)
+                    .setPositiveButton("好", null)
+                    .show();
+            return;
+        }
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(12);
+        list.setPadding(pad, dp(4), pad, dp(4));
+        for (QqPlaylistApi.Entry entry : entries) {
+            View row = getLayoutInflater().inflate(R.layout.item_qq_playlist, list, false);
+            ((TextView) row.findViewById(R.id.qqPlName)).setText(entry.name);
+            int local = playlistStore.find(entry.dissId) == null ? 0 : 1;
+            ((TextView) row.findViewById(R.id.qqPlMeta)).setText(entry.songCount + " 首"
+                    + (local == 1 ? " · 已导入" : ""));
+            TextView action = row.findViewById(R.id.qqPlAction);
+            action.setText(local == 1 ? "重新导入" : "导入");
+            CoverImageView cover = row.findViewById(R.id.qqPlCover);
+            cover.setCornerRadiusDp(8);
+            ImageLoader.load(entry.cover, cover);
+            row.setOnClickListener(v -> importQqPlaylist(entry));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.bottomMargin = dp(8);
+            list.addView(row, lp);
+        }
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.addView(list);
+        new AlertDialog.Builder(this)
+                .setTitle("QQ " + uin + " 的歌单")
+                .setView(scroll)
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
+    private void importQqPlaylist(QqPlaylistApi.Entry entry) {
+        toast("正在导入「" + entry.name + "」…");
+        final String cookie = CookieStore.cookie(this, CookieStore.TENCENT);
+        ioExecutor.execute(() -> {
+            Playlist imported = null;
+            String failure = null;
+            try {
+                ApiClient.Playlist fetched = ApiClient.importQqPlaylist(entry.dissId, cookie);
+                imported = new Playlist("qq_" + fetched.sourceId, fetched.name, fetched.cover,
+                        System.currentTimeMillis(), fetched.songs);
+            } catch (Exception e) {
+                failure = e.getMessage();
+            }
+            final Playlist playlist = imported;
+            final String error = failure;
+            mainHandler.post(() -> {
+                if (playlist != null) {
+                    playlistStore.save(playlist);
+                    buildFeed();
+                    toast("已导入「" + playlist.name + "」" + playlist.songs.size() + " 首");
+                } else {
+                    toast("导入失败：" + (error == null ? "未知错误" : error));
+                }
+            });
+        });
+    }
+
+    private void showImportDialog() {
+        int pad = dp(20);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(pad, dp(4), pad, 0);
+
+        TextView explanation = new TextView(this);
+        explanation.setText("公开歌单填写链接或 ID 即可。私有歌单可在浏览器登录 y.qq.com 后粘贴 Cookie，仅在本机使用。");
+        explanation.setTextColor(getColor(R.color.text_secondary));
+        explanation.setTextSize(12);
+        explanation.setLineSpacing(dp(2), 1f);
+        box.addView(explanation);
+
+        EditText playlistInput = new EditText(this);
+        playlistInput.setHint("歌单链接或 ID，例如 9484003106");
+        playlistInput.setSingleLine(true);
+        playlistInput.setTextColor(getColor(R.color.text_primary));
+        playlistInput.setHintTextColor(getColor(R.color.text_muted));
+        playlistInput.setBackgroundResource(R.drawable.bg_edittext);
+        playlistInput.setPadding(dp(12), dp(10), dp(12), dp(10));
+        playlistInput.setTextSize(13);
+        LinearLayout.LayoutParams inputLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        inputLp.topMargin = dp(14);
+        box.addView(playlistInput, inputLp);
+
+        EditText cookieInput = new EditText(this);
+        cookieInput.setHint("可选：QQ 音乐 Cookie（私有歌单）");
+        cookieInput.setTextColor(getColor(R.color.text_primary));
+        cookieInput.setHintTextColor(getColor(R.color.text_muted));
+        cookieInput.setBackgroundResource(R.drawable.bg_edittext);
+        cookieInput.setPadding(dp(12), dp(10), dp(12), dp(10));
+        cookieInput.setTextSize(12);
+        cookieInput.setGravity(Gravity.TOP | Gravity.START);
+        cookieInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        cookieInput.setMaxLines(3);
+        cookieInput.setHorizontallyScrolling(false);
+        LinearLayout.LayoutParams cookieLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        cookieLp.topMargin = dp(10);
+        box.addView(cookieInput, cookieLp);
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("导入 QQ 音乐歌单")
+                .setView(box)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("导入", null)
+                .create();
+        dialog.setOnShowListener(d -> {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                    .setTextColor(getColor(R.color.text_primary));
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE)
+                    .setTextColor(getColor(R.color.text_secondary));
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+                String raw = playlistInput.getText().toString().trim();
+                String playlistId = extractPlaylistId(raw);
+                if (playlistId == null) {
+                    playlistInput.setError("请填写歌单链接或纯数字 ID");
+                    return;
+                }
+                String cookie = cookieInput.getText().toString().trim();
+                dialog.dismiss();
+                importPlaylist(playlistId, cookie);
+            });
+        });
+        dialog.show();
+    }
+
+    private void importPlaylist(String playlistId, String cookie) {
+        toast("正在导入歌单…");
+        ioExecutor.execute(() -> {
+            try {
+                ApiClient.Playlist imported = ApiClient.importQqPlaylist(playlistId, cookie);
+                Playlist playlist = new Playlist("qq_" + imported.sourceId, imported.name,
+                        imported.cover, System.currentTimeMillis(), imported.songs);
+                mainHandler.post(() -> {
+                    playlistStore.save(playlist);
+                    buildFeed();
+                    toast("已导入 " + playlist.songs.size() + " 首");
+                });
+            } catch (Exception e) {
+                mainHandler.post(() -> toast(e.getMessage() == null ? "导入失败"
+                        : "导入失败：" + e.getMessage()));
+            }
+        });
+    }
+
+    /** Accepts a bare numeric id, a full playlist URL, or a URL with an id= parameter. */
+    private String extractPlaylistId(String raw) {
+        if (raw == null) return null;
+        String value = raw.trim();
+        if (value.isEmpty()) return null;
+        if (value.matches("\\d{5,}")) return value;
+        java.util.regex.Matcher m =
+                java.util.regex.Pattern.compile("(?:id|disstid)=(\\d{5,})").matcher(value);
+        if (m.find()) return m.group(1);
+        m = java.util.regex.Pattern.compile("(/taoge/|playlist/)(\\d{5,})").matcher(value);
+        if (m.find()) return m.group(2);
+        return null;
+    }
+
+    // ---------------------------------------------------------------------------------
+    // Playback state mirror
+    // ---------------------------------------------------------------------------------
+
+    private void registerStateReceiver() {
+        IntentFilter filter = new IntentFilter(PlaybackService.BROADCAST_STATE);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(stateReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(stateReceiver, filter);
+        }
+        receiverRegistered = true;
+    }
+
+    private void requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},
+                    REQ_NOTIFICATION);
+        }
+    }
+
+    private void updatePlaybackUi(Intent state) {
+        String title = state.getStringExtra(PlaybackService.EXTRA_TITLE);
+        if (title != null && !title.trim().isEmpty()) {
+            hasSong = true;
+            miniTitle.setText(title);
+            String artist = value(state.getStringExtra(PlaybackService.EXTRA_ARTIST));
+            boolean preview = state.getBooleanExtra(PlaybackService.EXTRA_PREVIEW, false);
+            miniArtist.setText(artist + (preview ? " · 试听" : ""));
+            String cover = value(state.getStringExtra(PlaybackService.EXTRA_COVER));
+            if (!cover.equals(lastCover)) {
+                lastCover = cover;
+                ImageLoader.load(cover, miniCover);
+            }
+            Song song = songFromState(state);
+            if (song != null && (currentSong == null
+                    || !song.mid.equals(currentSong.mid))) {
+                currentSong = song;
+                favorited = Favorites.isFavorite(this, song);
+                renderMiniFavorite();
+            }
+        }
+        playing = state.getBooleanExtra(PlaybackService.EXTRA_PLAYING, false);
+        prepared = state.getBooleanExtra(PlaybackService.EXTRA_PREPARED, false);
+        loading = state.getBooleanExtra(PlaybackService.EXTRA_LOADING, false);
+        hasNext = state.getBooleanExtra(PlaybackService.EXTRA_HAS_NEXT, false);
+
+        miniPlay.setImageResource(playing ? R.drawable.ic_pause_white : R.drawable.ic_play_white);
+        miniPlay.setAlpha(prepared || loading ? 1f : 0.45f);
+        miniPlayingDot.setVisibility(playing ? View.VISIBLE : View.GONE);
+
+        String error = value(state.getStringExtra(PlaybackService.EXTRA_ERROR));
+        if (!error.isEmpty() && !error.equals(lastError)) {
+            // Same recovery contract as the player page: one Toast, one automatic re-resolve,
+            // then the error is surfaced without retrying again.
+            PlaybackLauncher.onPlaybackFailed(this, lastQueue, lastQueueIndex, error);
+        } else if (error.isEmpty() && (prepared || playing) && currentSong != null) {
+            PlaybackLauncher.onPlaybackStarted(currentSong);
+        }
+        lastError = error;
+    }
+
+    private void renderMiniFavorite() {
+        miniFavorite.setImageResource(
+                favorited ? R.drawable.ic_heart_fill : R.drawable.ic_heart_outline);
+        miniFavorite.setColorFilter(getColor(favorited ? R.color.accent : R.color.text_secondary));
+    }
+
+    private Song songFromState(Intent state) {
+        String mid = value(state.getStringExtra(PlaybackService.EXTRA_MID));
+        String id = value(state.getStringExtra(PlaybackService.EXTRA_SONG_ID));
+        String title = value(state.getStringExtra(PlaybackService.EXTRA_TITLE));
+        if (mid.isEmpty() && id.isEmpty() && title.isEmpty()) return null;
+        return new Song(id, mid, title,
+                value(state.getStringExtra(PlaybackService.EXTRA_ARTIST)),
+                value(state.getStringExtra(PlaybackService.EXTRA_ALBUM)),
+                value(state.getStringExtra(PlaybackService.EXTRA_COVER)),
+                value(state.getStringExtra(PlaybackService.EXTRA_PAY)),
+                state.getIntExtra(PlaybackService.EXTRA_DURATION_SEC, 0));
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (PlaybackService.serviceRunning) {
+            PlaybackLauncher.sendAction(this, PlaybackService.ACTION_SYNC);
+        }
+        // Favourites can be changed from the player screen while this activity is paused, and a
+        // playlist can be created or deleted in its detail page, so the feed is re-read here.
+        if (homeFeed != null) buildFeed();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (receiverRegistered) {
+            try {
+                unregisterReceiver(stateReceiver);
+            } catch (Exception ignored) {
+            }
+        }
+        if (ioExecutor != null) ioExecutor.shutdownNow();
+        super.onDestroy();
+    }
+
+    private String value(String text) {
+        return text == null ? "" : text.trim();
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private void toast(String text) {
+        Toast.makeText(this, text, Toast.LENGTH_SHORT).show();
+    }
+}

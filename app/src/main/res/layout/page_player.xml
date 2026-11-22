@@ -1,0 +1,261 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Page 0 of the player pager: artwork, metadata and transport only.
+
+  Deliberately dark: this page sits on the per-song blurred artwork tint (a deep colour derived
+  from the cover, never pure black), so every text colour here is a light neutral. The lyrics
+  live on their own page and never share this vertical space.
+-->
+<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <!-- ── Top bar ───────────────────────────────────────────────────────── -->
+
+    <ImageButton
+        android:id="@+id/backButton"
+        android:layout_width="44dp"
+        android:layout_height="44dp"
+        android:layout_marginLeft="6dp"
+        android:layout_marginTop="6dp"
+        android:background="?android:attr/selectableItemBackgroundBorderless"
+        android:contentDescription="返回"
+        android:padding="10dp"
+        android:src="@drawable/ic_arrow_back"
+        android:tint="#F2FFFFFF"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
+
+    <ImageButton
+        android:id="@+id/overlayButton"
+        android:layout_width="44dp"
+        android:layout_height="44dp"
+        android:layout_marginTop="6dp"
+        android:layout_marginRight="6dp"
+        android:background="?android:attr/selectableItemBackgroundBorderless"
+        android:contentDescription="桌面歌词"
+        android:padding="10dp"
+        android:src="@drawable/ic_lyrics_desktop"
+        android:tint="#F2FFFFFF"
+        app:layout_constraintEnd_toStartOf="@id/moreButton"
+        app:layout_constraintTop_toTopOf="parent" />
+
+    <ImageButton
+        android:id="@+id/moreButton"
+        android:layout_width="44dp"
+        android:layout_height="44dp"
+        android:layout_marginTop="6dp"
+        android:layout_marginRight="2dp"
+        android:background="?android:attr/selectableItemBackgroundBorderless"
+        android:contentDescription="更多"
+        android:padding="10dp"
+        android:src="@drawable/ic_more_vert"
+        android:tint="#F2FFFFFF"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
+
+    <!-- Favourite sits next to the overflow menu, never beside the title. -->
+    <ImageButton
+        android:id="@+id/favoriteButton"
+        android:layout_width="44dp"
+        android:layout_height="44dp"
+        android:layout_marginTop="6dp"
+        android:layout_marginRight="6dp"
+        android:background="?android:attr/selectableItemBackgroundBorderless"
+        android:contentDescription="收藏"
+        android:padding="10dp"
+        android:src="@drawable/ic_heart_outline"
+        android:tint="#F2FFFFFF"
+        app:layout_constraintEnd_toStartOf="@id/overlayButton"
+        app:layout_constraintTop_toTopOf="parent" />
+
+    <!-- Hidden report entry, kept so the existing action stays reachable from the menu. -->
+    <ImageButton
+        android:id="@+id/reportButton"
+        android:layout_width="1dp"
+        android:layout_height="1dp"
+        android:alpha="0"
+        android:clickable="false"
+        android:focusable="false"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
+
+    <!-- ── Artwork ────────────────────────────────────────────────────────── -->
+
+    <com.vkeys.music.CoverImageView
+        android:id="@+id/playerCover"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:layout_marginTop="16dp"
+        android:contentDescription="专辑封面"
+        android:elevation="8dp"
+        app:layout_constraintDimensionRatio="W,1:1"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintHeight_max="300dp"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/backButton"
+        app:layout_constraintWidth_max="300dp"
+        app:layout_constraintWidth_percent="0.72" />
+
+    <!-- ── Metadata (left aligned, like a modern player) ──────────────────── -->
+
+    <TextView
+        android:id="@+id/playerTitle"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginLeft="28dp"
+        android:layout_marginTop="28dp"
+        android:layout_marginRight="28dp"
+        android:ellipsize="end"
+        android:fontFamily="sans-serif-medium"
+        android:maxLines="1"
+        android:text="还没有播放歌曲"
+        android:textColor="#F5FFFFFF"
+        android:textSize="22sp"
+        android:textStyle="bold"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/playerCover" />
+
+    <TextView
+        android:id="@+id/playerArtist"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginLeft="28dp"
+        android:layout_marginTop="6dp"
+        android:layout_marginRight="28dp"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:text="搜索一首歌开始"
+        android:textColor="#B3FFFFFF"
+        android:textSize="13sp"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/playerTitle" />
+
+    <!-- Sources status: also carries the loading / align feedback. -->
+    <TextView
+        android:id="@+id/sourceStatus"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginLeft="28dp"
+        android:layout_marginTop="6dp"
+        android:layout_marginRight="28dp"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:text=""
+        android:textColor="#99FFFFFF"
+        android:textSize="11sp"
+        android:visibility="gone"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/playerArtist" />
+
+    <!-- ── Inline lyrics preview ──────────────────────────────────────────── -->
+    <!--
+      A compact window on the current lyric line, not the full lyric screen: it gives the
+      player page "now singing" context without squeezing the artwork and the transport.
+    -->
+    <com.vkeys.music.LyricsView
+        android:id="@+id/inlineLyrics"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:layout_marginLeft="28dp"
+        android:layout_marginTop="8dp"
+        android:layout_marginRight="28dp"
+        app:layout_constraintBottom_toTopOf="@id/lyricsMismatchBanner"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/sourceStatus" />
+
+    <!-- ── Transport ──────────────────────────────────────────────────────── -->
+
+    <SeekBar
+        android:id="@+id/playerSeek"
+        android:layout_width="0dp"
+        android:layout_height="20dp"
+        android:layout_marginLeft="28dp"
+        android:layout_marginRight="28dp"
+        android:layout_marginBottom="4dp"
+        android:max="100"
+        android:minHeight="2dp"
+        android:maxHeight="2dp"
+        android:progress="0"
+        android:progressBackgroundTint="#3DFFFFFF"
+        android:progressTint="@color/accent"
+        android:splitTrack="false"
+        android:thumb="@drawable/seek_thumb"
+        android:thumbOffset="0dp"
+        app:layout_constraintBottom_toTopOf="@id/timeRow"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent" />
+
+    <LinearLayout
+        android:id="@+id/timeRow"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginLeft="28dp"
+        android:layout_marginRight="28dp"
+        android:layout_marginBottom="8dp"
+        android:orientation="horizontal"
+        app:layout_constraintBottom_toTopOf="@id/playerControls"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent">
+
+        <TextView
+            android:id="@+id/playerCurrentTime"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:fontFamily="monospace"
+            android:text="00:00"
+            android:textColor="#99FFFFFF"
+            android:textSize="11sp" />
+
+        <TextView
+            android:id="@+id/playerTotalTime"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:text="--:--"
+            android:textColor="#99FFFFFF"
+            android:textSize="11sp" />
+    </LinearLayout>
+
+    <include
+        android:id="@+id/playerControls"
+        layout="@layout/view_player_controls"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginLeft="20dp"
+        android:layout_marginRight="20dp"
+        android:layout_marginBottom="24dp"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent" />
+
+    <!-- Banner for a mismatched (preview) stream. -->
+    <TextView
+        android:id="@+id/lyricsMismatchBanner"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginLeft="28dp"
+        android:layout_marginRight="28dp"
+        android:layout_marginBottom="8dp"
+        android:background="@drawable/bg_chip_dark"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:paddingLeft="14dp"
+        android:paddingTop="6dp"
+        android:paddingRight="14dp"
+        android:paddingBottom="6dp"
+        android:text="音源时长与歌词不匹配，仅供预览"
+        android:textColor="@color/accent"
+        android:textSize="10sp"
+        android:visibility="gone"
+        app:layout_constraintBottom_toTopOf="@id/playerSeek"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent" />
+
+</androidx.constraintlayout.widget.ConstraintLayout>

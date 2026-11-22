@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Primary transport button.
+
+  The shadow layers are drawn with a uniform vertical offset only: horizontal insets on an oval
+  layer would squash it into an ellipse, which is exactly what happened before. Depth therefore
+  comes from vertical bevel plus very low alpha, not from horizontal spreading.
+-->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:top="4dp" android:bottom="0dp">
+        <shape android:shape="oval">
+            <solid android:color="#0FFD6B35" />
+        </shape>
+    </item>
+    <item android:top="2dp" android:bottom="0dp">
+        <shape android:shape="oval">
+            <solid android:color="#17FD6B35" />
+        </shape>
+    </item>
+    <item android:top="0dp" android:bottom="2dp">
+        <ripple android:color="#33FFFFFF">
+            <item>
+                <shape android:shape="oval">
+                    <solid android:color="@color/accent" />
+                </shape>
+            </item>
+        </ripple>
+    </item>
+</layer-list>

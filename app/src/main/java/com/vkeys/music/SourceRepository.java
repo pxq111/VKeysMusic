@@ -1,0 +1,110 @@
+package com.vkeys.music;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * The executable source pool, ordered by product priority.
+ *
+ * <p>Every source in the pool is duration-strict: the router compares the real media duration
+ * reported by {@code MediaPlayer} with the original track duration and rejects the source when
+ * the difference exceeds the tolerance. Sources that match by name across platforms
+ * (GDStudio/Meting) additionally rank their candidates by reported duration first.</p>
+ *
+ * <p>The custom JS plugin is stored for future extension only; it is not executed.</p>
+ */
+public class SourceRepository {
+    private static final String PREFS = "sources";
+    private static final String KEY_JS = "js_plugin";
+    private static final String KEY_DISABLED = "disabled_sources";
+    private final Context context;
+
+    public SourceRepository(Context context) {
+        this.context = context.getApplicationContext();
+    }
+
+    /**
+     * Full ordered pool, ignoring user toggles. Every source is duration-strict.
+     *
+     * <p>Order: Kuwo (primary) -> GDStudio -> Kugou -> Meting -> 短视频/MV -> Bilibili ->
+     * VKeys (trial fallback).</p>
+     *
+     * <p>Kuwo leads since 3.3.0. Its own DES-signed gateway ({@link KuwoParser}) hands back a
+     * direct m4a link with no aggregator in between, which is the most stable path available now
+     * that the NetEase relays are throttled. Everything behind it keeps its previous relative
+     * order, so a Kuwo failure just walks on to the next source.</p>
+     *
+     * <p>Bilibili stays in the pool as the second-to-last resort even though its stream CDN
+     * currently answers HTTP 403 from this network: the pipeline (search, duration prefilter,
+     * WBI-signed playurl) is correct, so it starts working again on its own once the block is
+     * lifted. It can never waste the whole budget because every attempt is capped.</p>
+     */
+    public List<MusicSource> allSources() {
+        List<MusicSource> sources = new ArrayList<>();
+        // Primary: Kuwo's own encrypted gateway, direct m4a links.
+        sources.add(new KuwoParserSource());
+        // Cross-platform NetEase single-track match; first fallback from 3.3.0 on.
+        sources.add(new GdStudioMatchSource());
+        // Kugou: broadest catalogue. Its search is unsigned and fast; the link step falls
+        // through to Meting, so it costs at most one short timeout when unavailable.
+        sources.add(new KugouMusicSource());
+        // Fastest and broadest direct links: NetEase/Kugou/Kuwo through public Meting nodes.
+        sources.add(new MetingSource(context));
+        // Short-video / MV class, 2-second rule enforced before any URL is returned.
+        sources.add(new ShortVideoMusicSource(context));
+        // Video platform. Own reported duration filters first, then the real media duration.
+        sources.add(new BilibiliMusicSource(context));
+        // Exact QQ mid; may only yield a trial clip for paid tracks.
+        sources.add(new VKeysMusicSource());
+        return sources;
+    }
+
+    /** Kept for API compatibility: Bilibili is part of {@link #allSources()} again. */
+    public MusicSource bilibiliSource() {
+        return new BilibiliMusicSource(context);
+    }
+
+    /** Ordered pool honouring the user's per-source toggles. */
+    public List<MusicSource> playbackSources() {
+        List<MusicSource> sources = new ArrayList<>();
+        String disabled = prefs().getString(KEY_DISABLED, "");
+        for (MusicSource source : allSources()) {
+            if (!disabled.isEmpty() && ("," + disabled + ",").contains("," + source.id + ",")) {
+                continue;
+            }
+            sources.add(source);
+        }
+        return sources;
+    }
+
+    public boolean isEnabled(String id) {
+        String disabled = prefs().getString(KEY_DISABLED, "");
+        return disabled.isEmpty() || !("," + disabled + ",").contains("," + id + ",");
+    }
+
+    public void setEnabled(String id, boolean enabled) {
+        String disabled = prefs().getString(KEY_DISABLED, "");
+        List<String> ids = new ArrayList<>();
+        for (String piece : disabled.split(",")) {
+            String value = piece.trim();
+            if (!value.isEmpty() && !value.equals(id)) ids.add(value);
+        }
+        if (!enabled) ids.add(id);
+        prefs().edit().putString(KEY_DISABLED, String.join(",", ids)).commit();
+    }
+
+    public String customJsPlugin() {
+        return prefs().getString(KEY_JS, "");
+    }
+
+    public void saveCustomJsPlugin(String value) {
+        prefs().edit().putString(KEY_JS, value == null ? "" : value.trim()).commit();
+    }
+
+    private SharedPreferences prefs() {
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+}

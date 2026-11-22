@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      Global palette: dark mode.
+
+      Two layers of depth keep a dark UI from looking like a flat black sheet:
+        • canvas   #121212 - the app background, never pure black;
+        • surfaces #1E1E1E / #242424 - cards and rows that sit on the canvas.
+      Text is a light neutral with three levels of emphasis, and the single accent stays orange.
+    -->
+    <color name="bg">#FF121212</color>
+    <color name="bg_deep">#FF0D0D0D</color>
+    <color name="surface">#FF1E1E1E</color>
+    <color name="surface_high">#FF242424</color>
+    <color name="stroke">#FF2E2E2E</color>
+    <!-- Hairline between dark rows: a faint lift, not a visible line. -->
+    <color name="stroke_hairline">#1AFFFFFF</color>
+    <color name="text_primary">#FFF2F3F5</color>
+    <color name="text_secondary">#FFB2B6BE</color>
+    <color name="text_muted">#FF7E838C</color>
+    <color name="accent">#FFFF6B35</color>
+    <color name="accent_deep">#FFFF8457</color>
+    <color name="accent_soft">#FF2A1C14</color>
+    <color name="mint">#FF12B886</color>
+    <color name="mint_soft">#FF14261F</color>
+    <color name="danger">#FFFF6B6B</color>
+    <color name="icon_bg">#FF242424</color>
+    <color name="white">#FFFFFFFF</color>
+    <color name="black">#FF000000</color>
+    <!-- Deep warm charcoal used before the artwork tint arrives. Never pure black. -->
+    <color name="immersive_fallback">#FF15171C</color>
+    <!-- Inactive lyric line on the dark canvas: readable, not a watermark. -->
+    <color name="lyric_inactive">#B3B9C2CC</color>
+    <!-- Bottom navigation surface: slightly lifted from the canvas. -->
+    <color name="nav_surface">#FF161616</color>
+</resources>

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ripple variant of the AI card surface, so the card responds to touch. -->
+<ripple xmlns:android="http://schemas.android.com/apk/res/android"
+    android:color="#22FF6B35">
+    <item android:drawable="@drawable/bg_ai_card" />
+</ripple>

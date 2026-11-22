@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Player shell: a pager with two full-height pages (player / lyrics) over a shared immersive
+  background. The background is set at runtime from the artwork tint, so it has no android:
+  background here.
+-->
+<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/playerRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/immersive_fallback"
+    android:fitsSystemWindows="true">
+
+    <androidx.viewpager2.widget.ViewPager2
+        android:id="@+id/playerPager"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:overScrollMode="never"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
+
+    <!-- Page indicator: two subtle dots, one per page. -->
+    <LinearLayout
+        android:id="@+id/pagerDots"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="10dp"
+        android:gravity="center"
+        android:orientation="horizontal"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent">
+
+        <View
+            android:id="@+id/dotPlayer"
+            android:layout_width="6dp"
+            android:layout_height="6dp"
+            android:background="@drawable/bg_pager_dot_active" />
+
+        <View
+            android:id="@+id/dotLyrics"
+            android:layout_width="6dp"
+            android:layout_height="6dp"
+            android:layout_marginLeft="6dp"
+            android:background="@drawable/bg_pager_dot" />
+    </LinearLayout>
+
+</androidx.constraintlayout.widget.ConstraintLayout>

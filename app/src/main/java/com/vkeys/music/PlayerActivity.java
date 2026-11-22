@@ -1,0 +1,872 @@
+package com.vkeys.music;
+
+import android.animation.ObjectAnimator;
+import android.animation.PropertyValuesHolder;
+import android.app.Activity;
+import android.app.Dialog;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.provider.Settings;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
+import android.widget.BaseAdapter;
+import android.widget.ImageButton;
+import android.widget.ListView;
+import android.widget.ProgressBar;
+import android.widget.SeekBar;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import androidx.annotation.NonNull;
+import androidx.recyclerview.widget.RecyclerView;
+import androidx.viewpager2.widget.ViewPager2;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Full-screen player.
+ *
+ * <p>Two pages live in a {@link ViewPager2}: the transport page (artwork, metadata, controls) and
+ * a dedicated lyrics page that owns the full height. They share one state source — this activity
+ * receives the service broadcasts and pushes the values into both pages — so there is no
+ * cross-page plumbing and no Fragment lifecycle to synchronise.</p>
+ *
+ * <p>The background is a blurred version of the artwork tinted to a deep, non-black colour
+ * (see {@link ImmersiveBackground}), rebuilt once per song on a background thread.</p>
+ */
+public class PlayerActivity extends Activity {
+    private static final int PAGE_PLAYER = 0;
+    private static final int PAGE_LYRICS = 1;
+
+    /** Explicit full-page params so a page can never be laid out smaller than the pager. */
+    private static final ViewGroup.LayoutParams FRAME_MATCH =
+            new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT);
+
+    // ── Page 0 ──
+    private View playerPage;
+    private ImageButton backButton;
+    private ImageButton reportButton;
+    private ImageButton overlayButton;
+    private ImageButton moreButton;
+    private ImageButton favoriteButton;
+    private ImageButton playButton;
+    private ProgressBar playLoading;
+    private ImageButton prevButton;
+    private ImageButton nextButton;
+    private ImageButton playModeButton;
+    private ImageButton queueButton;
+    private SeekBar seekBar;
+    private TextView titleView;
+    private TextView artistView;
+    private TextView currentTime;
+    private TextView totalTime;
+    private TextView sourceStatus;
+    private TextView mismatchBanner;
+    private CoverImageView cover;
+    private LyricsView inlineLyrics;
+
+    // ── Page 1 ──
+    private View lyricsPage;
+    private LyricsView lyricsView;
+    private TextView overlayLabel;
+    private TextView overlayLockLabel;
+    private TextView fontLabel;
+    private TextView lyricsSongLabel;
+
+    // ── Shell ──
+    private ViewPager2 pager;
+    private View playerRoot;
+    private View dotPlayer;
+    private View dotLyrics;
+    private PagerAdapter pagerAdapter;
+
+    private String resolvedSourceName = "";
+    private final List<String> queueTitles = new ArrayList<>();
+    private final List<String> queueArtists = new ArrayList<>();
+    private int queueIndex = -1;
+    private PlayMode playMode = PlayMode.LOOP_ALL;
+    private Song currentSong;
+    private Dialog queueDialog;
+
+    private boolean receiverRegistered = false;
+    private boolean seeking = false;
+    private boolean mismatchMode = false;
+    private boolean prepared = false;
+    private boolean playing = false;
+    private boolean loading = false;
+    private boolean favorited = false;
+    private boolean pendingOverlayPermission = false;
+    private int durationMs = 0;
+    private String lastCover = "";
+    /**
+     * Last queue the player handed to the service. Kept so a failed resolution can be retried
+     * through {@link PlaybackLauncher#onPlaybackFailed} without touching the service's own queue.
+     */
+    private List<Song> activeQueue = new ArrayList<>();
+    /** Error text already shown as a Toast, so one failure is reported exactly once. */
+    private String handledError = "";
+
+    /** One thread per screen: the palette/blur pass must never touch the main thread. */
+    private ExecutorService backgroundExecutor;
+    /** Timestamp of the artwork already rendered, so a repeated state tick is a no-op. */
+    private String backgroundKey = "";
+
+    private final BroadcastReceiver receiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent != null) handleState(intent);
+        }
+    };
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_player);
+        backgroundExecutor = Executors.newSingleThreadExecutor();
+        bind();
+        buildPager();
+        registerReceiver();
+        wire();
+        applyImmersiveBackground(null);
+    }
+
+    private void bind() {
+        pager = findViewById(R.id.playerPager);
+        playerRoot = findViewById(R.id.playerRoot);
+        dotPlayer = findViewById(R.id.dotPlayer);
+        dotLyrics = findViewById(R.id.dotLyrics);
+    }
+
+    /** Inflates both pages once and wires the pager. */
+    private void buildPager() {
+        // ViewPager2 requires each page to fill the pager. A layout inflated with a null parent
+        // silently degrades match_parent to wrap_content, which makes the pager throw
+        // "Pages must fill the whole ViewPager2". Inflating against the pager keeps the params
+        // the XML declares, and FRAME_MATCH is applied as a hard guarantee.
+        playerPage = getLayoutInflater().inflate(R.layout.page_player, pager, false);
+        lyricsPage = getLayoutInflater().inflate(R.layout.page_lyrics, pager, false);
+        playerPage.setLayoutParams(FRAME_MATCH);
+        lyricsPage.setLayoutParams(FRAME_MATCH);
+
+        // Page 0
+        backButton = playerPage.findViewById(R.id.backButton);
+        reportButton = playerPage.findViewById(R.id.reportButton);
+        overlayButton = playerPage.findViewById(R.id.overlayButton);
+        moreButton = playerPage.findViewById(R.id.moreButton);
+        favoriteButton = playerPage.findViewById(R.id.favoriteButton);
+        playButton = playerPage.findViewById(R.id.playButton);
+        playLoading = playerPage.findViewById(R.id.playLoading);
+        prevButton = playerPage.findViewById(R.id.prevButton);
+        nextButton = playerPage.findViewById(R.id.nextButton);
+        playModeButton = playerPage.findViewById(R.id.playModeButton);
+        queueButton = playerPage.findViewById(R.id.queueButton);
+        seekBar = playerPage.findViewById(R.id.playerSeek);
+        titleView = playerPage.findViewById(R.id.playerTitle);
+        artistView = playerPage.findViewById(R.id.playerArtist);
+        currentTime = playerPage.findViewById(R.id.playerCurrentTime);
+        totalTime = playerPage.findViewById(R.id.playerTotalTime);
+        sourceStatus = playerPage.findViewById(R.id.sourceStatus);
+        mismatchBanner = playerPage.findViewById(R.id.lyricsMismatchBanner);
+        cover = playerPage.findViewById(R.id.playerCover);
+        cover.setCornerRadiusDp(18);
+        // Compact lyric window on the player page: current line plus immediate context.
+        inlineLyrics = playerPage.findViewById(R.id.inlineLyrics);
+        inlineLyrics.setCompact(true);
+        inlineLyrics.setOnClickListener(v -> pager.setCurrentItem(PAGE_LYRICS, true));
+
+        // Page 1
+        lyricsView = lyricsPage.findViewById(R.id.playerLyrics);
+        overlayLabel = lyricsPage.findViewById(R.id.overlayLabel);
+        overlayLockLabel = lyricsPage.findViewById(R.id.overlayLockLabel);
+        fontLabel = lyricsPage.findViewById(R.id.fontLabel);
+        lyricsSongLabel = lyricsPage.findViewById(R.id.lyricsSongLabel);
+
+        // The lyric font chosen in "我的" applies to both lyric surfaces. This must run after
+        // both lyric views are bound, otherwise the full-page one is still null.
+        android.graphics.Typeface lyricFace = FontManager.lyricTypeface(this);
+        lyricsView.setLyricTypeface(lyricFace);
+        inlineLyrics.setLyricTypeface(lyricFace);
+
+        pagerAdapter = new PagerAdapter();
+        pager.setAdapter(pagerAdapter);
+        pager.setOffscreenPageLimit(1);
+        // Slightly stiffer than the default so a swipe settles quickly instead of drifting.
+        RecyclerView inner = (RecyclerView) pager.getChildAt(0);
+        if (inner != null) {
+            inner.setItemAnimator(null);
+            inner.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        }
+        pager.registerOnPageChangeCallback(new ViewPager2.OnPageChangeCallback() {
+            @Override
+            public void onPageSelected(int position) {
+                updateDots(position);
+            }
+        });
+        updateDots(PAGE_PLAYER);
+
+        // Artwork → immersive background. The listener fires whenever a new bitmap lands.
+        cover.setOnArtworkAvailable(bitmap -> {
+            String key = lastCover;
+            if (key.equals(backgroundKey)) return;
+            backgroundKey = key;
+            applyImmersiveBackground(bitmap);
+        });
+    }
+
+    private void registerReceiver() {
+        IntentFilter filter = new IntentFilter(PlaybackService.BROADCAST_STATE);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(receiver, filter);
+        }
+        receiverRegistered = true;
+    }
+
+    private void wire() {
+        backButton.setOnClickListener(v -> finish());
+        playButton.setOnClickListener(v -> {
+            if (loading) {
+                toast("正在获取音源…");
+                return;
+            }
+            if (!prepared) {
+                toast("当前无歌曲");
+                return;
+            }
+            PlaybackLauncher.sendAction(this, PlaybackService.ACTION_TOGGLE);
+        });
+        prevButton.setOnClickListener(v ->
+                PlaybackLauncher.sendAction(this, PlaybackService.ACTION_PREV));
+        nextButton.setOnClickListener(v ->
+                PlaybackLauncher.sendAction(this, PlaybackService.ACTION_NEXT));
+        playModeButton.setOnClickListener(v -> {
+            playMode = playMode.next();
+            renderPlayMode();
+            PlaybackLauncher.sendAction(this, PlaybackService.ACTION_CYCLE_PLAY_MODE);
+        });
+        queueButton.setOnClickListener(v -> showQueuePanel());
+        moreButton.setOnClickListener(v -> showMoreMenu());
+        favoriteButton.setOnClickListener(v -> toggleFavorite());
+        overlayButton.setOnClickListener(v -> toggleOverlay());
+        overlayLabel.setOnClickListener(v -> toggleOverlay());
+        reportButton.setOnClickListener(v -> confirmReportSource());
+        overlayLockLabel.setOnClickListener(
+                v -> PlaybackLauncher.sendAction(this, PlaybackService.ACTION_TOGGLE_OVERLAY_LOCK));
+        // Font switching is staged: the subset font is not bundled yet, so the entry explains.
+        fontLabel.setOnClickListener(v -> toast("字体包准备中，下一版本可用"));
+
+        // Tapping the artwork slides to the lyrics page.
+        cover.setOnClickListener(v -> pager.setCurrentItem(PAGE_LYRICS, true));
+
+        seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                if (fromUser) currentTime.setText(formatTime(progress));
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar bar) {
+                seeking = true;
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar bar) {
+                seeking = false;
+                Intent intent = new Intent(PlayerActivity.this, PlaybackService.class)
+                        .setAction(PlaybackService.ACTION_SEEK)
+                        .putExtra(PlaybackService.EXTRA_SEEK_MS, bar.getProgress());
+                try {
+                    startService(intent);
+                } catch (Exception ignored) {
+                }
+            }
+        });
+    }
+
+    // ---------------------------------------------------------------------------------
+    // Immersive background
+    // ---------------------------------------------------------------------------------
+
+    /**
+     * Rebuilds the blurred/tinted background. Cheap enough to call on every artwork change and
+     * intentionally asynchronous, so the palette pass never stutters the pager.
+     */
+    private void applyImmersiveBackground(Bitmap artwork) {
+        final int accent = getColor(R.color.accent);
+        if (artwork == null) {
+            setBackground(ImmersiveBackground.fallback(accent));
+            return;
+        }
+        final Bitmap source = artwork;
+        backgroundExecutor.execute(() -> {
+            final ImmersiveBackground.Result result = ImmersiveBackground.build(source, accent);
+            runOnUiThread(() -> setBackground(result));
+        });
+    }
+
+    private void setBackground(ImmersiveBackground.Result result) {
+        if (isFinishing() || result == null) return;
+        Drawable drawable = result.drawable;
+        playerRoot.setBackground(drawable);
+        // The disc and the progress bar inherit the artwork accent so the page feels cohesive.
+        playButton.setBackground(AccentDrawable.of(this, result.accent));
+    }
+
+    // ---------------------------------------------------------------------------------
+    // Favourite
+    // ---------------------------------------------------------------------------------
+
+    private void toggleFavorite() {
+        if (currentSong == null) {
+            toast("当前没有歌曲");
+            return;
+        }
+        favorited = Favorites.toggle(this, currentSong);
+        renderFavorite(true);
+    }
+
+    /** Updates the heart. {@code animate} adds a spring-like pop on a real user action. */
+    private void renderFavorite(boolean animate) {
+        favoriteButton.setImageResource(
+                favorited ? R.drawable.ic_heart_fill : R.drawable.ic_heart_outline);
+        favoriteButton.setColorFilter(favorited ? getColor(R.color.accent) : 0xF2FFFFFF);
+        if (!animate) return;
+        ObjectAnimator pop = ObjectAnimator.ofPropertyValuesHolder(favoriteButton,
+                PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.3f, 0.92f, 1f),
+                PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 1.3f, 0.92f, 1f));
+        pop.setDuration(320L);
+        pop.start();
+    }
+
+    // ---------------------------------------------------------------------------------
+    // Menus
+    // ---------------------------------------------------------------------------------
+
+    private void showMoreMenu() {
+        String[] items = new String[]{"报错换源", "重新搜索"};
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("更多")
+                .setItems(items, (dialog, which) -> {
+                    if (which == 0) confirmReportSource();
+                    else PlaybackLauncher.sendAction(this, PlaybackService.ACTION_RESWITCH);
+                })
+                .show();
+    }
+
+    private void updateDots(int page) {
+        dotPlayer.setBackgroundResource(page == PAGE_PLAYER
+                ? R.drawable.bg_pager_dot_active : R.drawable.bg_pager_dot);
+        dotLyrics.setBackgroundResource(page == PAGE_LYRICS
+                ? R.drawable.bg_pager_dot_active : R.drawable.bg_pager_dot);
+    }
+
+    private void toggleOverlay() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                && !Settings.canDrawOverlays(this)) {
+            pendingOverlayPermission = true;
+            try {
+                startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:" + getPackageName())));
+                toast("请允许悬浮窗权限，返回后自动开启");
+            } catch (Exception e) {
+                toast("请手动在系统设置中授予悬浮窗权限");
+            }
+            return;
+        }
+        PlaybackLauncher.sendAction(this, PlaybackService.ACTION_TOGGLE_OVERLAY);
+    }
+
+    private void applyMismatchMode(boolean mismatch, String sourceLabel, int deltaMs) {
+        if (mismatch == mismatchMode && mismatch) {
+            mismatchBanner.setText(bannerText(sourceLabel, deltaMs));
+            return;
+        }
+        mismatchMode = mismatch;
+        if (mismatch) {
+            mismatchBanner.setText(bannerText(sourceLabel, deltaMs));
+            mismatchBanner.setVisibility(View.VISIBLE);
+            lyricsView.setManualScroll(true);
+            inlineLyrics.setManualScroll(true);
+        } else {
+            mismatchBanner.setVisibility(View.GONE);
+            lyricsView.setManualScroll(false);
+            inlineLyrics.setManualScroll(false);
+        }
+    }
+
+    private String bannerText(String sourceLabel, int deltaMs) {
+        StringBuilder sb = new StringBuilder("音源时长与歌词不匹配，仅供预览");
+        if (!sourceLabel.isEmpty()) sb.append(" · 替代源：").append(sourceLabel);
+        if (deltaMs > 0) {
+            sb.append(" · 相差 ").append(String.format(Locale.US, "%.0f", deltaMs / 1000.0))
+                    .append(" 秒");
+        }
+        return sb.toString();
+    }
+
+    /** Mode icon: tinted with the accent unless it sits on the default list-loop. */
+    private void renderPlayMode() {
+        if (playModeButton == null) return;
+        playModeButton.setImageResource(iconForMode(playMode));
+        playModeButton.setColorFilter(playMode == PlayMode.LOOP_ALL
+                ? 0xD9FFFFFF : getColor(R.color.accent));
+        playModeButton.setContentDescription(playMode.label);
+    }
+
+    private int iconForMode(PlayMode mode) {
+        switch (mode) {
+            case LOOP_ONE:
+                return R.drawable.ic_repeat_one;
+            case SHUFFLE:
+                return R.drawable.ic_shuffle;
+            case SEQUENTIAL:
+                return R.drawable.ic_skip_next;
+            case LOOP_ALL:
+            default:
+                return R.drawable.ic_repeat;
+        }
+    }
+
+    // ---------------------------------------------------------------------------------
+    // Queue panel
+    // ---------------------------------------------------------------------------------
+
+    private void showQueuePanel() {
+        if (queueDialog != null && queueDialog.isShowing()) {
+            queueDialog.dismiss();
+            return;
+        }
+        View panel = getLayoutInflater().inflate(R.layout.panel_queue, null, false);
+        ListView list = panel.findViewById(R.id.queueList);
+        TextView empty = panel.findViewById(R.id.queueEmpty);
+        TextView meta = panel.findViewById(R.id.queueMeta);
+        TextView modeChip = panel.findViewById(R.id.queueModeChip);
+        panel.findViewById(R.id.queueClose).setOnClickListener(v -> queueDialog.dismiss());
+        modeChip.setOnClickListener(v -> {
+            playMode = playMode.next();
+            renderPlayMode();
+            renderQueueHeader(modeChip, meta);
+            PlaybackLauncher.sendAction(this, PlaybackService.ACTION_CYCLE_PLAY_MODE);
+        });
+
+        QueueAdapter adapter = new QueueAdapter();
+        list.setAdapter(adapter);
+        list.setOnItemClickListener((parent, view, position, id) -> {
+            queueDialog.dismiss();
+            PlaybackLauncher.sendIntAction(this, PlaybackService.ACTION_PLAY_INDEX,
+                    PlaybackService.EXTRA_QUEUE_INDEX, position);
+        });
+        boolean hasItems = !queueTitles.isEmpty();
+        list.setVisibility(hasItems ? View.VISIBLE : View.GONE);
+        empty.setVisibility(hasItems ? View.GONE : View.VISIBLE);
+        renderQueueHeader(modeChip, meta);
+        if (hasItems) {
+            list.setSelection(Math.max(0, queueIndex));
+        }
+
+        int height = Math.min(Math.round(getResources().getDisplayMetrics().heightPixels * 0.66f),
+                dp(520));
+        Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dialog.setContentView(panel);
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            window.setDimAmount(0.28f);
+            window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            WindowManager.LayoutParams params = window.getAttributes();
+            params.gravity = Gravity.BOTTOM;
+            window.setAttributes(params);
+            window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, height);
+        }
+        dialog.setOnDismissListener(d -> queueDialog = null);
+        dialog.show();
+        queueDialog = dialog;
+    }
+
+    private void refreshQueueDialog() {
+        if (queueDialog != null && queueDialog.isShowing()) {
+            queueDialog.dismiss();
+            showQueuePanel();
+        }
+    }
+
+    private void renderQueueHeader(TextView modeChip, TextView meta) {
+        if (modeChip != null) {
+            modeChip.setText(playMode.label);
+            modeChip.setTextColor(getColor(
+                    playMode == PlayMode.LOOP_ALL ? R.color.text_secondary : R.color.accent));
+        }
+        if (meta != null) {
+            if (queueTitles.isEmpty()) {
+                meta.setText("当前没有播放队列");
+            } else {
+                meta.setText(queueTitles.size() + " 首 · 当前第 "
+                        + (queueIndex + 1) + " 首 · 点击任意歌曲跳转");
+            }
+        }
+    }
+
+    private final class QueueAdapter extends BaseAdapter {
+        @Override
+        public int getCount() {
+            return queueTitles.size();
+        }
+
+        @Override
+        public Object getItem(int position) {
+            return queueTitles.get(position);
+        }
+
+        @Override
+        public long getItemId(int position) {
+            return position;
+        }
+
+        @Override
+        public View getView(int position, View convertView, ViewGroup parent) {
+            View row = convertView != null ? convertView
+                    : getLayoutInflater().inflate(R.layout.item_queue, parent, false);
+            boolean current = position == queueIndex;
+            TextView index = row.findViewById(R.id.queueItemIndex);
+            TextView title = row.findViewById(R.id.queueItemTitle);
+            TextView artist = row.findViewById(R.id.queueItemArtist);
+            TextView now = row.findViewById(R.id.queueItemNow);
+            index.setText(current ? "▶" : String.valueOf(position + 1));
+            index.setTextColor(getColor(current ? R.color.accent : R.color.text_muted));
+            title.setText(queueTitles.get(position));
+            title.setTextColor(getColor(current ? R.color.accent : R.color.text_primary));
+            artist.setText(position < queueArtists.size() ? queueArtists.get(position) : "");
+            now.setVisibility(current ? View.VISIBLE : View.GONE);
+            return row;
+        }
+    }
+
+    private void confirmReportSource() {
+        if (!prepared || resolvedSourceName.isEmpty()) {
+            toast("当前没有正在播放的音源");
+            return;
+        }
+        android.widget.EditText input = new android.widget.EditText(this);
+        input.setHint("听到的是谁唱的？（可留空）");
+        input.setSingleLine(true);
+        input.setTextColor(getColor(R.color.text_primary));
+        input.setHintTextColor(getColor(R.color.text_muted));
+        int pad = dp(16);
+        input.setPadding(pad, pad, pad, pad);
+
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("音源版本有误？")
+                .setMessage("当前音源：" + resolvedSourceName
+                        + "\n\n演唱者/版本不对？拉黑这个音源后会立刻删除缓存并重新全网搜索。")
+                .setView(input)
+                .setNegativeButton("取消", null)
+                .setNeutralButton("仅重新搜索", (dialog, which) ->
+                        PlaybackLauncher.sendAction(this, PlaybackService.ACTION_RESWITCH))
+                .setPositiveButton("拉黑并重搜", (dialog, which) -> {
+                    String wrong = input.getText().toString();
+                    PlaybackLauncher.sendAction(this, PlaybackService.ACTION_REPORT_WRONG_SOURCE,
+                            PlaybackService.EXTRA_WRONG_ARTIST, wrong);
+                    toast("已拉黑 " + resolvedSourceName + "，重新搜索中…");
+                })
+                .show();
+    }
+
+    // ---------------------------------------------------------------------------------
+    // State
+    // ---------------------------------------------------------------------------------
+
+    private void handleState(Intent state) {
+        String title = state.getStringExtra(PlaybackService.EXTRA_TITLE);
+        if (title != null && !title.trim().isEmpty()) {
+            titleView.setText(title);
+            String artist = value(state.getStringExtra(PlaybackService.EXTRA_ARTIST));
+            artistView.setText(artist);
+            lyricsSongLabel.setText(artist.isEmpty() ? title : title + " · " + artist);
+            String coverUrl = value(state.getStringExtra(PlaybackService.EXTRA_COVER));
+            if (!coverUrl.equals(lastCover)) {
+                lastCover = coverUrl;
+                ImageLoader.load(coverUrl, cover);
+            }
+            // The favourite heart must reflect the song that is playing, not the previous one.
+            Song song = songFromState(state);
+            if (song != null && (currentSong == null
+                    || !equalMids(currentSong.mid, song.mid))) {
+                currentSong = song;
+                favorited = Favorites.isFavorite(this, song);
+                renderFavorite(false);
+            }
+        }
+
+        playing = state.getBooleanExtra(PlaybackService.EXTRA_PLAYING, false);
+        prepared = state.getBooleanExtra(PlaybackService.EXTRA_PREPARED, false);
+        loading = state.getBooleanExtra(PlaybackService.EXTRA_LOADING, false);
+        boolean preview = state.getBooleanExtra(PlaybackService.EXTRA_PREVIEW, false);
+        boolean hasNext = state.getBooleanExtra(PlaybackService.EXTRA_HAS_NEXT, false);
+        boolean hasPrev = state.getBooleanExtra(PlaybackService.EXTRA_HAS_PREV, false);
+        int position = state.getIntExtra(PlaybackService.EXTRA_POSITION_MS, 0);
+        durationMs = state.getIntExtra(PlaybackService.EXTRA_DURATION_MS, durationMs);
+        String status = value(state.getStringExtra(PlaybackService.EXTRA_SOURCE_STATUS));
+        if (resolvedSourceName.isEmpty()) {
+            int dot = status.lastIndexOf('·');
+            if (dot >= 0) {
+                String tail = status.substring(dot + 1).trim();
+                if (!tail.isEmpty() && !tail.endsWith("…")) resolvedSourceName = tail;
+            }
+        }
+        String error = value(state.getStringExtra(PlaybackService.EXTRA_ERROR));
+        boolean mismatch = state.getBooleanExtra(PlaybackService.EXTRA_DURATION_MISMATCH, false);
+        String mismatchSource = value(state.getStringExtra(PlaybackService.EXTRA_MISMATCH_SOURCE));
+        int mismatchDelta = state.getIntExtra(PlaybackService.EXTRA_MISMATCH_DELTA_MS, 0);
+        String fromService = value(state.getStringExtra(
+                PlaybackService.EXTRA_RESOLVED_SOURCE_NAME));
+        if (!fromService.isEmpty()) resolvedSourceName = fromService;
+        playMode = PlayMode.fromId(state.getIntExtra(PlaybackService.EXTRA_PLAY_MODE,
+                playMode.id));
+        renderPlayMode();
+        queueIndex = state.getIntExtra(PlaybackService.EXTRA_QUEUE_POSITION, -1);
+        if (state.hasExtra(PlaybackService.EXTRA_QUEUE_TITLES)) {
+            queueTitles.clear();
+            queueArtists.clear();
+            ArrayList<String> titles = state.getStringArrayListExtra(
+                    PlaybackService.EXTRA_QUEUE_TITLES);
+            ArrayList<String> artists = state.getStringArrayListExtra(
+                    PlaybackService.EXTRA_QUEUE_ARTISTS);
+            if (titles != null) queueTitles.addAll(titles);
+            if (artists != null) queueArtists.addAll(artists);
+            refreshQueueDialog();
+        }
+        applyMismatchMode(mismatch, mismatchSource, mismatchDelta);
+        renderStatus(status, preview, loading, error);
+        handleFailure(playing, prepared, loading, error);
+
+        renderTransport(playing, prepared, loading, hasPrev, hasNext);
+
+        boolean overlayOn = state.getBooleanExtra(PlaybackService.EXTRA_OVERLAY_ON, false);
+        boolean overlayLocked = state.getBooleanExtra(PlaybackService.EXTRA_OVERLAY_LOCKED, false);
+        overlayLabel.setText(overlayOn ? "桌面歌词 · 开" : "桌面歌词");
+        overlayLabel.setTextColor(overlayOn
+                ? getColor(R.color.accent) : 0xCCFFFFFF);
+        overlayButton.setAlpha(overlayOn ? 1f : 0.7f);
+        overlayLockLabel.setVisibility(overlayOn ? View.VISIBLE : View.GONE);
+        overlayLockLabel.setText(overlayLocked ? "已锁定" : "锁定");
+        overlayLockLabel.setTextColor(overlayLocked
+                ? getColor(R.color.accent) : 0xCCFFFFFF);
+
+        if (state.hasExtra(PlaybackService.EXTRA_LYRICS)) {
+            String lrc = state.getStringExtra(PlaybackService.EXTRA_LYRICS);
+            List<LrcLine> parsed = LrcParser.parse(lrc);
+            lyricsView.setLyrics(parsed);
+            // Both views share the same parsed timeline, so the headline on the player page and
+            // the full lyric screen can never disagree.
+            inlineLyrics.setLyrics(parsed);
+        }
+        lyricsView.setPosition(position);
+        inlineLyrics.setPosition(position);
+
+        if (!seeking) {
+            if (durationMs > 0) {
+                seekBar.setMax(durationMs);
+                seekBar.setProgress(Math.min(position, durationMs));
+                totalTime.setText(formatTime(durationMs));
+            } else {
+                seekBar.setProgress(0);
+                totalTime.setText("--:--");
+            }
+            currentTime.setText(formatTime(position));
+        }
+    }
+
+    /**
+     * The status line doubles as the resolve-feedback surface: while a stream is being fetched
+     * the user sees exactly that. Failures are handled by {@link #handleFailure}, which owns the
+     * Toast so one error is never reported twice.
+     */
+    private void renderStatus(String status, boolean preview, boolean loading, String error) {
+        if (!error.isEmpty()) {
+            sourceStatus.setText(error);
+            sourceStatus.setTextColor(getColor(R.color.danger));
+            sourceStatus.setVisibility(View.VISIBLE);
+        } else if (loading) {
+            sourceStatus.setText("正在获取音源…");
+            sourceStatus.setTextColor(0xCCFFFFFF);
+            sourceStatus.setVisibility(View.VISIBLE);
+        } else if (!status.isEmpty()) {
+            sourceStatus.setText(status + (preview ? " · 试听" : ""));
+            sourceStatus.setTextColor(0x99FFFFFF);
+            sourceStatus.setVisibility(View.VISIBLE);
+        } else {
+            sourceStatus.setText("");
+            sourceStatus.setVisibility(View.GONE);
+        }
+    }
+
+    /**
+     * Three-state centre control: a spinner replaces the disc icon while resolving, then play or
+     * pause. The button stays tappable so a stuck-looking screen can always be re-tried.
+     */
+    private void renderTransport(boolean playing, boolean prepared, boolean loading,
+                                 boolean hasPrev, boolean hasNext) {
+        playLoading.setVisibility(loading ? View.VISIBLE : View.GONE);
+        playButton.setVisibility(loading ? View.INVISIBLE : View.VISIBLE);
+        playButton.setImageResource(playing ? R.drawable.ic_pause_fill : R.drawable.ic_play_fill);
+        playButton.setAlpha(prepared || loading ? 1f : 0.55f);
+        prevButton.setAlpha(hasPrev ? 1f : 0.3f);
+        nextButton.setAlpha(hasNext ? 1f : 0.3f);
+    }
+
+    /**
+     * Single owner of failure feedback for this screen.
+     *
+     * <p>Plays a Toast and issues one automatic re-resolve through
+     * {@link PlaybackLauncher#onPlaybackFailed}: the Kuwo link is minted per request, so asking
+     * again is exactly what recovers from an expired signature. The retry budget is per song
+     * inside the launcher, so a track that is genuinely unavailable reports once and stops.
+     * The same error string is only handled once, even though the service re-broadcasts state.</p>
+     */
+    private void handleFailure(boolean playing, boolean prepared, boolean loading, String error) {
+        if (!error.isEmpty()) {
+            if (!error.equals(handledError) && !loading) {
+                handledError = error;
+                PlaybackLauncher.onPlaybackFailed(this, activeQueue, queueIndex, error);
+            }
+            return;
+        }
+        // Any non-error state means the song made progress: the next failure is a new event.
+        handledError = "";
+        if (prepared || playing) PlaybackLauncher.onPlaybackStarted(currentSong);
+    }
+
+    private Song songFromState(Intent state) {        String mid = value(state.getStringExtra(PlaybackService.EXTRA_MID));
+        String id = value(state.getStringExtra(PlaybackService.EXTRA_SONG_ID));
+        String title = value(state.getStringExtra(PlaybackService.EXTRA_TITLE));
+        if (mid.isEmpty() && id.isEmpty() && title.isEmpty()) return null;
+        return new Song(id, mid, title,
+                value(state.getStringExtra(PlaybackService.EXTRA_ARTIST)),
+                value(state.getStringExtra(PlaybackService.EXTRA_ALBUM)),
+                value(state.getStringExtra(PlaybackService.EXTRA_COVER)),
+                value(state.getStringExtra(PlaybackService.EXTRA_PAY)),
+                state.getIntExtra(PlaybackService.EXTRA_DURATION_SEC, 0));
+    }
+
+    private static boolean equalMids(String a, String b) {
+        return (a == null ? "" : a).equals(b == null ? "" : b);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        adoptQueueFromIntent(getIntent());
+        if (pendingOverlayPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                && Settings.canDrawOverlays(this)) {
+            pendingOverlayPermission = false;
+            PlaybackLauncher.sendAction(this, PlaybackService.ACTION_SHOW_OVERLAY);
+        }
+        if (PlaybackService.serviceRunning) {
+            PlaybackLauncher.sendAction(this, PlaybackService.ACTION_SYNC);
+        }
+    }
+
+    /**
+     * Remembers the queue this screen was opened with. {@link PlaybackLauncher} attaches it to
+     * every ACTION_PLAY intent, and the player is launched {@code SINGLE_TOP}, so the queue is
+     * re-read here rather than once in {@code onCreate}.
+     */
+    private void adoptQueueFromIntent(Intent intent) {
+        if (intent == null) return;
+        String raw = intent.getStringExtra(PlaybackService.EXTRA_QUEUE_JSON);
+        if (raw == null || raw.trim().isEmpty()) return;
+        List<Song> decoded = Song.decodeList(raw);
+        if (decoded.isEmpty()) return;
+        activeQueue = new ArrayList<>(decoded);
+        int index = intent.getIntExtra(PlaybackService.EXTRA_QUEUE_INDEX, -1);
+        if (index >= 0) queueIndex = index;
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (queueDialog != null && queueDialog.isShowing()) queueDialog.dismiss();
+        if (backgroundExecutor != null) backgroundExecutor.shutdownNow();
+        if (receiverRegistered) {
+            try {
+                unregisterReceiver(receiver);
+            } catch (Exception ignored) {
+            }
+        }
+        super.onDestroy();
+    }
+
+    private String formatTime(int ms) {
+        int total = Math.max(0, ms) / 1000;
+        int seconds = total % 60;
+        int minutes = (total / 60) % 60;
+        int hours = total / 3600;
+        if (hours > 0) return String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds);
+        return String.format(Locale.US, "%02d:%02d", minutes, seconds);
+    }
+
+    private String value(String text) {
+        return text == null ? "" : text.trim();
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private void toast(String text) {
+        Toast.makeText(this, text, Toast.LENGTH_SHORT).show();
+    }
+
+    /** Two-page pager; the pages are plain views, so there is no Fragment to manage. */
+    private final class PagerAdapter extends RecyclerView.Adapter<PagerAdapter.Holder> {
+        @NonNull
+        @Override
+        public Holder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+            View view = viewType == PAGE_PLAYER ? playerPage : lyricsPage;
+            // Detach from any previous parent before the pager adopts it.
+            if (view.getParent() instanceof ViewGroup) {
+                ((ViewGroup) view.getParent()).removeView(view);
+            }
+            return new Holder(view);
+        }
+
+        @Override
+        public void onBindViewHolder(@NonNull Holder holder, int position) {
+            // Content is pushed by the broadcast handler, so binding is a no-op.
+        }
+
+        @Override
+        public int getItemCount() {
+            return 2;
+        }
+
+        @Override
+        public int getItemViewType(int position) {
+            return position;
+        }
+
+        final class Holder extends RecyclerView.ViewHolder {
+            Holder(View itemView) {
+                super(itemView);
+            }
+        }
+    }
+}

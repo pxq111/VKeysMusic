@@ -1,0 +1,94 @@
+package com.vkeys.music;
+
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * A resolver that turns QQ metadata (songmid) into a playable HTTP audio URL.
+ * Implementations must be thread-safe and should return quickly; the router enforces
+ * a hard per-source deadline around every resolution.
+ *
+ * <p>A source may also expose ranked <em>candidates</em> instead of a single URL. That lets the
+ * router fall back to the next-best matching track when the first one fails the strict
+ * duration check, instead of burning the whole loading budget on retries.</p>
+ */
+public abstract class MusicSource {
+    public final String id;
+    public final String name;
+    public final String description;
+    public final boolean custom;
+    public final boolean fallback;
+
+    protected MusicSource(String id, String name, String description,
+                          boolean custom, boolean fallback) {
+        this.id = id;
+        this.name = name;
+        this.description = description;
+        this.custom = custom;
+        this.fallback = fallback;
+    }
+
+    /**
+     * When true the router compares the real media duration reported by MediaPlayer with the
+     * original track duration and rejects the source when the difference exceeds
+     * {@link #durationToleranceMs()}. This is what keeps LRC lyrics aligned.
+     */
+    public boolean isStrictDuration() {
+        return false;
+    }
+
+    /**
+     * Allowed absolute difference between the real audio duration and the original track
+     * duration, in milliseconds. Song metadata is usually accurate to about a second, so the
+     * tolerance stays at two seconds.
+     */
+    public int durationToleranceMs() {
+        return 2000;
+    }
+
+    /**
+     * Whether a URL returned by {@link #candidates(Song)} is waiting to be fetched with
+     * {@link #fallbackCandidates(Song)}. The caller checks this <em>before</em> paying for a media
+     * probe, so the fallback pass can skip primary links it has already seen.
+     */
+    public boolean isPlaceholder(String url) {
+        return false;
+    }
+
+    /**
+     * Streams for the same song <em>without</em> the duration rule, best first.
+     *
+     * <p>Used only when the strict pass found nothing: the router keeps walking the pool and
+     * remembers the closest result, and when that whole pass fails it plays one of these as an
+     * explicitly labelled preview (mismatch=true). Resolving here is expensive, so the default is
+     * "nothing extra" and sources that can search broadly opt in.</p>
+     */
+    public List<String> fallbackCandidates(Song song) throws Exception {
+        return Collections.emptyList();
+    }
+
+    /**
+     * Extra HTTP headers MediaPlayer must send when streaming this source's URL. Bilibili's CDN
+     * answers 403 without a bilibili Referer, for example.
+     */
+    public Map<String, String> playbackHeaders() {
+        return null;
+    }
+
+    /** Human readable tag shown next to the "now playing" status. */
+    public String playbackLabel() {
+        return name;
+    }
+
+    public abstract String resolve(Song song) throws Exception;
+
+    /**
+     * Ranked playable URLs for one song, best match first. Returning several entries lets the
+     * router skip a candidate whose duration does not match without restarting the source.
+     * The default implementation exposes the single {@link #resolve(Song)} result.
+     */
+    public java.util.List<String> candidates(Song song) throws Exception {
+        return Collections.singletonList(resolve(song));
+    }
+}

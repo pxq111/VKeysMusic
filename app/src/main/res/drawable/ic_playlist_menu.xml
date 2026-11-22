@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Material "library_music"/"queue" style playlist icon for the mini player. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="@android:color/white"
+        android:pathData="M3,6h13v2H3zM3,10h13v2H3zM3,14h9v2H3zM18,8v8.18c-0.31,-0.11 -0.65,-0.18 -1,-0.18 -1.66,0 -3,1.12 -3,2.5s1.34,2.5 3,2.5 3,-1.12 3,-2.5V10h3V8h-5z" />
+</vector>

@@ -1,0 +1,957 @@
+# VKeys Music 2.0 — 项目交接文档
+
+> 最后更新：2026-11-15（多源重构 + 2 秒时长强校验 + B站 代理）
+> 项目路径：`C:\Users\user\Documents\deepseek-harness\default-workspace\VKeysMusic`
+> 当前版本：`2.0.0` / versionCode 2
+> 最新 APK：`VKeysMusic\app-debug.apk`（同时存在 `app\build\outputs\apk\debug\app-debug.apk`）
+> 真机：Honor SER-AN00，Android 16 / API 36
+
+---
+
+## 0. 本轮（2026-11-15）变更摘要
+
+### 0.1 音源池扩充：6 个源，全部严格时长校验
+
+`SourceRepository.allSources()` 顺序（`context` 用于 B站 cookie）：
+
+| # | 源 | 实现 | 状态 |
+|---|---|---|---|
+| 1 | GDStudio 跨平台匹配 | `GdStudioMatchSource` 网易搜索单曲匹配 | 可用（偶发 >5s 超时） |
+| 2 | Meting 聚合 | `MetingSource` + `NeteaseSearch`，netease/kugou/kuwo 直链 | 可用，~0.2~0.9s |
+| 3 | 短视频/MV 音源 | `ShortVideoMusicSource` 网易云 MV 接口 | 可用（曲库有限） |
+| 4 | B站 音轨 | `BilibiliMusicSource` + `Wbi` + `LocalStreamProxy` | 管线可用，CDN 403（见 §0.4） |
+| 5 | VKeys 直连 | `VKeysMusicSource` QQ mid 直连 | 付费歌失败 |
+| 6 | 酷狗 搜索直连 | `KugouMusicSource` 免签名搜索 + 时长闸门 | 取链需签名，靠 Meting 兜 |
+
+每个源都可被时长校验：`MusicSource.isStrictDuration()` 全部返回 `true`，
+容差 `durationToleranceMs()` = 2000ms。
+
+候选机制：`MusicSource.candidates(Song)` 返回按「时长最接近」排序的 URL 列表，
+路由器在当前源内先换候选、候选耗尽再换源，不会因为一个候选时长不符就放弃整个源。
+
+### 0.2 2 秒时长强校验（核心）
+
+两道闸门：
+
+1. **检索阶段**：B站 用搜索结果的 `duration`、Meting 用网易 `duration`、MV 用 `duration`
+   先过滤掉误差 > 2 秒的条目（日志 `VKeysBili: skip BVxxx … delta=`）。
+2. **播放阶段**：`PlaybackService` 在 `onPrepared` 里比较 `MediaPlayer.getDuration()`
+   与 `currentSong.durationSec*1000`，超差立即 release 并切下一个候选/源：
+
+```
+duration-check source=… expected=… actual=… delta=… tolerance=2000ms
+```
+
+实测（吴青峰《起风了 (Live)》04:57，原版 05:13）：
+`B站` 预筛丢弃 `delta=14000ms` 的 Live 上传，MV 源丢弃无同名同长 MV，
+最终不播放错位版本。
+
+### 0.3 分阶段加载预算（替代固定 5 秒硬截止）
+
+- 单源解析：`SOURCE_TIMEOUT_MS = 5000`
+- MediaPlayer 准备：`PREPARE_TIMEOUT_MS = 5000`
+- 整首曲目：从 `beginSong` 起每 2 秒检查一次，最多 `max(2, 源数量)+1` 次
+  （即 6 个源 ≈ 14 秒上限），一旦 `prepared` 立即取消。
+  这样「源多 + 单源超时」不再必然整体失败。
+
+### 0.4 B站：WBI 签名 + 本地代理
+
+- `BiliCookieStore`：`x/frontend/finger/spi` 取 `buvid3`/`buvid4`，存 `SharedPreferences("bili_auth")`，
+  6 小时刷新；可选 `SESSDATA`（设置页「B站 登录凭证」）。
+- `Wbi`：`x/web-interface/nav` 取 img_key/sub_key，按 mixinKeyEncTab 打散 + MD5 生成 `w_rid`，
+  请求 `x/player/wbi/playurl`（`fnval=16`）。
+- `LocalStreamProxy`：`ServerSocket` 绑定 `127.0.0.1` 随机端口，只服务 `/stream/<id>`；
+  MediaPlayer 请求本地地址，代理再带 `Referer`/`UA`/完整 `Cookie` 请求 CDN，
+  并透传 `Range`/`If-Range`（206 逐字节转发）。
+  CDN 返回 403 时通过 `Refresher` **最多重取一次** token，之后直接失败。
+- 失败策略：403/412 立即抛异常交给路由器静默换源，不做高频重试（避免加重风控）。
+
+**现状**：管线全部正常（日志可见 `upstream 403` → `token expired, retrying once`
+→ `upstream after refresh 403`），但 CDN 对本机/本 IP 一律 403，
+且同一 URL 几分钟后又会短暂恢复。这是服务端 IP/账号级风控，
+本地代理与 Header 注入无法绕过。代码保留，IP 解封后可自动生效。
+
+### 0.5 桌面歌词悬浮窗（触摸修复 + 锁定）
+
+- 触摸判定改用 `getScaledTouchSlop()` + 本地坐标（原实现拿 raw 像素比 dp 阈值）。
+- 处理 `ACTION_OUTSIDE`，避免半按压状态导致下一次点击「失灵」。
+- 锁定开关：`ACTION_TOGGLE_OVERLAY_LOCK` → `FLAG_NOT_TOUCHABLE`，触摸完全穿透给下层应用；
+  **每次 `show()` 都会重置为未锁定**（此前残留的锁定状态正是「点了没反应」的根因）。
+- 去掉了 `FLAG_LAYOUT_NO_LIMITS`（MagicOS 上会导致回桌面时窗口被移除）。
+- 卡片改为深色不透明底 + 白字，避免同色叠印。
+
+### 0.6 未接入 / 已放弃
+
+- **抖音 / 小红书**：`a_bogus`、`x-s` 需签名，web 搜索直接返回 `status_code 2483 请先登录`；
+  第三方公共解析 API 实测全部失效（HTML 首页、404、超时、需 token）。
+  按要求**不接入、不写死 URL、不留冗余代码**。
+- **快手**：GraphQL 无 token 返回 `result:2`，无免鉴权搜索。
+- **JOOX**：`play/middle` 从大陆网络不可达，已删除类文件。
+
+---
+
+## 0A. 本轮（模块一/二/三）变更：授权中心 + 首页榜单
+
+### 0A.1 模块一：WebView 授权中心 `AuthActivity`
+
+- 入口：首页底部「平台账号授权」按钮（`R.id.authButton`）+ 设置页 `SESSDATA` 弹窗。
+- `AuthActivity`：全屏 WebView + B站 / 网易云 / QQ音乐 三个切换按钮
+  （`m.bilibili.com`、`music.163.com`、`y.qq.com`）。
+- `CookieManager` 在 `onPageFinished` 与 `onPause` 自动抓取，也可点「保存登录信息」手动抓。
+- `CookieStore`（`SharedPreferences("platform_auth")`）：按平台保存**筛选后**的 Cookie
+  - B站：`SESSDATA` `bili_jct` `DedeUserID` `buvid3` `buvid4`
+  - 网易云：`MUSIC_U` `__csrf` `NMTID`
+  - QQ：`uin` `qqmusic_key` `qm_keyst`
+- 抓到 B站 Cookie 后 `BiliCookieStore.adoptFromCookieHeader()` 同步 `buvid3/buvid4`，
+  `BilibiliMusicSource` 与网易系源（`NeteaseSearch` / `ShortVideoMusicSource`）立即带上真实 Cookie。
+- **状态显示按身份判定**，不按「有没有 Cookie」：浏览器匿名访问也会写 `buvid3`，
+  因此只有出现 `SESSDATA` / `MUSIC_U` / `qqmusic_key` 才显示「已登录」，
+  否则提示「仅匿名指纹，请点右上角头像完成登录后再保存」。
+
+实测：WebView 真实抓取到 B站 的 `buvid3`+`buvid4` 并落盘
+（日志 `adopted webview buvid3=…`，`shared_prefs/bili_auth.xml` 已确认）。
+
+### 0A.2 模块二：首页「🔥 热门推荐」
+
+- `ChartService`：主源 QQ 热歌榜
+  `c.y.qq.com/v8/fcg-bin/fcg_v8_toplist_cp.fcg?topid=26`（免登录，含 songmid/封面/interval），
+  失败自动回退网易云热歌榜 `playlist/detail?id=3778678`。
+- 横向卡片流（`item_chart_card.xml`）：封面 + 红色名次角标 + 歌名 + 歌手，前 20 首。
+- 点击卡片 → `PlaybackLauncher.play(queue=整个榜单, index)`，播放队列就是榜单，
+  迷你播放器的下一首直接延续排名。
+- 网易回退时 mid 为 `chart_<id>`：走「按歌名+歌手匹配」的源（GDStudio/Meting/MV/B站），
+  只认 QQ mid 的源会快速失败跳过。
+
+实测：`QQ toplist -> 20 songs`；点榜单第 1 首 → GDStudio 2.3s 出声（delta=660ms）；
+点下一首 → 《我不难过》1.8s 出声（delta=400ms）。
+
+### 0A.3 模块三：整合回归结果
+
+| 用例 | 结果 |
+|---|---|
+| 榜单歌曲点播 | ✅ GDStudio 1.5~2.3s 出声 |
+| 切歌（迷你播放器下一首） | ✅ 队列延续，无缝切换 |
+| WebView 抓 Cookie | ✅ 真实 buvid3/buvid4 落盘并同步 |
+| 时长强校验 | ✅ delta 400~900ms 放行；14000ms 的 Live 上传被丢弃 |
+| 崩溃 / ANR | 无 |
+
+关于「顺手解决 B站 403」：代理已验证可用（`upstream 403` → `token expired, retrying once`
+→ 刷新后仍 403）。即使带上 WebView 真实 Cookie 也无法解锁，说明限制落在 IP/账号风控层，
+不是请求头缺失。只有用户自己登录（出现 `SESSDATA`）后才有机会改善。
+
+---
+
+## 0B. 本轮变更：时长不匹配的兜底降级播放
+
+### 0B.1 两阶段路由
+
+**第一阶段（不变）**：按 GDStudio → Meting → MV → B站 → VKeys → 酷狗 顺序遍历，
+只接受真实音频与原曲误差 ≤ 2 秒的流，`mismatch=false`，歌词正常高亮跟随。
+
+**第二阶段（新增）**：第一阶段每个被时长闸门拒绝的流都会经 `rememberMismatch()` 记下
+（保留时长差最小的那个，最接近原曲）。出现下列任一情况时不再报错，而是播放它：
+
+- 所有源都试完（`trySource` 越界 / `skipToNextSource` 到末尾）
+- 整体加载预算耗尽（`onOverallBudgetExhausted`）
+- 返回的是试听片段
+
+兜底流如果也播不出声，才真正 `fail()`。
+
+### 0B.2 广播协议新增
+
+```
+state_duration_mismatch  boolean  当前是否播放替代版
+state_mismatch_source    String   提供替代流的源名
+state_mismatch_delta     int      与原曲相差的毫秒数
+```
+
+### 0B.3 UI 降级响应
+
+- `PlayerActivity` 顶部提示条：**「音源时长与歌词不匹配，仅供预览 · 替代源：xxx · 相差 N 秒」**
+- `LyricsView.setManualScroll(true)`：
+  - 停止按进度高亮、停止自动居中
+  - 文本转为中性色纯文本
+  - 接管触摸：手指上下拖动自由浏览，带惯性与按行吸附
+- 歌词标题变为「歌词 · 可上下滑动」；源头状态显示「替代版预览 · 源名」
+
+### 0B.4 实测
+
+临时把容差调到 10ms 强制构造不匹配场景，验证完整链路后已恢复 2000ms：
+
+```
+duration-check REJECT ... delta=868ms > 10ms
+remembered fallback candidate source=GDStudio delta=868ms
+... 六个源全部失败 ...
+all sources failed; trying last-resort stream from Meting 聚合 (delta 904ms)
+playing DEGRADED stream source=Meting 聚合 delta=904ms
+prepared ... mismatch=true
+```
+
+界面确认：曲目正常出声（00:17 / 05:25 进度在走），提示条与「歌词 · 可上下滑动」同时出现。
+
+恢复正常容差后回归：《天龙八部之宿敌》—— Meting 返回 30 秒片段被正确拒绝，
+MV 源 265581ms（delta=1581ms）正常播放且 `mismatch=false`，提示条不出现。
+
+---
+
+## 0C. 本轮变更：QQ 音乐授权修复 + 个人歌单同步
+
+### 0C.1 修复：QQ 授权页无法登录
+
+**根因**：WebView 默认移动端 UA，QQ 音乐加载出残血手机版页面，没有账号登录入口。
+
+**修复**（`AuthActivity`）：
+- QQ 标签页强制桌面 UA `Mozilla/5.0 (Windows NT 10.0; Win64; x64) … Chrome/120…`
+  （B站/网易云仍用移动 UA，它们的移动登录流程正常）
+- 入口直接指向二维码登录页 `https://y.qq.com/n/ryqq/login`
+  （桌面首页的「登录」按钮由前端 JS 注入，WebView 内不一定绑定成功）
+- Cookie 抓取改为合并 `y.qq.com` / `c.y.qq.com` / `u.y.qq.com` **三个域并按名去重**：
+  `qm_keyst` 常落在子域上，只读当前 URL 会漏；不去重则会重复拼接三遍
+
+实测抓到：`uin=811448323`、`qm_keyst`、`qqmusic_key`、`psrf_qqunionid`。
+
+### 0C.2 歌单列表接口
+
+新增 `QqPlaylistApi`，用 `musicu.fcg` 网关
+`music.musicasset.PlaylistBaseRead / GetPlaylistByUin`（免登录可用，带 Cookie 可含私有歌单）。
+
+**关键坑（已修）**：条目里的 `dirId` 只是本地文件夹序号（`我喜欢`=201），
+**真正的歌单 ID 是 `tid`**。把 `dirId` 当 `disstid` 传给详情接口会得到 `code:-1`。
+
+实测：`uin=811448323 -> 12 playlists`（自动排除「我喜欢」虚拟目录）。
+
+### 0C.3 导入闭环
+
+第二个关键点：**自建歌单是私有的，详情接口必须带登录 Cookie**，否则返回
+`code:0` 但 `songlist` 为空（看起来像成功，实际 0 首）。`importQqPlaylist(disstid, cookie)`
+传入 `CookieStore` 里存下的 QQ Cookie 后正常。
+
+UI：首页「拉取我的 QQ 歌单」按钮 → 弹窗列出歌单（封面/名称/首数/已导入标记）→ 点击导入
+→ 走原有 `PlaylistStore` 落盘 → 首页出现收藏卡片。
+
+实测：导入「全免费」→ `shared_prefs/saved_playlists.xml` 写入 59 首
+（`mid` 计数 59），首页卡片显示「全免费 · 59 首 · 本地收藏」。
+
+---
+
+## 0D. 本轮变更：路由缓存 / 源顺序 / 「我喜欢」
+
+### 0D.1 解析结果缓存 `RouteCache`
+
+`SharedPreferences("route_cache")`，JSON 数组，上限 **500 条**。
+
+| 字段 | 说明 |
+|---|---|
+| key | `mid|title` 小写，稳定标识 |
+| url | 成功播放过的直链 |
+| sid / sname | 源 id 与显示名 |
+| plays | 播放次数（LFU 依据，每次命中 +1） |
+| lastUsed / at | 最近使用 / 写入时间（LRU 与 TTL 依据） |
+
+- **淘汰**：超出 500 条时按 `plays` 升序、`lastUsed` 升序排序，丢最前面几条（LFU → LRU）。
+- **TTL**：2 小时。过期条目在查询时直接丢弃。
+- **不缓存本地代理 URL**（`127.0.0.1`）：端口与 token 是进程级的，重启即失效。
+- **不缓存替代版流**，避免污染下一次播放。
+
+接入点（`PlaybackService.beginSong`）：先查缓存，命中就跳过整个源池直接
+`preparePlayer`；`onPrepared` 成功后 `put()` 回写。
+缓存 URL 播失败（`onError` / 准备超时）→ `RouteCache.remove()` → 状态显示
+「缓存已失效，重新全网匹配…」→ 从 `trySource(0)` 重走全网，成功后自动回写。
+
+**实测**：
+```
+PLAY 1: trySource[0] GDStudio ok 4357ms → stored GDStudio（1 entries）
+PLAY 2: hit GDStudio plays=2 → 直接 prepared，全程无源池遍历
+坏链测试: hit → evicted failing entry → GDStudio 超时 → 酷狗 966ms 成功 → stored 酷狗
+```
+
+### 0D.2 源池顺序
+
+`GDStudio → 酷狗 → Meting → MV → B站 → VKeys`。
+实测该顺序有实际收益：GDStudio 超时的那一次，酷狗 966ms 就接上了。
+
+### 0D.3 「我喜欢」歌单
+
+之前因「虚拟目录」被跳过，实测带 Cookie 时 `tid`（5334973978）走同一个详情接口
+完全可用（488 首 / 378KB）。
+
+- `QqPlaylistApi` 不再过滤「我喜欢」，标记 `featured=true` 并置顶。
+- 首页新增独立卡片「❤️ 我喜欢 · 488 首 · QQ 音乐收藏」，点击即导入；
+  已导入时显示「重新导入」。
+- 导入同样**必须带登录 Cookie**（私有歌单），与自建歌单一致。
+
+**实测**：`start import disstid=5334973978 name=我喜欢 songs=488`
+→ `saved_playlists.xml` 总数 547 首（59 + 488）。
+
+---
+
+## 0E. 本轮变更：报错换源 / 浅色皮肤 / 搜索增强
+
+### 0E.1 手动纠错换源 + 黑名单
+
+- 播放器右上角新增 ⚠ 按钮（Material `warning` 图标，Apache-2.0）。
+- 点击弹出确认框：显示当前源名，可填写「听到的是谁唱的」，三个动作：
+  - **拉黑并重搜**：写入黑名单 + 删除该歌缓存 + 重走源池
+  - **仅重新搜索**：保留黑名单，强制重新解析
+  - 取消
+- `SourceBlacklist`（`SharedPreferences("source_blacklist")`）：按
+  `歌名|主歌手` × `源 id` 记录，附错误歌手与时间戳。
+- `beginSong` 时过滤 `activeSources`，被拉黑的源整轮跳过。
+- 再次出现错误可继续拉黑，直到找到正确原唱；全部拉黑时给出明确提示。
+
+**实测**：
+```
+blacklist 酷狗 搜索直连 for 天龙八部之宿敌
+re-resolving 天龙八部之宿敌 with blacklist applied
+skip blacklisted source 酷狗 搜索直连     ← 源池 6 → 5
+prepared source=短视频/MV 音源             ← 自动换源成功
+```
+
+### 0E.2 浅色多巴胺皮肤
+
+- 全局：米白底 `#F6F5F2`、纯白卡片、1dp 细边框 `#E6E3DC`，无渐变/毛玻璃/发光。
+- 强调色：活力橙 `#FF6B35`；辅助薄荷绿 `#12B886`。
+- 主题改为 `Theme.Material.Light.NoActionBar`，状态栏/导航栏文字转深色。
+- 全部 drawable、图标、歌词控件、桌面歌词悬浮窗同步改造。
+- 外部素材：从 Google Material Design Icons（**Apache-2.0**）下载 13 个图标，
+  转为 VectorDrawable 使用；转换时去掉了原图铺满画布的 `M0 0h24v24H0z` 占位矩形
+  （否则图标会渲染成纯黑方块）。
+
+### 0E.3 搜索页增强（纯本地）
+
+- `SearchHistory`：SharedPreferences，最多 10 条，最新在前，支持点击直搜与一键清空。
+- 推荐搜索：8 个硬编码热门词，无网络、无算法、零额外依赖；
+  最近一次搜索会自动插到首位。
+- 未引入 FlexboxLayout 等任何新依赖，标签用 LinearLayout 手工三列换行。
+
+**实测**：点击「周杰伦」→ 写入 `search_history.xml` → 返回后历史区显示「周杰伦」+ 清空按钮。
+
+---
+
+### 1.1 技术栈
+
+- 纯 **Java 17** + Android 原生 View。
+- **AndroidX ConstraintLayout 2.1.4**，仅用于布局约束，没有 Kotlin、Compose、RecyclerView、Glide/Coil。
+- `minSdk 23`，`targetSdk 34`，`compileSdk 34`。
+- Gradle 8.7 + Android Gradle Plugin 8.5.2。
+- 便携 JDK 17 位于 `tools/jdk17/jdk-17.0.21+9`，Gradle 位于 `tools/gradle/gradle-8.7`。
+- 构建缓存与依赖在 `.gradle-home/`，构建临时目录在 `.build-tmp/`。
+- Debug 签名 APK，当前可侧载安装；没有做 release 签名。
+
+### 1.2 页面与入口
+
+| 类 | 职责 |
+|---|---|
+| `MainActivity` | 首页：VKeys 品牌头、搜索入口、快捷搜索、我的收藏歌单卡片、导入歌单、底部迷你播放器 |
+| `SearchActivity` | 独立搜索页：搜索框、真实封面结果卡片、点击整张卡片播放；自动播放队列 = 当前搜索结果 |
+| `PlaylistDetailActivity` | 本地歌单详情：封面、歌单名、歌曲数、播放全部、单曲播放、删除歌单 |
+| `PlayerActivity` | 全屏播放器：方形网络封面、标题/歌手/当前源状态、进度、上一首/播放暂停/下一首、红色高亮歌词、桌面歌词开关 |
+| `SettingsActivity` | 播放源顺序说明、GDStudio 主源 / VKeys 兜底展示、自定义 JS 插件输入框 |
+
+页面跳转：
+
+```
+MainActivity
+  -> SearchActivity -> PlaybackLauncher.play() -> PlaybackService + PlayerActivity
+  -> PlaylistDetailActivity -> PlaybackLauncher.play() -> PlaybackService + PlayerActivity
+  -> SettingsActivity
+PlayerActivity 只控制已经在运行的 PlaybackService，不重复创建播放器
+```
+
+`PlaybackLauncher` 统一处理：
+
+- 把 `ACTION_PLAY`、歌曲字段、整个播放队列 JSON、当前索引发送给 `PlaybackService`；
+- 启动前台服务；
+- 打开 `PlayerActivity`；
+- 提供 `sendAction(Context, action)` 给各页面做播放/暂停/切歌/桌面歌词操作。
+
+### 1.3 播放核心：`PlaybackService`
+
+`PlaybackService` 是前台 Service，也是唯一持有 `MediaPlayer` 的地方。它负责播放、队列、通知、音频焦点、歌词、桌面歌词窗口和双源路由。
+
+关键字段：
+
+- `MediaPlayer player`：唯一播放器实例；
+- `Song currentSong`；
+- `List<Song> queue` + `queueIndex`：支持上一首/下一首；
+- `List<MusicSource> activeSources`：当前可执行源池；
+- `generation`：每次切歌自增，用来废弃过期的异步回调；
+- `prepareToken`：每次重新准备播放器自增，用来废弃过期 `onPrepared`/超时回调；
+- `loading / prepared / playing / preview / error / sourceStatus`：统一 UI 状态；
+- `overallTimeout`：从 `beginSong()` 开始的 5 秒硬截止；
+- `prepareTimeout`：`MediaPlayer.prepareAsync()` 的 5 秒看门狗；
+- `LyricsOverlay overlay`：桌面歌词窗口；
+- `SourceRepository sourceRepository`。
+
+`beginSong(song)` 的主流程：
+
+1. `generation++`，释放旧播放器，清空旧歌词/封面状态；
+2. 重新生成源池；
+3. 立即广播 loading 状态并更新通知；
+4. 启动一个 **5 秒 overallTimeout**；
+5. 异步请求歌词（`ApiClient.getLyrics`）；
+6. 调用 `trySource(gen, 0)`。
+
+`trySource(gen, index)`：
+
+1. 取 `MusicSource`；
+2. 广播 `正在尝试 <源名>…`；
+3. 把 `source.resolve(currentSong)` 放进 `sourceExecutor`；
+4. `networkExecutor` 中用 `Future.get(5, TimeUnit.SECONDS)` 等结果；
+5. 成功则 `preparePlayer(url, source, gen, index)`；
+6. 失败/超时则 `onSourceFailed()`，550ms 后尝试下一个源；
+7. 所有源失败则 `fail("版权受限，无法播放完整版")`。
+
+`preparePlayer()`：
+
+- `MediaPlayer` + `AudioAttributes(MUSIC/MEDIA)` + `PARTIAL_WAKE_LOCK`；
+- 通过 `setDataSource(Context, Uri, Map<String,String>)` 注入：
+  - `User-Agent: Http.UA`
+  - `Referer: https://y.qq.com/`
+  - `Accept: */*`
+- 注册 `onPrepared` / `onError` / `onCompletion`；
+- `prepareAsync()` 前启动 5 秒 `prepareTimeout`；
+- `onPrepared` 后：
+  - 取消超时；
+  - 根据元数据时长与真实媒体时长做试听检测：
+    ```java
+    if (actualMs <= 65000 && expectedMs > 100000) return true;
+    return expectedMs > 110000 && actualMs < expectedMs * 0.72;
+    ```
+  - 主源（GDStudio）检测到试听会丢弃并切换；
+  - VKeys 兜底允许试听（用 `preview=true` 标记）；
+  - 取消 overallTimeout，开始播放，启动 400ms 进度 ticker。
+
+**注意：目前有两个 5 秒机制叠加**：
+
+- per-source Future 5 秒；
+- MediaPlayer prepare 5 秒；
+- 从点歌开始还有一个 5 秒 overall 硬截止（用户要求“5 秒内跳出加载”）。
+
+这保证不会卡死，但极慢网络下可能在 VKeys 即将成功时被 overall 截止。后续如果更重视成功率，应该把 overall 截止从 5 秒调整为 8~10 秒，并同步修改验收口径。
+
+### 1.4 播放状态广播协议
+
+`PlaybackService` 向本应用发送 `BROADCAST_STATE = com.vkeys.music.STATE`，通过 `setPackage(getPackageName())` 限定包名。
+
+页面使用 `ACTION_SYNC` 请求服务重播当前状态。
+
+主要 Extras：
+
+```
+state_playing       boolean
+state_prepared      boolean
+state_loading       boolean
+state_position      int ms
+state_duration      int ms
+state_overlay       boolean
+state_error         String
+state_source_status String
+state_preview       boolean
+state_has_next      boolean
+state_has_prev      boolean
+state_lyrics        String（只有带歌词时才附加）
+song_id/mid/title/artist/album/cover/pay/duration_sec
+```
+
+`PlayerActivity` 与 `MainActivity` 都注册 `Context.RECEIVER_NOT_EXPORTED`；Android 13+ 使用三参数 `registerReceiver`。
+
+### 1.5 源池：`SourceRepository` + `MusicSource`
+
+`MusicSource` 抽象类字段：
+
+- `id`、`name`、`description`
+- `custom`、`fallback`
+- `resolve(Song song)` 返回可播放 HTTP URL
+
+当前可执行源只有两个，顺序固定：
+
+1. `GdStudioMatchSource`
+2. `VKeysMusicSource`（`fallback=true`）
+
+`SourceRepository.playbackSources()` 生成这个列表。自定义 JS 插件只做存储：
+
+- SharedPreferences 文件 `sources`，key `js_plugin`；
+- `SettingsActivity` 有编辑弹窗；
+- 不执行 JS，避免任意代码执行风险。
+
+### 1.6 源 1：`GdStudioMatchSource`
+
+目标：绕过 QQ 单曲版权限制，找同名同歌手的完整版。
+
+流程：
+
+1. 搜索：
+   ```
+   GET https://music-api.gdstudio.xyz/api.php
+       ?types=search&source=netease&name=<标题 + 主歌手>&count=8&pages=1
+   Referer: https://music.gdstudio.xyz/
+   ```
+2. 解析 JSON 数组，逐项比较：
+   - 标题归一化后必须完全相等；
+   - 歌手必须与目标歌手的任意一个匹配；
+   - 专辑相同会加分；
+   - 分数门槛 80，避免误播同名翻唱。
+3. 取 URL：
+   ```
+   GET https://music-api.gdstudio.xyz/api.php?types=url&source=netease&id=<候选 id>
+   ```
+4. 返回 `url` 字段给 Service。
+
+标题/歌手归一化包含：
+
+- 小写、去空格、去标点；
+- 括号统一；
+- 常见繁体到简体映射（杰/倫/張/學/陳/劉/楊/黃/葉/飛/愛/夢/時/間/關/於/後/裡/說/聽/見/這/麼/雲/風/華/國/語/聲…）。
+
+### 1.7 源 2：`VKeysMusicSource`
+
+直接调用原有 `ApiClient.getPlayUrl(mid)`：
+
+```
+https://api.vkeys.cn/v2/music/tencent/geturl?mid=<mid>&quality=8
+失败后再试 https://api.vkeys.cn/v2/music/tencent?mid=<mid>&quality=8
+```
+
+- 免费歌通常完整；
+- 付费/受限歌曲可能只返回 30~60 秒试听；
+- 作为最后兜底，允许试听成功，以便“至少能播”。
+
+### 1.8 网络层：`Http` 与 `ApiClient`
+
+`Http`：
+
+- `HttpURLConnection` 轻量封装；
+- 3.2s connect / 4.2s read；
+- 不自动跟随重定向，手动读取 3xx `Location`；
+- 如果响应 `Content-Type` 是 `audio/*`、`octet-stream`、`mpegurl`，不下载正文，直接把 API URL 交给 MediaPlayer 作为代理流；
+- 其他响应解析纯文本/JSON。
+
+`ApiClient` 现有能力：
+
+- VKeys 搜索：
+  - 现行接口：`https://api.vkeys.cn/v2/music/tencent?word=<关键词>&num=30`
+  - 旧接口 `/v2/music/tencent/search?key=` 实测业务码 404，已弃用；
+- VKeys 不可用时 QQ 网页搜索兜底：
+  - `https://c.y.qq.com/soso/fcgi-bin/client_search_cp?p=1&n=30&w=<关键词>&format=json&utf8=1`
+- 播放地址：VKeys `geturl`；
+- 歌词：VKeys `/v2/music/tencent/lyric?mid=...`；
+- QQ 歌单导入：
+  - `https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg?type=1&json=1&utf8=1&onlysong=0&disstid=<id>&format=json`
+  - 支持可选 Cookie；
+  - 兼容 `cdlist[0].songlist` 和顶层 `songlist`；
+  - 封面字段 `logo`，没有则取第一首歌封面。
+
+### 1.9 歌单持久化：`PlaylistStore` / `Playlist`
+
+SharedPreferences：
+
+- 文件：`saved_playlists`
+- key：`items`
+- 格式：JSON array
+- 每项：
+  ```json
+  {
+    "id": "qq_9484003106",
+    "name": "至臻典藏 | Hi-Res·四月甄选",
+    "cover": "https://...",
+    "savedAt": 1794707925142,
+    "songs": [ {Song JSON...} ]
+  }
+  ```
+
+行为：
+
+- `save()` 用同一 `id` 去重并置顶；
+- `getAll()` 按 `savedAt` 倒序；
+- `delete(id)`；
+- 全部写入使用 `commit()`，确保 `force-stop` 不会丢数据；
+- `Song` 已有 `toJson/fromJson/encodeList/decodeList`。
+
+### 1.10 UI 资源与自定义 View
+
+- `ImageLoader`
+  - `LruCache<String, Bitmap>`；
+  - 4 线程下载；
+  - 7s connect / 9s read；
+  - ImageView `tag` 防止 ListView 复用错图；
+  - 统一带 `User-Agent` 和 `Referer: https://y.qq.com/`。
+- `CoverImageView`
+  - 用 `Path + clipPath` 做真实圆角裁剪；
+  - 没有封面时绘制极简音符占位图；
+  - 不依赖第三方图片库。
+- `LyricsView`
+  - 自定义 Canvas 歌词；
+  - 当前行红色 `#FA2D48`，加粗，字号 18sp；
+  - 其余行灰色，远距离渐隐；
+  - `ValueAnimator` 做平滑滚动；
+  - 每 400ms 状态 tick 调用 `setPosition()`。
+- `LyricsOverlay`
+  - `TYPE_APPLICATION_OVERLAY`，悬浮桌面；
+  - 纯黑不透明卡片 + 红色竖条 + 1dp 灰边框；
+  - 当前行白字黑描边，下一行灰字；
+  - 可拖动，位置存 `overlay` SharedPreferences；
+  - 点按尝试回到播放器（真机偶发被系统桌面抢触摸，待优化）。
+- `SongAdapter`
+  - ListView 卡片；
+  - 真实网络封面、标题、歌手/专辑、时长。
+- 自定义图标（全部手写 Vector Drawable）：
+  `ic_play, ic_pause, ic_next, ic_prev, ic_playlist, ic_lyrics_desktop, ic_search, ic_settings, ic_back, ic_trash, ic_plus, ic_close, ic_chevron_right`
+
+主题：
+
+- 背景 `#0A0A0B`
+- 卡片 `#151517`
+- 描边 `#2A2A2E`
+- 主文字 `#F5F5F7`
+- 次文字 `#A1A1A6`
+- 弱文字 `#6E6E73`
+- 强调红 `#FA2D48`
+- 无渐变、无磨砂、无全屏半透明。
+
+### 1.11 关键文件清单
+
+```
+app/src/main/java/com/vkeys/music/
+  MainActivity.java
+  SearchActivity.java
+  PlaylistDetailActivity.java
+  PlayerActivity.java
+  SettingsActivity.java
+  PlaybackService.java
+  PlaybackLauncher.java
+  MusicSource.java
+  GdStudioMatchSource.java
+  VKeysMusicSource.java
+  SourceRepository.java
+  TemplateMusicSource.java   （遗留通用模板源，当前未接入源池）
+  Http.java
+  ApiClient.java
+  Song.java
+  Playlist.java
+  PlaylistStore.java
+  ImageLoader.java
+  CoverImageView.java
+  LyricsView.java
+  LyricsOverlay.java
+  LrcParser.java
+  SongAdapter.java
+  LrcLine.java
+
+app/src/main/res/layout/
+  activity_main.xml
+  activity_search.xml
+  activity_playlist.xml
+  activity_player.xml
+  activity_settings.xml
+  item_song_card.xml
+  item_favorite_card.xml
+  item_source.xml
+  （旧 dialog_song_list.xml / item_song.xml 已不再被新页面引用）
+```
+
+---
+
+## 2. 已完成的全部功能
+
+### 2.1 2.0 UI 重做
+
+- 纯黑极简背景，干净的深灰卡片，无渐变/磨砂；
+- `ConstraintLayout` 严格对齐；
+- 首页收藏卡片流、搜索页卡片流、歌单详情、全屏播放器、设置页；
+- 真实网络封面（搜索结果、收藏卡片、歌单详情、播放页、迷你播放器）；
+- 手绘矢量图标，无系统默认丑图标；
+- 底部迷你播放器固定并对齐，圆形白底播放按钮；
+- 全屏播放页方形圆角封面，标题粗体、副标题浅灰、红色当前歌词；
+- 设置页展示双源结构，视觉统一。
+
+### 2.2 播放与队列
+
+- 搜索 → 点击卡片 → 自动获取播放地址 → 内置播放；
+- 播放/暂停、拖动进度、上一首/下一首；
+- 当前播放队列由搜索结果或歌单详情传入；
+- 前台 Service + 通知栏播放/暂停/关闭；
+- AudioFocus 处理；
+- 后台/锁屏继续播放。
+
+### 2.3 双源故障转移
+
+- GDStudio 主源同名同歌手匹配；
+- VKeys 兜底；
+- 主源试听截断检测并自动切换；
+- 每个源解析 5 秒 Future 熔断；
+- MediaPlayer prepare 5 秒看门狗；
+- 点歌开始 5 秒 overall 硬截止；
+- UI 实时源状态：“正在尝试… / 源失败，切换中… / 缓冲中… / 正在播放 · 源名”；
+- 双源都失败弹 Toast：“版权受限，无法播放完整版”；
+- MediaPlayer 注入 UA 和 Referer，防 CDN 拦截假死。
+
+### 2.4 歌词系统
+
+- 自动请求 VKeys LRC；
+- LRC 多时间标签/offset 解析；
+- 歌词随进度滚动；
+- 当前行红色加粗高亮；
+- 桌面悬浮歌词，双行、描边、可拖动、跟随进度。
+
+### 2.5 歌单持久化
+
+- 导入 QQ 公开歌单（链接或数字 ID）；
+- 支持可选 QQ Cookie 导入私有歌单；
+- 首页展示“我的收藏歌单”卡片，含真实封面、名称、歌曲数；
+- 点击卡片进入详情；
+- 长按卡片删除；
+- 详情页删除按钮；
+- 冷启动 / `am force-stop` 重启后仍保留（已实测 27 首歌单）。
+
+### 2.6 设置页
+
+- 展示当前双源池顺序和说明；
+- 主源/兜底标签；
+- 自定义 JS 插件编辑框；
+- JS 脚本仅本地保存，不执行；
+- 版本信息、版权提示。
+
+### 2.7 构建与文档
+
+- `build-apk.bat` 一键构建并复制 APK 到项目根目录；
+- `install-apk.bat` 一键安装并启动；
+- `README.md` 使用/构建说明；
+- `docs/screenshots-v2/` 真机截图；
+- `PROGRESS.md`（本文件）交接文档。
+
+---
+
+## 3. 真机测试通过情况
+
+设备：**Honor SER-AN00，Android 16（API 36）**。
+
+已完成并验证：
+
+1. **GD 主源成功**
+   - 搜索《起风了》→ 点击“买辣椒也用券”版本；
+   - 1.2 秒内进入播放；
+   - 源状态显示“正在播放 · GDStudio 跨平台匹配”；
+   - 总时长 05:25，完整播放，无试听截断。
+
+2. **双源失败 + 5 秒硬截止**
+   - 歌单第一首《First Love》两个源均不可用；
+   - logcat 实测：
+     - `10:08:53.160 begin song=First Love ... sources=2`
+     - `10:08:54.618 resolve[GDStudio] failed in 1454ms`
+     - `10:08:55.194 trySource[1] VKeys 兜底 start`
+     - `10:08:58.163 overall load deadline 5s reached`
+   - 从播放服务开始到结束 loading 精确 **5.003 秒**；
+   - 页面红色显示“版权受限，无法播放完整版”，并弹出 Toast；
+   - 无 ANR、无闪退。
+
+3. **歌单持久化**
+   - 导入公开歌单 `9484003106`，27 首；
+   - 首页出现带真实封面的卡片；
+   - `adb shell am force-stop com.vkeys.music`；
+   - 冷启动后卡片仍在，名称/封面/27 首数据完整。
+
+4. **UI / 封面 / 歌词**
+   - 搜索页 30 条结果均加载真实封面；
+   - 歌单详情封面、列表封面正常；
+   - 播放页歌词红色当前行高亮并随进度滚动；
+   - 桌面歌词正常悬浮、双行、描边、可拖动。
+
+5. **截图**
+   - 首页：`docs/screenshots-v2/home.png`
+   - 搜索：`docs/screenshots-v2/search-results.png`
+   - 播放页：`docs/screenshots-v2/player-lyrics.png`
+   - 桌面歌词：`docs/screenshots-v2/desktop-lyrics.png`
+   - 歌单详情：`docs/screenshots-v2/playlist-detail.png`
+   - 设置：`docs/screenshots-v2/settings.png`
+   - 切源中：`docs/screenshots-v2/source-failover.png`
+   - 5 秒超时失败：`docs/screenshots-v2/timeout-and-fallback.png`
+
+---
+
+## 4. 现存核心问题与 TODO
+
+### 4.1 音源待接入：B 站、酷狗
+
+当前只有 GDStudio（网易匹配）和 VKeys 兜底。下一阶段需要新增：
+
+- `BilibiliMusicSource extends MusicSource`
+- `KugouMusicSource extends MusicSource`
+
+接入建议：
+
+1. 新建类，实现 `resolve(Song)`；
+2. 在 `SourceRepository.playbackSources()` 中按产品优先级插入；
+3. 需要给 `MusicSource` 增加“是否需要更严格的时长校验”能力，避免把 B 站视频当完整音频；
+4. 验证 URL 可以被 MediaPlayer 直接流式播放；如果 B 站返回 DASH 分离音轨，需要确保取到纯音频 m4a URL；
+5. 涉及 Referer 的源需要在解析和 MediaPlayer 播放阶段分别注入正确 Header（当前 MediaPlayer 统一注入 `https://y.qq.com/`，后续可能要按源设置）。
+
+### 4.2 B 站音频 2 秒误差强制过滤（重要）
+
+需求：**B 站音频时长与原曲时长误差 > 2 秒则自动丢弃**，用于解决歌词错位（B 站视频版可能带前奏/剪辑/延长）。
+
+现状：
+
+- `PlaybackService` 中已有粗粒度试听检测 `looksLikePreview()`；
+- 对 GDStudio、VKeys 用 65 秒 / 元数据 72% 作为试听判断；
+- **没有源级别的精确时长校验**。
+
+建议实现：
+
+1. 在 `MusicSource` 增加：
+   ```java
+   public boolean isStrictDuration() { return false; }
+   ```
+   `BilibiliMusicSource` 重写为 `true`。
+
+2. 在 `PlaybackService.onPrepared()` 中，当前已有：
+   ```java
+   int actual = mediaPlayer.getDuration();
+   int expected = currentSong.durationSec * 1000;
+   ```
+   增加：
+   ```java
+   if (source.isStrictDuration()
+       && currentSong.durationSec > 0
+       && Math.abs(actual - expected) > 2000) {
+       // 丢弃该源，切换下一个
+       sourceStatus = "源「" + source.name + "」时长误差超过 2 秒，切换中…";
+       releasePlayer();
+       trySource(gen, nextIndex);
+       return;
+   }
+   ```
+
+3. 同时应在日志中记录：
+   - `source name`
+   - `expected duration`
+   - `actual duration`
+   - `delta`
+   便于新窗口调试歌词错位。
+
+4. 注意：QQ/网易元数据时长本身可能有 1 秒误差，所以 2 秒阈值要保留一定余量；测试曲目至少覆盖：
+   - 普通完整版
+   - 视频剪辑版
+   - Live 版
+   - 带 3~10 秒前奏的 B 站版本
+
+### 4.3 其他待办 / 已知问题
+
+- **5 秒 overall 硬截止的取舍**：极慢网络下可能会在兜底源即将成功时强制失败；如果后续更重视成功率，应改为 8~10 秒，并把“5 秒”只保留给单源熔断/按钮反馈。
+- **桌面歌词点击偶尔穿透**：在 Honor 桌面测试中，点按悬浮歌词偶尔被桌面抢走触摸；拖动基本正常。可考虑加 `FLAG_WATCH_OUTSIDE_TOUCH`、做更大的可点击区域，或提供锁定/解锁按钮。
+- **设置页删除确认框样式**：当前使用系统 AlertDialog（灰色底），与纯黑 UI 不完全统一；可改为自定义 Dialog。
+- **新歌单卡片横向列表**：目前用 `HorizontalScrollView + LinearLayout`，歌单很多时 performance 一般；如数量大，可迁移 RecyclerView。
+- **自定义源管理**：当前只有 JS 插件输入框（仅保存不执行）；如果要恢复“用户可配置 HTTP 源”，可复用尚未接入源池的 `TemplateMusicSource`。
+- **QQ 私有歌单**：依赖用户手动粘贴 Cookie，没有做二维码登录/持久登录。
+- **Release 签名**：目前只有 debug APK；上架或长期分发需要自己的 keystore + `assembleRelease`。
+- **API 稳定性**：GDStudio 为公共接口，可能限流/变更；VKeys 付费歌曲仍可能是试听。这些不是本地代码能彻底消除的版权限制。
+- **旧资源**：`TemplateMusicSource`、旧的 `dialog_song_list.xml`、`item_song.xml` 等仍留在项目中但未被新 UI 使用，可后续清理。
+- **测试截图目录**：`docs/screenshots-v2/`；旧版截图仍在 `docs/screenshots/`，避免混淆可删除。
+
+---
+
+## 5. 编译与安装说明
+
+### 5.1 一键构建
+
+```powershell
+cd C:\Users\user\Documents\deepseek-harness\default-workspace\VKeysMusic
+.\build-apk.bat
+```
+
+脚本内部：
+
+- `JAVA_HOME = tools\jdk17\jdk-17.0.21+9`
+- `GRADLE_HOME = tools\gradle\gradle-8.7`
+- `GRADLE_USER_HOME = .gradle-home`
+- `TEMP/TMP = .build-tmp`
+- `GRADLE_OPTS = -Dorg.gradle.native=false`
+- 执行 `:app:assembleDebug`
+- 成功后复制 APK 到项目根目录 `app-debug.apk`
+
+产物：
+
+```text
+C:\Users\user\Documents\deepseek-harness\default-workspace\VKeysMusic\app-debug.apk
+C:\Users\user\Documents\deepseek-harness\default-workspace\VKeysMusic\app\build\outputs\apk\debug\app-debug.apk
+```
+
+### 5.2 安装
+
+```powershell
+.\install-apk.bat
+```
+
+或者：
+
+```powershell
+adb install -r app-debug.apk
+adb shell am start -n com.vkeys.music/.MainActivity
+```
+
+### 5.3 常用真机验证命令
+
+```powershell
+# 清空日志
+adb logcat -c
+
+# 强制停止后冷启动
+adb shell am force-stop com.vkeys.music
+adb shell am start -W -n com.vkeys.music/.MainActivity
+
+# 看播放器双源/超时日志
+adb logcat -v time | findstr VKeysPlayer
+
+# 抓崩溃
+adb logcat -b crash -d
+
+# 查看持久化 JSON（debug 包）
+adb shell run-as com.vkeys.music cat shared_prefs/saved_playlists.xml
+
+# 授予悬浮窗（测试用；正式使用建议引导用户到系统设置授权）
+adb shell appops set com.vkeys.music SYSTEM_ALERT_WINDOW allow
+```
+
+### 5.4 构建环境注意
+
+- 如果 Gradle 启动报 native library 失败，`build-apk.bat` 已经通过 `GRADLE_OPTS=-Dorg.gradle.native=false` 规避。
+- 项目路径、临时目录不能带特殊权限问题；当前已验证。
+- `local.properties` 指向：
+  ```properties
+  sdk.dir=C:/Users/user/AppData/Local/Android/Sdk
+  ```
+- Android SDK 已安装 platforms 34/35、build-tools 34/35。
+- 编译时会出现 `.android\analytics.settings` 拒绝访问的警告，不影响构建。
+- Gradle 任务可能在 PowerShell 中因 stderr 中文警告返回 `[exit code: 1]`，但 `build-apk.bat` 通过 `errorlevel` 判断，实际构建成功与否以脚本最后输出为准。
+
+---
+
+## 6. 下一个窗口的推荐接手步骤
+
+1. 阅读本文件 + `README.md`。
+2. 打开 `SourceRepository.java`、`MusicSource.java`、`PlaybackService.java`，先理解双源状态机。
+3. 实现 `BilibiliMusicSource` 和 `KugouMusicSource`。
+4. 在 `MusicSource` 增加严格时长标记，在 `PlaybackService.onPrepared()` 实现 2 秒误差过滤。
+5. 用 `adb logcat -v time | findstr VKeysPlayer` 观察切源、时长、错误。
+6. 每次改动后跑：
+   ```powershell
+   .\build-apk.bat
+   .\install-apk.bat
+   ```
+7. 回归测试至少覆盖：
+   - GD 正常匹配完整版；
+   - 主源失败 → VKeys 兜底；
+   - 两源失败 → 5 秒内结束 loading + Toast；
+   - B 站时长误差 >2 秒 → 丢弃并切源；
+   - force-stop 后歌单仍在；
+   - 桌面歌词显示/拖动；
+   - 无崩溃、无 ANR。
+
+---
+
+## 7. 交付状态
+
+- 最新源码已保存到项目目录。
+- 最新 Debug APK 已生成并保存在项目根目录 `app-debug.apk`。
+- 当前已安装到真机（Honor SER-AN00 / Android 16）。
+- 本轮不再继续写代码或编译，后续从本文件继续。
