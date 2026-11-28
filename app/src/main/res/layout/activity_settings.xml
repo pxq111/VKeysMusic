@@ -77,14 +77,14 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="26dp"
-                android:text="AI 智能推荐（豆包）" />
+                android:text="AI 智能推荐（AI 助手）" />
 
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
                 android:lineSpacingExtra="3dp"
-                android:text="推荐由豆包网页版在后台完成：不填任何 Key，也不会弹出网页。后台会读取本机保存的豆包登录状态，第一次使用需要在这里登录一次。"
+                android:text="推荐由 AI 助手网页版在后台完成：不填任何 Key，也不会弹出网页。后台会读取本机保存的 AI 助手登录状态，第一次使用需要在这里登录一次。"
                 android:textColor="@color/text_secondary"
                 android:textSize="12sp" />
 
@@ -110,7 +110,7 @@
                     <ImageView
                         android:layout_width="20dp"
                         android:layout_height="20dp"
-                        android:contentDescription="豆包"
+                        android:contentDescription="AI 助手"
                         android:src="@drawable/ic_sparkle"
                         android:tint="@color/accent" />
 
@@ -124,7 +124,7 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="豆包登录 / 调试"
+                            android:text="AI 助手登录 / 调试"
                             android:textColor="@color/text_primary"
                             android:textSize="14sp" />
 

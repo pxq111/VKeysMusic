@@ -66,6 +66,7 @@ public class PlayerActivity extends Activity {
     private ImageButton overlayButton;
     private ImageButton moreButton;
     private ImageButton favoriteButton;
+    private ImageButton downloadButton;
     private ImageButton playButton;
     private ProgressBar playLoading;
     private ImageButton prevButton;
@@ -171,6 +172,7 @@ public class PlayerActivity extends Activity {
         overlayButton = playerPage.findViewById(R.id.overlayButton);
         moreButton = playerPage.findViewById(R.id.moreButton);
         favoriteButton = playerPage.findViewById(R.id.favoriteButton);
+        downloadButton = playerPage.findViewById(R.id.downloadButton);
         playButton = playerPage.findViewById(R.id.playButton);
         playLoading = playerPage.findViewById(R.id.playLoading);
         prevButton = playerPage.findViewById(R.id.prevButton);
@@ -265,6 +267,7 @@ public class PlayerActivity extends Activity {
         queueButton.setOnClickListener(v -> showQueuePanel());
         moreButton.setOnClickListener(v -> showMoreMenu());
         favoriteButton.setOnClickListener(v -> toggleFavorite());
+        downloadButton.setOnClickListener(v -> downloadCurrent());
         overlayButton.setOnClickListener(v -> toggleOverlay());
         overlayLabel.setOnClickListener(v -> toggleOverlay());
         reportButton.setOnClickListener(v -> confirmReportSource());
@@ -604,6 +607,73 @@ public class PlayerActivity extends Activity {
                 .setNegativeButton("知道了", null)
                 .setPositiveButton("强制重试", (dialog, which) -> forceRetryCurrentSong())
                 .show();
+    }
+
+    /**
+     * Downloads the stream that is playing right now.
+     *
+     * <p>The URL is read from the service at the instant of the tap rather than from the last
+     * broadcast: a CDN signature can expire within minutes, so the freshest link is the only one
+     * worth downloading. No stream means the song was never resolved, and the user gets the
+     * documented message instead of a silent button.</p>
+     */
+    private void downloadCurrent() {
+        PlaybackService.NowPlaying stream = PlaybackService.currentStream();
+        if (stream == null || stream.song == null) {
+            toast("暂无可下载的音源");
+            return;
+        }
+        if (downloading) return;
+        downloading = true;
+        startDownloadSpinner();
+        AudioDownloader.download(this, stream.url, stream.song, stream.headers,
+                (result, message) -> {
+                    downloading = false;
+                    stopDownloadSpinner();
+                    if (!isFinishing() && !isDestroyed()) toast(message);
+                    android.util.Log.i("VKeysPlayer", "download result=" + result + " " + message);
+                });
+    }
+
+    private boolean downloading = false;
+    private android.widget.ProgressBar downloadSpinner;
+
+    /**
+     * Swaps the download glyph for a small indeterminate ring while the file is on its way.
+     *
+     * <p>Overlaid in the button's own frame rather than replacing the layout: the top bar is a
+     * horizontal row of 44dp icons, and inserting a differently-sized view there would push the
+     * title around. The ring is removed the moment the result arrives.</p>
+     */
+    private void startDownloadSpinner() {
+        if (downloadButton == null || downloadSpinner != null) return;
+        downloadButton.setColorFilter(0x33FFFFFF);
+        downloadButton.setEnabled(false);
+        android.widget.ProgressBar ring = new android.widget.ProgressBar(this);
+        ring.setIndeterminate(true);
+        ring.setIndeterminateTintList(
+                android.content.res.ColorStateList.valueOf(android.graphics.Color.WHITE));
+        if (downloadButton.getParent() instanceof android.view.ViewGroup) {
+            android.view.ViewGroup parent = (android.view.ViewGroup) downloadButton.getParent();
+            android.widget.FrameLayout.LayoutParams lp =
+                    new android.widget.FrameLayout.LayoutParams(dp(18), dp(18),
+                            android.view.Gravity.CENTER);
+            parent.addView(ring, lp);
+            downloadSpinner = ring;
+        }
+    }
+
+    private void stopDownloadSpinner() {
+        if (downloadButton != null) {
+            downloadButton.setColorFilter(0xF2FFFFFF);
+            downloadButton.setEnabled(true);
+        }
+        if (downloadSpinner != null) {
+            if (downloadSpinner.getParent() instanceof android.view.ViewGroup) {
+                ((android.view.ViewGroup) downloadSpinner.getParent()).removeView(downloadSpinner);
+            }
+            downloadSpinner = null;
+        }
     }
 
     // ---------------------------------------------------------------------------------

@@ -65,11 +65,11 @@ public final class ChartService {
                 String artists = singers(data.optJSONArray("singer"));
                 String album = Song.str(data, "albumname");
                 String albumMid = Song.str(data, "albummid");
-                String cover = albumMid.isEmpty() ? ""
-                        : "https://y.qq.com/music/photo_new/T002R500x500M000" + albumMid + ".jpg";
                 int seconds = data.optInt("interval", 0);
-                songs.add(new Song(Song.str(data, "songid"), mid, title, artists, album, cover,
-                        "", seconds));
+                // albumMid travels with the song so the cover is rebuilt by Song itself, at the
+                // size each surface needs, instead of being frozen to one hard-coded URL here.
+                songs.add(new Song(Song.str(data, "songid"), mid, title, artists, album,
+                        albumMid, "", "", seconds));
             }
             Log.i(TAG, "QQ toplist -> " + songs.size() + " songs");
         } catch (Exception e) {

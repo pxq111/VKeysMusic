@@ -10,12 +10,17 @@ android {
         applicationId "com.vkeys.music"
         minSdk 23
         targetSdk 34
-        // SemVer 3.6.5 keeps versionCode 21 and adds the resolver hardening: failure
-        // classification (a clean "not in my catalogue" no longer trips the breaker), a
-        // negative-result cache so an exhausted song answers instantly instead of re-waiting,
-        // and per-hop deadlines that actually fit inside the 3s first attempt.
-        versionCode 21
-        versionName "3.6.5"
+        // SemVer 1.6.0. The project was never published, so the old 2.x/3.x line (one MAJOR per
+        // UI rewrite, one release per bug fix) described internal churn rather than shipped
+        // history. The version now counts released milestones:
+        //   1.0.0 player, 1.1.0 local library, 1.2.0 discovery, 1.3.0 AI, 1.4.0 lyrics,
+        //   1.5.0 source engine, 1.6.0 real photography + session resume,
+        //   1.7.0 QQ playlist import + official album art + new icon,
+        //   1.8.0 donation page + weekly reminder + song download.
+        // MINOR because this release adds user-visible capability; PATCH stays reserved for
+        // backward-compatible fixes inside the current milestone.
+        versionCode 15
+        versionName "1.8.0"
         resConfigs "zh", "en"
     }
 

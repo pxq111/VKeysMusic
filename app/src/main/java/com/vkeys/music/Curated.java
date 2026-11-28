@@ -37,7 +37,9 @@ final class Curated {
 
     private static Song song(String mid, String title, String artist, String albumMid,
                              int durationSec) {
-        return new Song("", mid, title, artist, "", ART + albumMid + ".jpg", "", durationSec);
+        // The album mid goes in as data; Song derives the official cover itself so every
+        // surface asks for the right size from one place.
+        return new Song("", mid, title, artist, "", albumMid, "", "", durationSec);
     }
 
     /** Scene playlists for the former "精选歌单" tab, each with a populated, playable track list. */

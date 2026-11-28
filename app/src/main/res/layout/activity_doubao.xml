@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  豆包 WebView shell: a slim top bar (back / title / reload / open in browser), a thin progress
+  AI 助手 WebView shell: a slim top bar (back / title / reload / open in browser), a thin progress
   line, the page itself, and an error panel that never leaves the user on a blank white screen.
 -->
 <androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
@@ -41,7 +41,7 @@
             android:ellipsize="end"
             android:fontFamily="sans-serif-medium"
             android:maxLines="1"
-            android:text="豆包 · 音乐推荐"
+            android:text="AI 助手 · 音乐推荐"
             android:textColor="@color/text_primary"
             android:textSize="16sp" />
 
@@ -88,7 +88,7 @@
         android:paddingTop="4dp"
         android:paddingRight="14dp"
         android:paddingBottom="4dp"
-        android:text="正在加载豆包…"
+        android:text="正在加载 AI 助手…"
         android:textColor="@color/text_muted"
         android:textSize="11sp"
         app:layout_constraintEnd_toEndOf="parent"

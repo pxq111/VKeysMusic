@@ -25,7 +25,7 @@ import java.util.List;
  *
  * <p>One instance for the whole process. It owns a WebView that is never added to the window:
  * the View is created with an application context and kept off-screen, so the user never sees
- * 豆包 loading, typing or streaming - only the "豆包正在思考中…" dialog on the native page.</p>
+ * 豆包 loading, typing or streaming - only the "AI 正在思考中…" dialog on the native page.</p>
  *
  * <p>The cookie jar is the platform-wide one, so the session the user established once in the
  * visible debug page ({@link DoubaoWebActivity}) is exactly what this hidden WebView sends.</p>
@@ -161,7 +161,7 @@ final class DoubaoBackground {
         DoubaoDebug.reset(hostContext);
         DoubaoDebug.log(hostContext, "=== run#" + token + " start, session=" + hasSession()
                 + " prompt=" + run.prompt.length() + " 字 ===");
-        stage(run, "正在唤醒豆包…");
+        stage(run, "正在唤醒 AI 助手…");
 
         WebView view = ensureWebView();
         if (view == null) {
@@ -296,7 +296,7 @@ final class DoubaoBackground {
                     finish(same, new Outcome(false, null, loadFailed, ""));
                     return;
                 }
-                stage(same, "正在打开豆包…");
+                stage(same, "正在打开 AI 助手…");
                 schedule(same, () -> pollState(same), POLL_MS);
                 return;
             }
@@ -309,7 +309,7 @@ final class DoubaoBackground {
                 String url = state.optString("url", "");
                 Log.i(TAG, "run#" + same.token + " login wall at " + url);
                 finish(same, new Outcome(false, null,
-                        "豆包还没登录，请先去「设置 → 豆包登录/调试」扫码登录一次", url));
+                        "AI 助手还没登录，请先去「设置 → AI 助手登录/调试」扫码登录一次", url));
                 return;
             }
             if (!loadFailed.isEmpty()) {
@@ -320,10 +320,10 @@ final class DoubaoBackground {
                 String url = state.optString("url", "");
                 Log.w(TAG, "run#" + same.token + " composer never appeared, url=" + url);
                 finish(same, new Outcome(false, null,
-                        "豆包页面没有加载出输入框（" + url + "），请稍后重试", url));
+                        "AI 助手页面没有加载出输入框（" + url + "），请稍后重试", url));
                 return;
             }
-            stage(same, "正在打开豆包… " + (waited / 1000) + "s");
+            stage(same, "正在打开 AI 助手… " + (waited / 1000) + "s");
             schedule(same, () -> pollState(same), POLL_MS);
         });
     }
@@ -360,7 +360,7 @@ final class DoubaoBackground {
 
     private void typePrompt(Run run) {
         if (!run.active || webView == null) return;
-        stage(run, "正在把口味发给豆包…");
+        stage(run, "正在把口味发给 AI 助手…");
         // On a brand-new conversation the first line asks 豆包 to keep "音乐" in the title, so
         // the next run can find this conversation instead of creating another one.
         final String prompt = run.createdConversation && !run.openingSent
@@ -372,7 +372,7 @@ final class DoubaoBackground {
                 if (run.fillRetries++ < 3) {
                     schedule(run, () -> typePrompt(run), 2500L);
                 } else {
-                    finish(run, new Outcome(false, null, "找不到豆包输入框", ""));
+                    finish(run, new Outcome(false, null, "找不到 AI 助手输入框", ""));
                 }
                 return;
             }
@@ -390,7 +390,7 @@ final class DoubaoBackground {
         eval(DoubaoJs.send(), result -> {
             if (!run.active) return;
             Log.i(TAG, "run#" + run.token + " send=" + result);
-            stage(run, "豆包正在思考中…");
+            stage(run, "AI 正在思考中…");
             run.sentAt = System.currentTimeMillis();
             run.lastChangeAt = run.sentAt;
             schedule(run, () -> pollAnswer(run), 3000L);
@@ -445,8 +445,8 @@ final class DoubaoBackground {
                     + " hasJson=" + hasJson + " parsed=" + parsedOk
                     + " settled=" + settled + "ms best=" + run.bestLength
                     + " preview=" + preview(text));
-            stage(run, streaming ? "豆包正在思考中… " + length + " 字"
-                    : (ready ? "豆包回答完成，正在整理…" : "豆包还在写，继续等…"));
+            stage(run, streaming ? "AI 正在思考中… " + length + " 字"
+                    : (ready ? "AI 回答完成，正在整理…" : "AI 还在写，继续等…"));
 
             if (ready && settled >= 1200L) {
                 Log.i(TAG, "run#" + run.token + " finished: hasJson=" + hasJson
@@ -459,14 +459,14 @@ final class DoubaoBackground {
             if (!streaming && !ready && length > 0 && settled >= INCOMPLETE_WINDOW_MS) {
                 DoubaoDebug.log(hostContext, "回答没有可用 JSON，放弃等待");
                 finish(run, new Outcome(false, null,
-                        "豆包的回答还没有写完（" + run.bestLength + " 字），请再点一次",
+                        "AI 的回答还没有写完（" + run.bestLength + " 字），请再点一次",
                         run.bestText));
                 return;
             }
             if (length == 0 && now - run.sentAt > FIRST_TOKEN_MS) {
                 finish(run, new Outcome(false, null,
-                        hasSession() ? "豆包没有返回内容，请稍后重试"
-                                : "豆包还没登录，请先去「设置 → 豆包登录/调试」登录", ""));
+                        hasSession() ? "AI 助手没有返回内容，请稍后重试"
+                                : "AI 助手还没登录，请先去「设置 → AI 助手登录/调试」登录", ""));
                 return;
             }
             schedule(run, () -> pollAnswer(run), POLL_MS);
@@ -493,7 +493,7 @@ final class DoubaoBackground {
         Log.i(TAG, "run#" + run.token + " answer len=" + (text == null ? 0 : text.length()));
         Log.d("DoubaoParse", "抓到的原始文本: " + (text == null ? "<null>" : text));
         if (text == null || text.trim().isEmpty()) {
-            finish(run, new Outcome(false, null, "豆包返回了空内容", ""));
+            finish(run, new Outcome(false, null, "AI 助手返回了空内容", ""));
             return;
         }
         List<Song> songs;
@@ -503,15 +503,15 @@ final class DoubaoBackground {
             // A parser crash must never take the page down with it.
             Log.e("DoubaoParse", "解析异常", e);
             DoubaoDebug.log(hostContext, "解析异常: " + e);
-            finish(run, new Outcome(false, null, "解析豆包回答时出错：" + e, text));
+            finish(run, new Outcome(false, null, "解析 AI 回答时出错：" + e, text));
             return;
         }
         if (songs.isEmpty()) {
             finish(run, new Outcome(false, null,
-                    "豆包的回答里没有解析出歌单格式", text));
+                    "AI 的回答里没有解析出歌单格式", text));
             return;
         }
-        finish(run, new Outcome(true, songs, "豆包为你挑了 " + songs.size() + " 首", text));
+        finish(run, new Outcome(true, songs, "AI 助手为你挑了 " + songs.size() + " 首", text));
     }
 
     // ---------------------------------------------------------------------------------
@@ -556,7 +556,7 @@ final class DoubaoBackground {
     private void timeout(Run run) {
         if (!run.active) return;
         Log.w(TAG, "run#" + run.token + " timed out");
-        finish(run, new Outcome(false, null, "豆包思考超时，请稍后重试", run.bestText));
+        finish(run, new Outcome(false, null, "AI 助手思考超时，请稍后重试", run.bestText));
     }
 
     private void schedule(Run run, Runnable task, long delayMs) {

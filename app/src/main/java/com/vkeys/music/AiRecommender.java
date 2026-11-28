@@ -214,7 +214,7 @@ final class AiRecommender {
     static Result recommend(Context context) {
         Result cached = cached(context);
         if (cached != null) return cached;
-        Result empty = new Result(fallbackSongs(), SOURCE_FALLBACK, "还没有推荐，去 AI 页面让豆包挑一次");
+        Result empty = new Result(fallbackSongs(), SOURCE_FALLBACK, "还没有推荐，去 AI 页面让助手挑一次");
         empty.prompt = buildPrompt(taste(context));
         return empty;
     }

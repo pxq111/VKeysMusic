@@ -34,6 +34,8 @@ public class MineActivity extends Activity {
         findViewById(R.id.mineFont).setOnClickListener(v -> chooseFont());
         findViewById(R.id.mineAbout).setOnClickListener(v ->
                 startActivity(new Intent(this, AboutActivity.class)));
+        findViewById(R.id.mineSupport).setOnClickListener(v ->
+                startActivity(new Intent(this, AboutSupportActivity.class)));
         findViewById(R.id.mineSources).setOnClickListener(v ->
                 startActivity(new Intent(this, SettingsActivity.class)));
         findViewById(R.id.mineAccount).setOnClickListener(v ->
@@ -46,12 +48,12 @@ public class MineActivity extends Activity {
     private void renderAi() {
         if (aiValue == null) return;
         boolean loggedIn = DoubaoBackground.get().hasSession();
-        aiValue.setText(loggedIn ? "豆包 · 已登录" : "未登录");
+        aiValue.setText(loggedIn ? "AI 助手 · 已登录" : "未登录");
         aiValue.setTextColor(getColor(loggedIn ? R.color.accent : R.color.text_muted));
         if (aiHint != null) {
             aiHint.setText(loggedIn
-                    ? "一键让豆包按你的口味挑 20 首"
-                    : "先去设置里登录一次豆包");
+                    ? "一键让 AI 助手按你的口味挑 20 首"
+                    : "先去设置里登录一次 AI 助手");
         }
     }
 

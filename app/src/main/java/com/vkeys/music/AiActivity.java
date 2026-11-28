@@ -25,8 +25,8 @@ import java.util.concurrent.Executors;
 /**
  * "AI 专属推荐" - now powered by 豆包 only.
  *
- * <p>The page is a one-button front end: pressing「让豆包推荐我喜欢的歌」hands the local taste
- * snapshot to {@link DoubaoBackground}, shows a "豆包正在思考中…" overlay while the hidden
+ * <p>The page is a one-button front end: pressing「让 AI 助手推荐我喜欢的歌」hands the local taste
+ * snapshot to {@link DoubaoBackground}, shows a "AI 正在思考中…" overlay while the hidden
  * WebView drives the real 豆包 conversation, and renders the parsed list when it comes back.</p>
  *
  * <p>Lifecycle rules (these are what produced the old second-visit crash):</p>
@@ -105,7 +105,7 @@ public class AiActivity extends Activity {
         thinkingStage = findViewById(R.id.aiThinkingStage);
 
         aiCover.setImageBitmap(ArtworkPlaceholder.aiCover(dp(96)));
-        generateButton.setText("让豆包推荐我喜欢的歌");
+        generateButton.setText("让 AI 助手推荐我喜欢的歌");
         generateButton.setOnClickListener(v -> askDoubao());
 
         adapter = new SongAdapter(this, songs);
@@ -153,7 +153,7 @@ public class AiActivity extends Activity {
 
     private void renderHeader() {
         if (providerLabel == null || tasteLine == null) return;
-        providerLabel.setText("豆包");
+        providerLabel.setText("AI 智能推荐");
         providerLabel.setTextColor(getColor(R.color.accent));
         AiRecommender.Taste taste = AiRecommender.taste(this);
         tasteLine.setText(taste.isEmpty()
@@ -192,7 +192,7 @@ public class AiActivity extends Activity {
     private void renderStored() {
         AiLibraryStore.Snapshot stored = AiLibraryStore.load(this);
         if (stored == null) {
-            statusLine.setText("点上面的按钮，让豆包按你的口味挑 20 首");
+            statusLine.setText("点上面的按钮，让 AI 助手按你的口味挑 20 首");
             return;
         }
         songs.clear();
@@ -216,13 +216,13 @@ public class AiActivity extends Activity {
     /** The single action of this page. */
     private void askDoubao() {
         if (running) {
-            toast("豆包正在思考中…");
+            toast("AI 正在思考中…");
             return;
         }
         if (!DoubaoBackground.get().hasSession()) {
             new AlertDialog.Builder(this)
-                    .setTitle("需要先登录豆包")
-                    .setMessage("第一次使用要先在 App 里登录一次豆包，之后就会一直记住。"
+                    .setTitle("需要先登录 AI 助手")
+                    .setMessage("第一次使用要先在 App 里登录一次 AI 助手，之后就会一直记住。"
                             + "现在去登录？")
                     .setNegativeButton("取消", null)
                     .setPositiveButton("去登录", (dialog, which) -> {
@@ -233,10 +233,10 @@ public class AiActivity extends Activity {
             return;
         }
         running = true;
-        showThinking("正在唤醒豆包…");
-        statusLine.setText("豆包正在后台思考，页面上不会打开新窗口");
+        showThinking("正在唤醒 AI 助手…");
+        statusLine.setText("AI 助手正在后台思考，页面上不会打开新窗口");
         String prompt = buildQuestion();
-        promptLine.setText("发给豆包的问题\n" + prompt);
+        promptLine.setText("发给 AI 助手的问题\n" + prompt);
         findViewById(R.id.aiPromptCard).setVisibility(View.VISIBLE);
 
         DoubaoBackground.get().ask(this, prompt, new DoubaoBackground.Callback() {
@@ -289,7 +289,7 @@ public class AiActivity extends Activity {
             filtered.add(song);
         }
         if (filtered.isEmpty()) {
-            statusLine.setText("豆包的回答里没有真实歌名，请重试");
+            statusLine.setText("AI 的回答里没有真实歌名，请重试");
             messageLine.setText("解析结果只有模板占位（歌名/歌手），已丢弃");
             return;
         }
@@ -297,7 +297,7 @@ public class AiActivity extends Activity {
         songs.addAll(filtered);
         adapter.notifyDataSetChanged();
         currentSource = AiRecommender.SOURCE_AI;
-        storedMessage = "豆包为你挑了 " + filtered.size() + " 首";
+        storedMessage = "AI 助手为你挑了 " + filtered.size() + " 首";
         messageLine.setText(storedMessage);
         messageLine.setTextColor(getColor(R.color.text_secondary));
         statusLine.setText("正在补全曲库信息…");
@@ -369,7 +369,7 @@ public class AiActivity extends Activity {
             if (!song.hasMid()) pending++;
         }
         if (songs.isEmpty()) {
-            statusLine.setText("点上面的按钮，让豆包按你的口味挑 20 首");
+            statusLine.setText("点上面的按钮，让 AI 助手按你的口味挑 20 首");
         } else if (pending == 0) {
             statusLine.setText("全部 " + songs.size() + " 首已补全曲库信息 · 点击即可播放");
         } else {

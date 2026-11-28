@@ -93,7 +93,7 @@ public class DoubaoWebActivity extends Activity {
             webView.loadUrl(currentUrl);
         });
         TextView title = findViewById(R.id.doubaoTitle);
-        title.setText("豆包 · 登录 / 调试");
+        title.setText("AI 助手 · 登录 / 调试");
 
         configure(webView.getSettings());
         webView.setWebViewClient(new ShellClient());
@@ -115,8 +115,8 @@ public class DoubaoWebActivity extends Activity {
     private void renderLoginHint() {
         boolean loggedIn = DoubaoBackground.get().hasSession();
         status.setText(loggedIn
-                ? "已登录豆包，后台推荐可以直接使用 · " + hostOf(currentUrl)
-                : "还没登录豆包 · 请在这里扫码或密码登录一次");
+                ? "已登录 AI 助手，后台推荐可以直接使用 · " + hostOf(currentUrl)
+                : "还没登录 AI 助手 · 请在这里扫码或密码登录一次");
         status.setTextColor(getColor(loggedIn ? R.color.accent : R.color.text_muted));
     }
 

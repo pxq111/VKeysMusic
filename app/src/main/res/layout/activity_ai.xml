@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  AI 专属推荐 (豆包版).
+  AI 专属推荐 (AI 助手版).
 
-  One action: a large button that asks 豆包 for a list in the background. While the hidden
-  WebView works, a full-screen overlay says "豆包正在思考中…" and can be cancelled; the page
+  One action: a large button that asks the AI assistant for a list in the background. While the hidden
+  WebView works, a full-screen overlay says "AI 正在思考中…" and can be cancelled; the page
   itself never opens a browser window.
 -->
 <androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
@@ -92,7 +92,7 @@
                 android:ellipsize="end"
                 android:fontFamily="sans-serif-medium"
                 android:maxLines="1"
-                android:text="豆包"
+                android:text="AI 助手"
                 android:textColor="@color/accent"
                 android:textSize="12sp" />
 
@@ -129,7 +129,7 @@
         android:layout_marginTop="14dp"
         android:layout_marginRight="16dp"
         android:minHeight="50dp"
-        android:text="让豆包推荐我喜欢的歌"
+        android:text="让 AI 助手推荐我喜欢的歌"
         android:textSize="15sp"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
@@ -246,7 +246,7 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@id/aiPromptCard" />
 
-    <!-- "豆包正在思考中…" overlay: covers the page while the hidden WebView works -->
+    <!-- "AI 正在思考中…" overlay: covers the page while the hidden WebView works -->
     <LinearLayout
         android:id="@+id/aiThinking"
         android:layout_width="0dp"
@@ -273,7 +273,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="18dp"
             android:fontFamily="sans-serif-medium"
-            android:text="豆包正在思考中…"
+            android:text="AI 正在思考中…"
             android:textColor="@color/text_primary"
             android:textSize="16sp"
             android:textStyle="bold" />
@@ -285,7 +285,7 @@
             android:layout_marginTop="8dp"
             android:gravity="center"
             android:lineSpacingExtra="3dp"
-            android:text="正在唤醒豆包…"
+            android:text="正在唤醒 AI 助手…"
             android:textColor="@color/text_muted"
             android:textSize="12sp" />
 

@@ -158,9 +158,14 @@ final class SongResolver {
         String title = original.title.isEmpty() ? found.title : original.title;
         String artist = original.artist.isEmpty() ? found.artist : original.artist;
         String album = original.album.isEmpty() ? found.album : original.album;
-        String cover = original.cover.isEmpty() ? found.cover : original.cover;
+        // The catalogue lookup is the only source that knows the album mid, so its artwork wins
+        // unconditionally. Keeping the caller's cover here is what left AI-recommended rows with
+        // a random placeholder instead of the real album art.
+        String albumMid = found.albumMid;
+        String cover = found.cover;
         int duration = original.durationSec > 0 ? original.durationSec : found.durationSec;
-        return new Song(found.id, found.mid, title, artist, album, cover, found.pay, duration);
+        return new Song(found.id, found.mid, title, artist, album, albumMid, cover,
+                found.pay, duration);
     }
 
     /** Clears the cache; used when the user asks for a fresh AI list. */

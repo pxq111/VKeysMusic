@@ -129,6 +129,14 @@ public class PlaybackService extends Service {
      * breaker, and walk the pool once more. Sent by the player's error state.
      */
     public static final String ACTION_FORCE_RETRY = "com.vkeys.music.action.FORCE_RETRY";
+    /**
+     * Cold-start resume: play the restored queue from the saved song and offset.
+     *
+     * <p>Sent once by {@link MainActivity} when the app opens with no live service. The service
+     * has already restored the queue in {@code onCreate}; this only turns that memory back into
+     * audio, so the user picks up exactly where they stopped.</p>
+     */
+    public static final String ACTION_RESUME_LAST = "com.vkeys.music.action.RESUME_LAST";
     public static final String EXTRA_WRONG_ARTIST = "wrong_artist";
     public static final String ACTION_SYNC = "com.vkeys.music.action.SYNC";
     /** Cycles list loop -> single loop -> shuffle -> sequential. */
@@ -137,6 +145,36 @@ public class PlaybackService extends Service {
     public static final String ACTION_PLAY_INDEX = "com.vkeys.music.action.PLAY_INDEX";
 
     public static final String BROADCAST_STATE = "com.vkeys.music.STATE";
+
+    /**
+     * Bridge for the download button: the URL the service is streaming right now, and the
+     * headers that stream needs.
+     *
+     * <p>Published on the main thread as one immutable snapshot instead of being shipped through
+     * a broadcast, because the snapshot is only meaningful while it is current: a URL from two
+     * seconds ago may already have been re-minted, and a download started against the old one
+     * would 403. The player reads it at the instant the user taps.</p>
+     */
+    static final class NowPlaying {
+        final String url;
+        final Map<String, String> headers;
+        final Song song;
+
+        NowPlaying(String url, Map<String, String> headers, Song song) {
+            this.url = url;
+            this.headers = headers;
+            this.song = song;
+        }
+    }
+
+    private static volatile NowPlaying nowPlaying = null;
+
+    /** The current stream, or null when nothing has been prepared (or it was just released). */
+    static NowPlaying currentStream() {
+        NowPlaying snapshot = nowPlaying;
+        if (snapshot == null || snapshot.url == null || snapshot.url.isEmpty()) return null;
+        return snapshot;
+    }
     public static final String EXTRA_SONG_ID = "song_id";
     public static final String EXTRA_MID = "mid";
     public static final String EXTRA_TITLE = "title";
@@ -153,6 +191,11 @@ public class PlaybackService extends Service {
     public static final String EXTRA_PREPARED = "state_prepared";
     public static final String EXTRA_LOADING = "state_loading";
     public static final String EXTRA_POSITION_MS = "state_position";
+    /**
+     * Non-zero only on the single broadcast that follows a cold-start resume seek: the offset the
+     * player jumped to. The UI turns it into a one-shot "已为您续播上次内容" confirmation.
+     */
+    public static final String EXTRA_RESUMED_FROM_MS = "state_resumed_from";
     public static final String EXTRA_DURATION_MS = "state_duration";
     public static final String EXTRA_OVERLAY_ON = "state_overlay";
     public static final String EXTRA_ERROR = "state_error";
@@ -187,6 +230,15 @@ public class PlaybackService extends Service {
     private static final String PREFS_QUEUE = "playback_queue";
     private static final String KEY_QUEUE_JSON = "queue_json";
     private static final String KEY_QUEUE_INDEX = "queue_index";
+    /** Playback offset (ms) of the song at {@link #KEY_QUEUE_INDEX}, for cold-start resume. */
+    private static final String KEY_POSITION_MS = "position_ms";
+    /** mid of the song the offset belongs to, so a changed queue cannot resume into the wrong track. */
+    private static final String KEY_SAVED_MID = "saved_mid";
+    private static final String KEY_SAVED_AT = "saved_at";
+    /** In-app switch for cold-start resume; on unless the user turns it off. */
+    static final String KEY_RESUME_ENABLED = "resume_enabled";
+    /** How often the ticker writes the position; two seconds is invisible to the user. */
+    private static final long POSITION_SAVE_INTERVAL_MS = 2000L;
     /** The queue is persisted so a restarted service still knows its neighbours. */
     private static final int MAX_PERSISTED = 300;
 
@@ -341,6 +393,8 @@ public class PlaybackService extends Service {
             } catch (Exception ignored) {
             }
             overlay.setPosition(lastPositionMs);
+            // Keep the saved offset close to reality without writing on every tick.
+            savePositionThrottled();
             broadcastState(false);
             if (playing) mainHandler.postDelayed(this, 400L);
         }
@@ -410,6 +464,9 @@ public class PlaybackService extends Service {
         switch (action) {
             case ACTION_PLAY:
                 playFromIntent(intent);
+                break;
+            case ACTION_RESUME_LAST:
+                resumeLastSession();
                 break;
             case ACTION_TOGGLE:
                 togglePlayback();
@@ -567,6 +624,9 @@ public class PlaybackService extends Service {
         activeStreamUrl = "";
         activeStreamSource = null;
         activeStreamIsFallback = false;
+        // A new song starts with no stream; a download must not be started against the previous
+        // track's (possibly expired) link.
+        nowPlaying = null;
         lyricToken++;
         overlay.setLyrics(lyrics);
         overlay.setPosition(0);
@@ -1807,6 +1867,22 @@ public class PlaybackService extends Service {
                         degradedSourceName = "";
                         degradedDeltaMs = 0;
                     }
+                    // Cold-start resume: seek to the saved offset before the first frame of
+                    // audio plays. Consumed once, so replaying this song later starts at 0.
+                    if (resumePositionMs > 0) {
+                        int target = resumePositionMs;
+                        resumePositionMs = 0;
+                        if (target > 0 && target < actual - 1000) {
+                            try {
+                                mediaPlayer.seekTo(target);
+                                lastPositionMs = target;
+                                resumedFromMs = target;
+                                Log.i(TAG, "resumed at " + target + "ms of " + actual + "ms");
+                            } catch (Exception e) {
+                                Log.w(TAG, "resume seek failed: " + e.getMessage());
+                            }
+                        }
+                    }
                     try {
                         mediaPlayer.start();
                     } catch (Exception e) {
@@ -1844,6 +1920,8 @@ public class PlaybackService extends Service {
                     // measured and the timeline shifted by that amount.
                     activeStreamUrl = url;
                     activeStreamSource = source;
+                    // Publish the download bridge at the same instant the stream becomes real.
+                    nowPlaying = new NowPlaying(url, playbackHeaders(source), currentSong);
                     activeStreamIsFallback = durationMismatch || lastResort;
                     if (activeStreamIsFallback) {
                         alignLyricsToAudio(source, url, gen);
@@ -2199,6 +2277,35 @@ public class PlaybackService extends Service {
         beginSong(queue.get(queueIndex));
     }
 
+    /**
+     * Cold start: turn the restored queue back into audio.
+     *
+     * <p>Guarded on every side. It refuses when something is already playing (the service was
+     * only re-attached, not restarted), when the queue never got restored, and when the user
+     * switched resume off in settings. The saved offset was read during {@code restoreQueue()} and
+     * is applied by the prepared listener, so this method does not deal with positions at all.</p>
+     */
+    private void resumeLastSession() {
+        if (prepared || playing || loading) {
+            Log.i(TAG, "resume skipped: something is already playing");
+            broadcastState(true);
+            return;
+        }
+        if (queue.isEmpty() || queueIndex < 0 || queueIndex >= queue.size()) {
+            Log.i(TAG, "resume skipped: no queue to restore");
+            broadcastState(true);
+            return;
+        }
+        if (!getSharedPreferences(PREFS_QUEUE, MODE_PRIVATE).getBoolean(KEY_RESUME_ENABLED, true)) {
+            Log.i(TAG, "resume skipped: disabled in settings");
+            broadcastState(true);
+            return;
+        }
+        Song song = queue.get(queueIndex);
+        Log.i(TAG, "auto-resume '" + song.title + "' at " + resumePositionMs + "ms");
+        beginSong(song);
+    }
+
     private void playAtIndex(int index) {
         if (queue.isEmpty()) return;
         if (index < 0 || index >= queue.size()) return;
@@ -2225,11 +2332,38 @@ public class PlaybackService extends Service {
             getSharedPreferences(PREFS_QUEUE, MODE_PRIVATE).edit()
                     .putString(KEY_QUEUE_JSON, Song.encodeList(snapshot))
                     .putInt(KEY_QUEUE_INDEX, index)
+                    // The position travels with the queue so a cold start can resume mid-track.
+                    // Only meaningful for the song at `index`, which is exactly how it is read.
+                    .putInt(KEY_POSITION_MS, Math.max(0, lastPositionMs))
+                    .putString(KEY_SAVED_MID, currentSong == null ? "" : currentSong.mid)
+                    .putLong(KEY_SAVED_AT, System.currentTimeMillis())
                     .commit();
         } catch (Exception e) {
             Log.w(TAG, "saveQueue failed", e);
         }
     }
+
+    /**
+     * Persists the playback position, throttled.
+     *
+     * <p>The ticker fires several times a second; writing SharedPreferences that often would be
+     * pointless I/O. A two-second cadence plus an explicit save on pause/stop is plenty: the
+     * worst case after a crash is resuming two seconds early, which is invisible to the user.</p>
+     */
+    private void savePositionThrottled() {
+        if (prepared && player != null && playing) {
+            try {
+                lastPositionMs = player.getCurrentPosition();
+            } catch (Exception ignored) {
+            }
+        }
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (now - lastPositionSaveAt < POSITION_SAVE_INTERVAL_MS) return;
+        lastPositionSaveAt = now;
+        saveQueue();
+    }
+
+    private long lastPositionSaveAt = 0L;
 
     private void restoreQueue() {
         if (!queue.isEmpty()) return;
@@ -2240,11 +2374,36 @@ public class PlaybackService extends Service {
             if (restored.isEmpty()) return;
             queue = restored;
             queueIndex = Math.max(0, Math.min(prefs.getInt(KEY_QUEUE_INDEX, 0), restored.size() - 1));
-            Log.i(TAG, "restored queue " + restored.size() + "@" + queueIndex);
+            // Resuming is only offered for the song that was actually playing: if the saved index
+            // moved (or the queue was edited elsewhere) a stale offset would seek into the wrong
+            // track, so it is dropped rather than guessed.
+            String savedMid = prefs.getString(KEY_SAVED_MID, "");
+            Song atIndex = restored.get(queueIndex);
+            boolean sameSong = savedMid == null || savedMid.isEmpty()
+                    || savedMid.equals(atIndex.mid);
+            if (sameSong) {
+                resumePositionMs = Math.max(0, prefs.getInt(KEY_POSITION_MS, 0));
+            } else {
+                resumePositionMs = 0;
+            }
+            Log.i(TAG, "restored queue " + restored.size() + "@" + queueIndex
+                    + " position=" + resumePositionMs + "ms");
         } catch (Exception e) {
             Log.w(TAG, "restoreQueue failed", e);
         }
     }
+
+    /**
+     * Offset to seek to once the restored song has been prepared, 0 when nothing was saved.
+     * Consumed exactly once by the prepared listener so a later manual replay starts at 0.
+     */
+    private int resumePositionMs = 0;
+
+    /**
+     * Non-zero for the stream that actually performed a resume seek, so the UI can say
+     * "已为您续播上次内容" exactly once per app launch and then clear it back to 0.
+     */
+    private int resumedFromMs = 0;
 
     private void applyLyrics(String rawLrc) {
         lyricText = rawLrc == null ? "" : rawLrc;
@@ -2736,6 +2895,10 @@ public class PlaybackService extends Service {
         state.putExtra(EXTRA_PREPARED, prepared);
         state.putExtra(EXTRA_LOADING, loading);
         state.putExtra(EXTRA_POSITION_MS, lastPositionMs);
+        // Reported once: the first broadcast after a resume seek carries the offset that was
+        // restored, and the receiver clears it in the next state so the Toast cannot repeat.
+        state.putExtra(EXTRA_RESUMED_FROM_MS, resumedFromMs);
+        resumedFromMs = 0;
         state.putExtra(EXTRA_DURATION_MS, durationMs);
         state.putExtra(EXTRA_OVERLAY_ON, overlay != null && overlay.isShowing());
         state.putExtra(EXTRA_OVERLAY_LOCKED, overlay != null && overlay.isLocked());

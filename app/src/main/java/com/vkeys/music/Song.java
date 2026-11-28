@@ -11,25 +11,70 @@ import java.util.List;
  * It deliberately contains no Android types so it can also be exercised by plain Java tests.
  */
 public class Song {
+    /** QQ Music album-art CDN. 300x300 is what every list, tile and mini player needs. */
+    static final String QQ_ART_300 = "https://y.qq.com/music/photo_new/T002R300x300M000";
+    /** Larger variant for the player page and the lock screen, where the art is full-width. */
+    static final String QQ_ART_800 = "https://y.qq.com/music/photo_new/T002R800x800M000";
+
     public final String id;
     public final String mid;
     public final String title;
     public final String artist;
     public final String album;
+    /** Kept verbatim so the cover URL can be rebuilt at any size, and never guessed. */
+    public final String albumMid;
     public final String cover;
     public final String pay;
     public final int durationSec;
 
     public Song(String id, String mid, String title, String artist, String album,
                 String cover, String pay, int durationSec) {
+        this(id, mid, title, artist, album, "", cover, pay, durationSec);
+    }
+
+    public Song(String id, String mid, String title, String artist, String album,
+                String albumMid, String cover, String pay, int durationSec) {
         this.id = safe(id);
         this.mid = safe(mid);
         this.title = safe(title);
         this.artist = safe(artist);
         this.album = safe(album);
-        this.cover = safe(cover);
+        this.albumMid = safe(albumMid);
+        // Every path funnels through here, so the official cover is the single source of truth:
+        // whatever `cover` a source handed over, an album mid always wins because it is the only
+        // one that is guaranteed to be the song's real artwork rather than an aggregator's
+        // thumbnail (or a placeholder).
+        this.cover = canonicalCover(this.albumMid, safe(cover));
         this.pay = safe(pay);
         this.durationSec = Math.max(0, durationSec);
+    }
+
+    /**
+     * The one place a cover URL is decided.
+     *
+     * <p>An album mid produces the official QQ Music artwork, which is the same image the web
+     * player shows and always exists for a catalogue track. Only when there is no album mid does
+     * the source-provided URL survive, and even that is rejected when it is obviously not artwork
+     * (an aggregator's square logo, an empty string). This is what makes the lists, the player,
+     * the mini player and the notification agree on one picture per song.</p>
+     */
+    static String canonicalCover(String albumMid, String provided) {
+        String mid = albumMid == null ? "" : albumMid.trim();
+        if (!mid.isEmpty()) return QQ_ART_300 + mid + ".jpg";
+        String fallback = provided == null ? "" : provided.trim();
+        if (fallback.isEmpty() || !fallback.startsWith("http")) return "";
+        return fallback;
+    }
+
+    /** Same artwork at the size the player page and the lock screen need. */
+    public String coverLarge() {
+        if (!albumMid.isEmpty()) return QQ_ART_800 + albumMid + ".jpg";
+        return cover;
+    }
+
+    /** True when this song's artwork came from an album mid, i.e. it is a real cover. */
+    public boolean hasOfficialCover() {
+        return !albumMid.isEmpty();
     }
 
     public boolean hasMid() {
@@ -77,19 +122,15 @@ public class Song {
         if (artist.isEmpty()) artist = joinSingers(o.optJSONArray("singer_list"));
         String album = str(o, "album");
         if (album.isEmpty()) album = str(o, "albumname");
+        String albumMid = str(o, "albummid");
+        if (albumMid.isEmpty()) albumMid = str(o, "album_mid");
         String cover = str(o, "cover");
-        if (cover.isEmpty()) {
-            String albumMid = str(o, "albummid");
-            if (!albumMid.isEmpty()) {
-                cover = "https://y.qq.com/music/photo_new/T002R500x500M000" + albumMid + ".jpg";
-            }
-        }
         String pay = str(o, "pay");
         int seconds = parseInterval(str(o, "interval"));
         if (seconds <= 0) seconds = parseInterval(str(o, "duration"));
         String id = str(o, "id");
         if (mid.isEmpty() && id.isEmpty()) return null;
-        return new Song(id, mid, title, artist, album, cover, pay, seconds);
+        return new Song(id, mid, title, artist, album, albumMid, cover, pay, seconds);
     }
 
     public static Song fromQQ(JSONObject o) {
@@ -102,14 +143,11 @@ public class Song {
         if (artist.isEmpty()) artist = str(o, "singer");
         String album = str(o, "albumname");
         String albumMid = str(o, "albummid");
-        String cover = "";
-        if (!albumMid.isEmpty()) {
-            cover = "https://y.qq.com/music/photo_new/T002R500x500M000" + albumMid + ".jpg";
-        }
         int seconds = o.optInt("interval", 0);
         String id = str(o, "songid");
         if (mid.isEmpty() && id.isEmpty()) return null;
-        return new Song(id, mid, title, artist, album, cover, "", seconds);
+        // No cover URL is passed: the album mid is the authoritative artwork everywhere.
+        return new Song(id, mid, title, artist, album, albumMid, "", "", seconds);
     }
 
     public JSONObject toJson() {
@@ -120,6 +158,7 @@ public class Song {
             o.put("title", title);
             o.put("artist", artist);
             o.put("album", album);
+            o.put("albummid", albumMid);
             o.put("cover", cover);
             o.put("pay", pay);
             o.put("durationSec", durationSec);
@@ -131,8 +170,8 @@ public class Song {
     public static Song fromJson(JSONObject o) {
         if (o == null) return null;
         return new Song(o.optString("id"), o.optString("mid"), o.optString("title"),
-                o.optString("artist"), o.optString("album"), o.optString("cover"),
-                o.optString("pay"), o.optInt("durationSec", 0));
+                o.optString("artist"), o.optString("album"), o.optString("albummid"),
+                o.optString("cover"), o.optString("pay"), o.optInt("durationSec", 0));
     }
 
     public static String encodeList(List<Song> songs) {

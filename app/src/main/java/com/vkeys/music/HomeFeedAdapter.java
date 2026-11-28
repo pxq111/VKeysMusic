@@ -431,26 +431,25 @@ final class HomeFeedAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
                 cover.setLayoutParams(coverParams);
             }
             if (genre) {
-                // Genre tiles get a tinted glyph block plus the label: ten identical text
-                // capsules read as a placeholder, an icon per genre reads as content.
+                // Genre tiles: a real photograph per genre, so the grid reads as nine moods
+                // instead of nine tints of one drawn glyph.
                 cover.setVisibility(View.VISIBLE);
                 cover.setCornerRadiusDp(14);
                 cover.setImageDrawable(null);
+                cover.setPlaceholderPhoto(Photos.forGenre(tile.title));
                 cover.setPlaceholder(tile.title, tile.glyph);
                 title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14);
                 title.setGravity(android.view.Gravity.CENTER);
                 title.setPadding(0, dp(column.getContext(), 10), 0, 0);
                 subtitle.setVisibility(View.GONE);
             } else if (artist) {
-                // Artist portraits are square tiles; the placeholder is an initial badge, so a
-                // singer without a portrait still gets a distinct colour and letter.
+                // Artist portrait. A bundled photograph wins (instant, offline-safe); otherwise a
+                // remote portrait, and if that fails the placeholder photo stands in.
                 cover.setVisibility(View.VISIBLE);
                 cover.setCircularPlaceholder(true);
                 cover.setCornerRadiusDp(46);
+                cover.setPlaceholderPhoto(Photos.forArtist(tile.title));
                 cover.setPlaceholder(tile.title, tile.glyph);
-                // A bundled portrait wins: it is a real photograph, it is there before the first
-                // frame, and it survives an offline launch. The remote URL stays as the fallback
-                // for a build where the packaged image is missing.
                 android.graphics.drawable.Drawable bundled = loadBundled(cover, tile.coverRes);
                 if (bundled != null) {
                     cover.setImageDrawable(bundled);
@@ -458,9 +457,22 @@ final class HomeFeedAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
                     ImageLoader.load(tile.cover, cover);
                 }
             } else {
-                // Playlist tiles: artwork (or its gradient note badge) over the name and count.
+                // Playlist / song tiles: server artwork when it exists, else a stable photo.
+                // "我喜欢的音乐" and 最近播放 are pure-local collections and never carry a server
+                // cover, so they get their own fixed photographs rather than a random pick.
                 cover.setVisibility(View.VISIBLE);
                 cover.setCornerRadiusDp(14);
+                String fallback;
+                if (Tile.KIND_RECENT.equals(tile.kind)) {
+                    fallback = Photos.RECENT;
+                } else if (!tile.cover.isEmpty()) {
+                    fallback = "";
+                } else if ("我喜欢的音乐".equals(tile.title)) {
+                    fallback = Photos.LIKED;
+                } else {
+                    fallback = Photos.forPlaylist(tile.title);
+                }
+                cover.setPlaceholderPhoto(fallback);
                 cover.setPlaceholder(tile.title, tile.glyph);
                 ImageLoader.load(tile.cover, cover);
             }
@@ -498,8 +510,11 @@ final class HomeFeedAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
             title.setText(banner.title);
             subtitle.setText(banner.subtitle);
             subtitle.setVisibility(banner.subtitle.isEmpty() ? View.GONE : View.VISIBLE);
-            // Every card owns a designed fallback, so a chart without artwork is still a card.
+            // Cards without server artwork get a wide photograph instead of a drawn gradient.
+            // Banners are ~2:1, so the pool is 1200x600 rather than square.
             cover.setCornerRadiusDp(16);
+            cover.setPlaceholderPhoto(banner.cover.isEmpty()
+                    ? Photos.bySeed(banner.title + banner.subtitle, Photos.BANNERS) : "");
             cover.setPlaceholder(banner.title, banner.glyph);
             if (banner.cover.isEmpty()) {
                 cover.setImageDrawable(null);

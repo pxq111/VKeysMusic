@@ -84,4 +84,71 @@ public final class ImageLoader {
     static boolean isCached(String url) {
         return url != null && !url.trim().isEmpty() && CACHE.get(url) != null;
     }
+
+    /** Result delivery for {@link #loadInto}, always on the main thread. */
+    public interface Callback {
+        void onBitmap(Bitmap bitmap);
+    }
+
+    /**
+     * Loads a bitmap and hands it to the callback without touching the view's tag or scale type.
+     *
+     * <p>Used for fallback photos (a {@link CoverImageView}'s placeholder), where the view must
+     * keep rendering its own background until the bytes land and must not be treated as "the
+     * caller's artwork" by {@link CoverImageView#hasArtwork()}.</p>
+     */
+    public static void loadInto(final String url, final android.view.View view,
+                                final Callback callback) {
+        if (url == null || url.trim().isEmpty()) {
+            if (callback != null) callback.onBitmap(null);
+            return;
+        }
+        Bitmap cached = CACHE.get(url);
+        if (cached != null) {
+            if (callback != null) callback.onBitmap(cached);
+            return;
+        }
+        POOL.execute(new Runnable() {
+            @Override
+            public void run() {
+                Bitmap bitmap = fetch(url);
+                if (view != null) {
+                    final Bitmap result = bitmap;
+                    view.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (callback != null) callback.onBitmap(result);
+                        }
+                    });
+                } else if (callback != null) {
+                    callback.onBitmap(bitmap);
+                }
+            }
+        });
+    }
+
+    /** Blocking fetch + decode + cache. Shared by both entry points. */
+    private static Bitmap fetch(String key) {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(key).openConnection();
+            conn.setConnectTimeout(7000);
+            conn.setReadTimeout(9000);
+            conn.setInstanceFollowRedirects(true);
+            conn.setRequestProperty("User-Agent", Http.UA);
+            conn.setRequestProperty("Referer", Http.QQ_REFERER);
+            conn.setRequestProperty("Accept-Encoding", "identity");
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) return null;
+            try (InputStream input = conn.getInputStream()) {
+                Bitmap bitmap = BitmapFactory.decodeStream(input);
+                if (bitmap != null) CACHE.put(key, bitmap);
+                return bitmap;
+            }
+        } catch (Exception ignored) {
+            return null;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
 }

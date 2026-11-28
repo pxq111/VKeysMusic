@@ -53,9 +53,14 @@ public class CoverImageView extends ImageView {
     }
 
     /**
-     * Sets the artwork drawn when no bitmap is available.
+     * Sets the artwork shown when no bitmap of the caller's own is available.
      *
-     * @param seed  text the gradient colours derive from (name, title, genre...)
+     * <p>This used to configure a drawn gradient plus a glyph. It now picks a real photograph, so
+     * a card without its own picture looks like a cover rather than a coloured rectangle. The
+     * {@code glyph} argument is kept because it still distinguishes the <em>kind</em> of tile
+     * (a genre, a portrait, a chart) and therefore steers which pool of photos is used.</p>
+     *
+     * @param seed  text that picks a stable photo (name, title, genre...)
      * @param glyph one of {@link ArtworkPlaceholder}'s {@code GLYPH_*} marks
      */
     public void setPlaceholder(String seed, int glyph) {
@@ -65,8 +70,46 @@ public class CoverImageView extends ImageView {
         placeholderSeed = hash;
         placeholderText = next;
         placeholderGlyph = glyph;
-        if (getDrawable() == null) invalidate();
+        if (getDrawable() == null) loadPlaceholder();
     }
+
+    /** Explicit photo URL for the placeholder, overriding the seed-derived pick. */
+    private String placeholderUrl;
+
+    /** Points the placeholder at one specific photo (banners, charts, the AI card). */
+    public void setPlaceholderPhoto(String url) {
+        placeholderUrl = url == null ? "" : url.trim();
+        if (getDrawable() == null) loadPlaceholder();
+    }
+
+    /**
+     * Resolves and fetches the fallback photograph.
+     *
+     * <p>Deliberately routed through {@link ImageLoader}: the photo is a normal remote image, so it
+     * gets the same LRU cache as every real cover and costs nothing on the second scroll.</p>
+     */
+    private void loadPlaceholder() {
+        if (placeholderLoading) return;
+        String url = placeholderUrl;
+        if (url == null || url.isEmpty()) {
+            url = Photos.bySeed(placeholderText + "#" + placeholderGlyph, Photos.PLACEHOLDERS);
+        }
+        if (url.isEmpty()) return;
+        placeholderLoading = true;
+        final String expected = url;
+        final String seedAtStart = placeholderText;
+        ImageLoader.loadInto(expected, this, new ImageLoader.Callback() {
+            @Override
+            public void onBitmap(Bitmap bitmap) {
+                placeholderLoading = false;
+                // Ignore a late arrival after the tile was rebound to another item.
+                if (!seedAtStart.equals(placeholderText)) return;
+                if (bitmap != null && getDrawable() == null) setImageBitmap(bitmap);
+            }
+        });
+    }
+
+    private boolean placeholderLoading;
 
     public void setPlaceholder(String seed) {
         setPlaceholder(seed, ArtworkPlaceholder.GLYPH_NOTE);
@@ -142,7 +185,7 @@ public class CoverImageView extends ImageView {
     @Override
     protected void onDraw(Canvas canvas) {
         if (getDrawable() == null) {
-            drawPlaceholder(canvas);
+            drawEmptyState(canvas);
             return;
         }
         canvas.save();
@@ -152,43 +195,31 @@ public class CoverImageView extends ImageView {
     }
 
     /**
-     * The designed fallback: the seed's gradient, a top sheen and the glyph, so a card without
-     * artwork still looks like a cover instead of a hole in the layout.
+     * First frame before any photograph has arrived.
+     *
+     * <p>A flat near-black fill in the card's own colour: it is a loading state visible for a few
+     * hundred milliseconds, and it keeps the grid from flashing white on a dark canvas. The real
+     * fallback photo is fetched by {@link #loadPlaceholder()} and replaces this as soon as it
+     * decodes.</p>
      */
-    private void drawPlaceholder(Canvas canvas) {
+    private void drawEmptyState(Canvas canvas) {
         if (bounds.width() <= 0 || bounds.height() <= 0) return;
-        int base = ArtworkPlaceholder.colorFromText(placeholderText);
         canvas.save();
         canvas.clipPath(clip);
-        backgroundPaint.setShader(new LinearGradient(0, 0, bounds.width(), bounds.height(),
-                new int[]{ArtworkPlaceholder.lighten(base, 0.22f), base,
-                        ArtworkPlaceholder.darken(base, 0.48f)},
-                new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
-        canvas.drawRect(bounds, backgroundPaint);
         backgroundPaint.setShader(null);
-        sheenPaint.setShader(new LinearGradient(0, 0, 0, bounds.height() * 0.62f,
-                new int[]{0x26FFFFFF, 0x00FFFFFF}, null, Shader.TileMode.CLAMP));
-        canvas.drawRect(0, 0, bounds.width(), bounds.height() * 0.62f, sheenPaint);
-        sheenPaint.setShader(null);
-
-        RectF glyphBox = circular
-                ? new RectF(bounds.centerX() - bounds.width() / 2f,
-                bounds.centerY() - bounds.height() / 2f,
-                bounds.centerX() + bounds.width() / 2f,
-                bounds.centerY() + bounds.height() / 2f)
-                : bounds;
-        ArtworkPlaceholder.drawGlyph(canvas, glyphBox, placeholderGlyph,
-                circular ? 0.46f : 0.42f, 0xA6FFFFFF);
+        backgroundPaint.setColor(0xFF23262C);
+        canvas.drawRect(bounds, backgroundPaint);
         if (circular) {
-            // Ring so a portrait badge reads as a deliberate avatar, not a cropped square.
             Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
             ring.setStyle(Paint.Style.STROKE);
             ring.setStrokeWidth(dp(2));
-            ring.setColor(0x33FFFFFF);
+            ring.setColor(0x22FFFFFF);
             float r = Math.min(bounds.width(), bounds.height()) / 2f - dp(1);
             canvas.drawCircle(bounds.centerX(), bounds.centerY(), r, ring);
         }
         canvas.restore();
+        // Kick the download off after the first frame so layout is never blocked by it.
+        if (!placeholderLoading) post(this::loadPlaceholder);
     }
 
     private float dp(float value) {

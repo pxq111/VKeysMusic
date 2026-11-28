@@ -15,6 +15,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.text.InputFilter;
 import android.text.InputType;
+import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -42,7 +43,14 @@ import java.util.concurrent.Executors;
  * is ever hidden behind it.</p>
  */
 public class MainActivity extends Activity {
+    private static final String TAG = "VKeysHome";
     private static final int REQ_NOTIFICATION = 402;
+
+    /** {@code mm:ss} for the resume confirmation. */
+    private static String formatClock(int ms) {
+        int total = Math.max(0, ms) / 1000;
+        return String.format(java.util.Locale.ROOT, "%d:%02d", total / 60, total % 60);
+    }
 
     /** Top tab rail: six content sections. */
     private static final String[] TABS = {
@@ -152,6 +160,73 @@ public class MainActivity extends Activity {
             BiliCookieStore.cookieHeader(this);
         }, "vkeys-warmup").start();
         loadChart();
+    }
+
+    /**
+     * Cold-start resume.
+     *
+     * <p>Runs after the UI exists so the Toast has somewhere to land. The service restores the
+     * saved queue and offset by itself; this only asks it to start playing when nothing is live.
+     * {@code PlaybackService.serviceRunning} is the "warm" flag: when it is set the service is
+     * already attached (an activity recreation, a shortcut), and resuming again would restart the
+     * song the user is listening to.</p>
+     */
+    @Override
+    protected void onPostCreate(Bundle savedInstanceState) {
+        super.onPostCreate(savedInstanceState);
+        // A configuration change is not a cold start: the reminder must not pop on rotation.
+        if (savedInstanceState != null) return;
+        maybeShowSupportReminder();
+        maybeAutoResume();
+    }
+
+    /**
+     * Starts the previous session when nothing is live.
+     *
+     * <p>Split out of {@code onPostCreate} so the weekly reminder can run regardless of whether
+     * there is a queue to resume; the old single method returned early on an empty queue, which
+     * would have silently skipped the reminder on a first-ever launch.</p>
+     */
+    private void maybeAutoResume() {
+        if (PlaybackService.serviceRunning) {
+            Log.i(TAG, "service already running, no auto-resume");
+            return;
+        }
+        java.util.List<Song> saved = Song.decodeList(
+                getSharedPreferences("playback_queue", MODE_PRIVATE)
+                        .getString("queue_json", ""));
+        if (saved.isEmpty()) return;
+        miniTitle.setText("正在续播上次内容…");
+        miniArtist.setText("");
+        PlaybackLauncher.sendAction(this, PlaybackService.ACTION_RESUME_LAST);
+    }
+
+    /**
+     * Weekly "support the developer" reminder.
+     *
+     * <p>Shown at most once every seven days, and only when the user has not opted out in
+     * settings. The timestamp is written when the dialog is <b>dismissed by any means</b>
+     * (button, back, outside tap), so a stray back press cannot make it reappear on the next
+     * launch: that would be worse than no reminder at all.</p>
+     */
+    private void maybeShowSupportReminder() {
+        if (!AboutSupportActivity.isReminderDue(this)) return;
+        if (!getSharedPreferences("support", MODE_PRIVATE)
+                .getBoolean("reminder_enabled", true)) {
+            return;
+        }
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("支持开发者 ❤️")
+                .setMessage("独立开发不易，维护音源和修复 Bug 需要耗费大量精力，"
+                        + "如果可以，欢迎赞赏支持，让这个 App 活得更久一点～")
+                .setPositiveButton("去赞赏", (d, w) ->
+                        startActivity(new Intent(this, AboutSupportActivity.class)))
+                .setNegativeButton("下次一定", null)
+                .create();
+        // One listener for every exit path, so "last shown" records the dismissal rather than
+        // only one particular button.
+        dialog.setOnDismissListener(d -> AboutSupportActivity.markReminderShown(this));
+        dialog.show();
     }
 
     // ---------------------------------------------------------------------------------
@@ -434,9 +509,19 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** A chart card: real artwork when the chart has any, otherwise a fixed gradient + glyph. */
+    /**
+     * A chart card. The chart's own headline photograph is preferred over the first track's album
+     * art: a chart is a curated list, and three boards borrowing one random album cover was what
+     * made the row look unfinished. Falls back to the album art only when no photo is available.
+     */
     private HomeFeedAdapter.Banner chartBanner(String title, String subtitle, List<Song> songs,
                                                int glyph, String seed) {
+        String photo = chartPhoto(seed);
+        if (!photo.isEmpty()) {
+            // The banner's own cover slot carries the photo, so no drawn fallback is needed.
+            return new HomeFeedAdapter.Banner(title, subtitle, photo, songs,
+                    ArtworkPlaceholder.colorFromText(seed), "", "", glyph);
+        }
         String cover = "";
         for (Song song : songs) {
             if (!song.cover.isEmpty()) {
@@ -444,9 +529,23 @@ public class MainActivity extends Activity {
                 break;
             }
         }
-        // The chart name is the seed, so 热歌榜/新歌榜/飙升榜 always get three distinct colours.
         return new HomeFeedAdapter.Banner(title, subtitle, cover, songs,
                 ArtworkPlaceholder.colorFromText(seed), "", "", glyph);
+    }
+
+    /** Headline photograph for a chart board, keyed by the board's name. */
+    private static String chartPhoto(String seed) {
+        if (seed == null) return "";
+        switch (seed) {
+            case "热歌榜":
+                return Photos.CHART_HOT;
+            case "新歌榜":
+                return Photos.CHART_NEW;
+            case "飙升榜":
+                return Photos.CHART_RISE;
+            default:
+                return "";
+        }
     }
 
     /** The 40 newest chart entries, reversed so the freshest sits first. */
@@ -482,12 +581,12 @@ public class MainActivity extends Activity {
         if (cached != null && !cached.songs.isEmpty()) {
             subtitle = "已生成 " + cached.songs.size() + " 首 · "
                     + cached.songs.get(0).title + " 等";
-            meta = "豆包";
+            meta = "AI 助手";
         } else if (!loggedIn) {
-            subtitle = "先在设置里登录一次豆包，之后一键出歌";
+            subtitle = "先在设置里登录一次 AI 助手，之后一键出歌";
             meta = "未登录";
         } else {
-            subtitle = "点一下，豆包按你的口味挑 20 首";
+            subtitle = "点一下，AI 助手按你的口味挑 20 首";
             meta = "已登录";
         }
         return new HomeFeedAdapter.AiCard("AI 专属推荐", subtitle, meta, loggedIn);
@@ -762,6 +861,27 @@ public class MainActivity extends Activity {
         inputLp.topMargin = dp(14);
         box.addView(nameInput, inputLp);
 
+        // Pull-in entry for the account's own QQ Music playlists. This sits right next to
+        // "新建" because that is where the user looks when they want a playlist to appear here:
+        // creating an empty one by hand and importing an existing one are the same intent.
+        TextView importButton = new TextView(this);
+        importButton.setText("从 QQ 音乐导入歌单 ›");
+        importButton.setTextSize(13);
+        importButton.setTextColor(getColor(R.color.accent));
+        importButton.setPadding(0, dp(16), 0, dp(4));
+        importButton.setClickable(true);
+        importButton.setFocusable(true);
+        LinearLayout.LayoutParams importLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        box.addView(importButton, importLp);
+
+        TextView importHint = new TextView(this);
+        importHint.setText("登录 QQ 音乐后，可直接把自己账号里建的、收藏的歌单整份拉进本地。");
+        importHint.setTextColor(getColor(R.color.text_muted));
+        importHint.setTextSize(11);
+        importHint.setLineSpacing(dp(2), 1f);
+        box.addView(importHint);
+
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("新建歌单")
                 .setView(box)
@@ -769,6 +889,11 @@ public class MainActivity extends Activity {
                 .setPositiveButton("创建", null)
                 .create();
         dialog.setOnShowListener(d -> {
+            // Wired here (not before show) so dismissing the dialog from the button is safe.
+            importButton.setOnClickListener(v -> {
+                dialog.dismiss();
+                showQqPlaylists();
+            });
             dialog.getButton(AlertDialog.BUTTON_POSITIVE)
                     .setTextColor(getColor(R.color.text_primary));
             dialog.getButton(AlertDialog.BUTTON_NEGATIVE)
@@ -1043,6 +1168,13 @@ public class MainActivity extends Activity {
     }
 
     private void updatePlaybackUi(Intent state) {
+        // A resumed session reports its offset exactly once; confirm it to the user then.
+        int resumedFrom = state.getIntExtra(PlaybackService.EXTRA_RESUMED_FROM_MS, 0);
+        if (resumedFrom > 0) {
+            android.widget.Toast.makeText(this, "已为您续播上次内容（"
+                            + formatClock(resumedFrom) + "）",
+                    android.widget.Toast.LENGTH_SHORT).show();
+        }
         String title = state.getStringExtra(PlaybackService.EXTRA_TITLE);
         if (title != null && !title.trim().isEmpty()) {
             hasSong = true;

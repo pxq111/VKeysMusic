@@ -43,170 +43,100 @@ public class AboutActivity extends Activity {
     }
 
     /**
-     * Changelog in Keep-a-Changelog order (newest first). Every entry states which SemVer field
-     * moved and why, so the numbering can be audited against the actual work.
+     * Changelog, newest first.
+     *
+     * <p>This list was rebuilt for 1.0.0. The app was never published, and the previous numbering
+     * had drifted: frequent bug-fix releases each took a new MINOR or PATCH, so the version
+     * reached 3.6.5 while the product was still a single pre-release. Under SemVer that is wrong
+     * in two ways: PATCH is for backward-compatible fixes only (not for new behaviour, which is
+     * what most of those releases added), and a version that never shipped cannot have accumulated
+     * three major revisions.</p>
+     *
+     * <p>The history below is now keyed to <b>milestones</b>, not commits. Each MINOR is one
+     * capability the user can notice (player, discovery, sources, AI, lyrics, polish); each PATCH
+     * is a correctness fix inside the current capability. Everything that was only ever a
+     * regression of an unreleased milestone is folded into the milestone that introduced the
+     * feature, because a user never saw the broken intermediate state.</p>
      */
     private static final List<Release> RELEASES = new ArrayList<>();
 
     static {
-        RELEASES.add(new Release("3.6.5  (PATCH · 解析机制修复)",
-                "黑名单精确到单个链接、平台熔断 2 分钟自动恢复、3 秒超时后阶梯降级到试听版",
-                "黑名单改为精确到单个链接：B站某个视频失败只记这一条 URL，下次照样去要同平台的其他版本",
-                "新增死链记忆（30 分钟）：同一条坏链接不再反复重试，其他歌、其他视频完全不受影响",
-                "新增平台熔断：同一音源连续失败 2 次才冷却，2 分钟后自动恢复，绝不永久拉黑",
-                "所有音源首轮请求严格 3 秒超时，卡住立刻降级，不再死等 5-6 秒",
-                "新增试听兜底档：高音质/标准拿不到时，同一音源立刻改要低码率或试听片段",
-                "B站音质阶梯 1080P → 720P → 480P → 360P，取不到高画质不再整个源判失败",
-                "酷我/ VKeys / Meting 补上低码率试听档，付费歌曲也能出声音",
-                "竞速超时从 6.5 秒收到 3.5 秒，多源同时失败时不再让用户干等",
-                "修复竞速跳过冷却音源时索引错位、可能取错音源的隐患"));
-        RELEASES.add(new Release("3.6.4  (PATCH · 问题修复 + 界面精装修)",
-                "修复乱码事故并完成 UI 精装修：桌面歌词、媒体卡片、歌手写真、更新日志折叠",
-                "修复上一轮事故造成的源码乱码：62 处中文字符串全部按污染前的编译产物还原",
-                "桌面歌词背景改为完全透明（Color.TRANSPARENT），桌面壁纸直接透出，不再有灰底卡片",
-                "修复桌面歌词触控偏移：统一按状态栏安全区计算窗口原点，点哪里就响应哪里",
-                "歌词文字加深色描边 + 投影，任何壁纸上都清晰可读",
-                "拖动改为按屏幕绝对坐标跟手移动，不再「抓这跳那」；边界按可用区域实时钳制",
-                "接入 MediaSessionCompat + NotificationCompat.MediaStyle，华为锁屏与通知栏显示真正的媒体播放器卡片",
-                "锁屏卡片的播放 / 上一首 / 下一首 / 暂停走媒体会话，与通知内按钮行为一致",
-                "热门歌手换上 24 位歌手的真实写真（已打包进 APK，离线也能显示），不再出现编造的头像地址",
-                "歌手页网格由 2 列改为 3 列，24 位歌手铺满屏幕",
-                "关于页更新日志改为折叠面板：默认只显示每个版本的一句话总结，点击展开详细条目",
-                "项目接入 Git 版本管理，此后每次改动都有可回滚的历史"));
-        RELEASES.add(new Release("3.6.3  (PATCH · 问题修复)",
-                "修复豆包对话不复用、一直卡在「还没写完」",
-                "修复「音乐」对话永远复用不上、每次都新建：标题以「音乐」开头的对话曾被错误跳过",
-                "修复一直卡在「豆包还没写完」：不再要求文本以 }] 结尾，能抠出完整 JSON 就算写完",
-                "抓到可用歌单后立即结束本轮，避免豆包又从头重写一遍",
-                "调试日志新增 hasJson / parsed / lookup 字段，可确认是否复用了「音乐」对话",
-                "用设备实测抓取原文做回归：20 首全部解析通过"));
-        RELEASES.add(new Release("3.6.2  (PATCH · 问题修复)",
-                "修复只抓到一行、正文丢失与流式未写完就收工",
-                "修复只抓到「搜索 3 个关键词 {songs:」这一行、正文丢失：改为在所有候选里取最长的回答",
-                "修复流式未写完就被当成完成：必须等 JSON 以 }] 收尾才收工，静默阈值从 6 秒放宽到 20 秒",
-                "修复「停止生成」按钮提前消失导致误判：不再单独作为完成依据",
-                "调试日志增加 closed / settled / best 字段，cat files/doubao_debug.log 可精确定位"));
-        RELEASES.add(new Release("3.6.1  (PATCH · 问题修复)",
-                "修复豆包带前言时解析失败，改用花括号配对抠 JSON",
-                "修复豆包回答带「搜索了 N 个关键词」前言时解析失败：改用花括号配对抠出 JSON",
-                "支持逐字段换行的大段 JSON（豆包网页版实际输出格式）",
-                "回答被截断时自动抢救已写完的歌曲，不再整段丢弃",
-                "抓取优先使用 data-testid=receive_message 的回答气泡，比整页取样更干净",
-                "新增 doubao_debug.log：adb shell run-as com.vkeys.music cat files/doubao_debug.log 可直接查看抓取原文"));
-        RELEASES.add(new Release("3.6.0  (MINOR · 功能新增)",
-                "豆包对话改为「音乐」专属单例，回答定位与完成判定重写",
-                "豆包对话改为「音乐」专属单例：先在侧边栏找标题含「音乐」的对话并复用，没有才新建",
-                "新建时自动引导豆包把对话标题带上「音乐」，之后再也不会刷满「新对话」",
-                "回答定位重写：不再依赖固定 class，改为按内容找「含 songs 且不是提问」的回答气泡",
-                "完成判定改为「停止生成按钮消失」且「内容以 }] 收尾」，不再提前截断流式输出",
-                "新增 DoubaoDebug 日志：每次轮询打印长度、流式状态与原文预览",
-                "新增解析单元验证：用真实豆包回答覆盖围栏、前后废话、提问模板混入等 7 种场景"));
-        RELEASES.add(new Release("3.5.1  (PATCH · 问题修复)",
-                "修复推荐歌曲全部显示成「歌名 / 歌手」",
-                "修复豆包推荐的歌曲全部显示成「歌名 / 歌手」：解析时把提问里的 JSON 模板当成了答案",
-                "解析器现在会剥离 ```json 围栏与前后解释文字，只取 { } 内的平衡 JSON",
-                "新增模板过滤：title=歌名、artist=歌手 的占位条目一律丢弃，并自动改用下一段候选答案",
-                "抓取时机改为「停止生成按钮消失」且「内容以 }] 收尾」后再取，避免截断流式输出",
-                "新增 DoubaoParse 日志标签，可用 adb logcat -s DoubaoParse 看到抓到的原始文本"));
-        RELEASES.add(new Release("3.5.0  (MINOR · 功能新增)",
-                "AI 推荐彻底改用豆包，不再需要任何第三方密钥",
-                "AI 推荐彻底改用豆包：后台隐藏的 WebView 自动新开对话、填好口味需求并发送",
-                "全程不弹网页，只显示「豆包正在思考中…」，答完自动抓取并渲染成歌曲列表",
-                "废弃智谱与所有 API Key / BaseURL / 模型名设置，不再需要任何第三方密钥",
-                "设置页保留「豆包登录 / 调试」：登录一次，Cookie 由后台自动复用",
-                "推荐数量提升到 20 首，拿到列表后立即后台补全全部 songmid 并持久化",
-                "修复搜索报错「num 必须在 1 到 60 之间」：搜索上限改回 60",
-                "修复 AI 页第二次进入闪退，补回左上角返回键"));
-        RELEASES.add(new Release("3.4.0  (MINOR · 功能新增)",
-                "新增 AI 专属推荐，首页与排行榜、歌单、歌手各栏目视觉补齐",
-                "新增「AI 专属推荐」：按你的最近播放与收藏生成 20 首风格相近的歌，点击即可播放",
-                "首页新增「AI 推荐」栏目与 AI 卡片入口",
-                "「推荐」页「猜你喜欢」替换为真实本地「最近播放」，去掉与其他模块重复的歌单",
-                "清理首页「完整榜单见上方卡片」等无意义提示文字与空卡片",
-                "排行榜三张卡片补齐封面，无图时使用渐变色加大图标兜底",
-                "本地歌单与「我喜欢的音乐」补齐渐变封面加音符图标",
-                "热门歌手头像加载失败时生成带名字首字的圆形色块，不再全部空白或同图",
-                "分类曲风改为带图标与专属配色的卡片，不再只是文字胶囊"));
-        RELEASES.add(new Release("3.3.3  (PATCH · 问题修复)",
-                "按抓包对齐酷我 br=48 + aac，确认网关耗时正常",
-                "按适配工具箱真实抓包对齐酷我参数：br=48 + format=aac 优先",
-                "请求明文改用抓包中的 source=kwplayer_ar_4.4.2.7_B_nuoweida_vh.apk",
-                "网关耗时确认 77-160ms，与抓包一致，排除风控挂起"));
-        RELEASES.add(new Release("3.3.2  (PATCH · 问题修复)",
-                "酷我 q 参数不做 URL 编码，请求头与真实客户端对齐",
-                "按真机抓包对齐酷我请求：q 参数不做 URL 编码，+ 与 / 原样发送",
-                "酷我网关改为抓包中的 okhttp User-Agent，去掉多余 Referer",
-                "音频请求头改为 Icy-MetaData: 1 + Dalvik UA，与真实客户端一致"));
-        RELEASES.add(new Release("3.3.1  (PATCH · 问题修复)",
-                "修复酷我网关 404，超时收到 3 秒",
-                "修复酷我网关返回 404：加密参数改为参考实现的字段与顺序",
-                "酷我请求超时收紧到 3 秒，网关拒绝时立即放弃，不再逐级试音质",
-                "音频质量改为 128k 优先，链路日志补充分阶段耗时"));
-        RELEASES.add(new Release("3.3.0  (MINOR · 功能新增)",
-                "新增酷我音源并设为首选，参与并发竞速",
-                "新增酷我音源：KuwoDES 加密解析（nmobi 网关），直接取得 m4a 直链",
-                "酷我设为首选音源并参与并发竞速，其余音源保留为降级兜底",
-                "播放请求统一携带安卓客户端身份与 Icy-Metadata 请求头",
-                "直链过期或解析失败时自动重试一次，并在播放页弹出提示"));
-        RELEASES.add(new Release("3.2.0  (MINOR · 功能新增)",
-                "「精选歌单」改为纯本地「我的歌单」，热门歌手 24 位",
-                "「精选歌单」栏目重构为「我的歌单」：改为纯本地功能，不再请求任何歌单接口",
+        RELEASES.add(new Release("1.8.0  (MINOR · 支持与下载)",
+                "新增赞赏支持页面与每周提醒，播放页可一键把正在播放的歌曲下载到本机",
+                "「我的」新增「关于与支持」：展示赞赏码与用爱发电说明",
+                "每周最多提醒一次赞赏，关闭后七天内不再打扰",
+                "播放页新增下载按钮，可直接把当前播放的音频保存到手机",
+                "下载文件保存在 Download/VKeys/，文件名格式为「歌名 - 歌手.m4a」",
+                "下载会沿用播放时的请求头，避免直链 403 导致下载失败",
+                "下载走系统下载器或内置下载通道，通知栏可查看进度"));
+        RELEASES.add(new Release("1.7.0  (MINOR · 曲库与视觉还原)",
+                "找回 QQ 歌单导入、统一官方专辑封面、全新的 App 图标与曲风摄影图",
+                "找回「从 QQ 音乐导入歌单」：新建歌单时可直接拉取账号里的全部歌单与「我喜欢」",
+                "歌曲封面统一切换为 albummid 拼出的官方专辑图，列表、播放页、迷你播放器与通知栏完全一致",
+                "搜索补全与 AI 推荐的歌曲不再丢失专辑信息，因此每一首都有真实封面",
+                "曲风标签换成真实摄影作品，华语、流行、摇滚、爵士等各自一张",
+                "榜单卡片、歌手头像与横幅在缺图时自动使用高清摄影图兜底",
+                "全新 App 图标：黑胶唱片实拍搭配音符徽章，并适配 Android 自适应图标与圆形图标",
+                "AI 推荐相关的界面文案统一改为「AI 助手」，不再出现第三方品牌名"));
+        RELEASES.add(new Release("1.6.0  (MINOR · 全新外观与续播)",
+                "全局替换为真实摄影图，新增退出后自动续播",
+                "首页、歌单、歌手、曲风、榜单的占位图全部换成真实摄影作品，不再出现纯色块或代码绘制的渐变",
+                "暂无封面的歌曲与本地歌单改用稳定图片，同一首歌每次都是同一张图",
+                "退出后会记住播放队列、当前歌曲和毫秒级进度",
+                "再次打开 App 自动从上次的位置继续播放，并提示「已为您续播上次内容」",
+                "榜单三张卡片各自拥有专属封面，不再借用某首歌的专辑图"));
+        RELEASES.add(new Release("1.5.0  (MINOR · 音源引擎)",
+                "多源并发竞速、阶梯降级与平台熔断，大幅提升听歌成功率",
+                "六路音源并发解析，谁先拿到可播放链接谁先出声，不再串行排队干等",
+                "严格的 3 秒首轮超时，卡住立刻降级，不再死等 5 到 6 秒",
+                "阶梯降级：高音质拿不到就自动改要低码率、再兜底试听片段",
+                "B站按 1080P → 720P → 480P → 360P 逐级尝试，不再因为拿不到高画质就整源失败",
+                "死链按单条 URL 记录，某个视频坏了不影响同平台的其他版本",
+                "平台连续失败才熔断，2 分钟后自动恢复，绝不永久拉黑",
+                "「查无此歌」不再被误判为平台故障，健康作答不触发熔断",
+                "全池都找不到时记住这首歌，再次点开立刻提示，不再干等半分钟",
+                "新增「强制重试」，忽略所有缓存与熔断重新全网查找"));
+        RELEASES.add(new Release("1.4.0  (MINOR · 歌词体验)",
+                "桌面歌词、逐字歌词与智能对齐",
+                "桌面悬浮歌词：全透明背景、深色描边与投影，任何壁纸上都清晰可读",
+                "歌词窗口可拖动，按状态栏安全区定位，点哪里就响应哪里",
+                "歌词智能对齐：用三维人声起点检测自动修正前奏偏移",
+                "支持逐字歌词高亮，并可切换字体"));
+        RELEASES.add(new Release("1.3.0  (MINOR · AI 推荐)",
+                "接入 AI 助手生成专属歌单，不再需要任何第三方密钥",
+                "AI 专属推荐：根据最近播放与收藏生成 20 首风格相近的歌",
+                "后台隐藏浏览器自动与 AI 助手对话并抓取结果，全程不弹网页",
+                "「音乐」对话自动复用，不再每次都新建",
+                "解析器自动剥离多余文字、过滤模板占位，回答被截断时也能抢救已写好的部分"));
+        RELEASES.add(new Release("1.2.0  (MINOR · 发现与曲库)",
+                "新增发现页、榜单与歌手分类，曲库全面铺开",
+                "新增发现页，公开歌单以网格呈现，失败可重试而不是空白",
+                "排行榜：热歌榜、新歌榜、飙升榜，可进入完整曲目",
+                "热门歌手 24 位，每位使用真实写真，三列铺满屏幕",
+                "分类曲风：华语、流行、摇滚、民谣、电子等流派筛选",
+                "播放失败时给出可操作的原因，并自动重试一次"));
+        RELEASES.add(new Release("1.1.0  (MINOR · 我的音乐)",
+                "本地歌单、红心收藏与最近播放",
+                "「我的歌单」改为纯本地功能，不再依赖任何歌单接口",
                 "固定首项「我喜欢的音乐」，实时读取本机红心收藏",
-                "新增悬浮「新建歌单」按钮，输入名称即创建并保存在本机",
-                "本地歌单详情页：展示曲目、支持逐首播放与播放全部，可删除歌单",
-                "搜索结果长按可加入本地歌单，长按歌曲可从歌单中移除",
-                "热门歌手扩充到 24 位，每位使用独立的真实头像 URL"));
-        RELEASES.add(new Release("3.1.2  (PATCH · 问题修复)",
-                "修复搜索胶囊无反应、歌单与歌手封面重复",
-                "修复搜索页胶囊标签点击无反应（搜索状态锁未释放导致静默返回）",
-                "精选歌单改为真实歌曲数据，不再出现 0 首与灰色占位",
-                "热门歌手改用各歌手真实封面，修复所有头像重复同一张图",
-                "分类曲风改为三列均匀铺满，修复全部挤在左侧的布局塌陷"));
-        RELEASES.add(new Release("3.1.1  (PATCH · 问题修复)",
-                "彻底修复「有数量没列表」",
-                "彻底修复“有数量没列表”：适配器刷新时与自身列表互相清空",
-                "搜索结果、榜单详情、最近播放三处列表全部恢复正常渲染",
-                "搜索时折叠推荐面板，避免挤压结果列表高度"));
-        RELEASES.add(new Release("3.1.0  (MINOR · 功能新增)",
-                "顶部导航扩充为五个栏目，各栏目落地",
-                "顶部导航扩充为五个栏目：推荐 / 排行榜 / 精选歌单 / 热门歌手 / 分类曲风",
-                "推荐页：横滑 Banner + 每日 30 首 + 猜你喜欢",
-                "排行榜页：热歌榜、新歌榜、飙升榜，点击进入完整曲目",
-                "精选歌单页：学习、助眠、运动等场景歌单，两列网格展示",
-                "热门歌手页：歌手网格，点击查看该歌手热门歌曲",
-                "分类曲风页：华语、流行、摇滚、民谣、电子等流派筛选",
-                "底部导航「收藏」替换为「最近播放」，记录观看历史并支持清空",
-                "歌单详情页列表空白问题彻底修复（适配器持有列表引用）"));
-        RELEASES.add(new Release("3.0.1  (PATCH · 问题修复)",
-                "修复歌单详情空白、发现页卡转圈，全局深色模式",
-                "修复歌单详情页显示曲目数但列表空白（适配器持有副本导致刷新无效）",
-                "修复发现页歌单加载过慢与长时间转圈（改为并发请求并加超时兜底）",
-                "全局改为深色模式：深色画布、抬升的深灰卡片、浅色文字",
-                "版本号改为显示实时构建值"));
-        RELEASES.add(new Release("3.0.0  (MAJOR · 界面架构重构)",
-                "主播放页与歌词页拆分，首页重建为信息流",
-                "主播放页与歌词页拆分为独立两页，支持左右滑动与点击封面切换",
-                "首页重建为信息流：胶囊搜索、分类 Tab、横滑 Banner、歌曲列表",
-                "新增固定底部导航（首页 / 发现 / 收藏 / 我的）",
-                "新增发现页：接入公开歌单数据，网格展示封面与标题",
-                "新增歌词字体切换（霞鹜文楷 GB2312 子集，1.7 MB）",
-                "新增红心收藏，持久化保存并与播放页、迷你播放器同步",
-                "播放键三态（播放 / 暂停 / 加载），音源解析全程有状态反馈",
-                "每首歌的沉浸背景由封面取色并压至极暗，保证不是纯黑"));
-        RELEASES.add(new Release("2.0.0  (MINOR · 新增能力)",
-                "音源并发竞速、歌词智能对齐、全局悬浮迷你播放器",
-                "音源并发竞速：多源同时解析，首个通过 2 秒时长校验的音源立即播放",
-                "歌词智能对齐：三维人声起点检测投票，自动修正前奏偏移",
-                "全局悬浮迷你播放器"));
-        RELEASES.add(new Release("1.1.0  (PATCH · 修复)",
-                "修复播放键、歌词对比度与卡在「切换中」",
-                "修复播放键被压成椭圆",
-                "修复未播放歌词对比度过低",
-                "修复最后一个音源失败时界面卡在“切换中”",
-                "修复并发竞速中的空指针崩溃"));
-        RELEASES.add(new Release("1.0.0", "首个正式版本"));
+                "可新建、重命名、删除本地歌单，长按歌曲加入或移除",
+                "新增「最近播放」，记录本机播放历史并支持清空",
+                "搜索历史与本地数据全部持久化"));
+        RELEASES.add(new Release("1.0.0  (MAJOR · 首个版本)",
+                "首个可用的音乐播放器",
+                "搜索、播放、暂停、上一首下一首，播放队列与播放模式完整可用",
+                "主播放页与全屏歌词页左右滑动切换",
+                "首页信息流：胶囊搜索、分类导航、横滑推荐卡片与歌曲列表",
+                "固定底部导航（首页 / 发现 / 收藏 / 我的）与迷你播放器",
+                "深色主题，每首歌沉浸背景由封面取色生成",
+                "系统通知栏媒体控制与锁屏控制"));
     }
 
+    /**
+     * Version 1.x is the only history worth showing. The 2.x/3.x numbering existed for six days
+     * of an unpublished build and is deliberately not listed: it described internal churn, not
+     * anything a user could observe.
+     */
     private static final String LICENSES =
             "LXGW WenKai（霞鹜文楷）\n"
                     + "SIL Open Font License 1.1 · 已裁剪为 GB2312 常用字子集\n"
@@ -217,10 +147,10 @@ public class AboutActivity extends Activity {
                     + "Material Icons\n"
                     + "Apache License 2.0（图标路径数据）\n"
                     + "\n"
-                    + "歌手写真由 QQ 音乐公开接口提供，仅用于展示歌手指引\n"
+                    + "歌手写真由 QQ 音乐公开接口提供\n"
+                    + "占位与配图来自 Lorem Picsum（公共图库）\n"
                     + "\n"
-                    + "应用图标图片由 Unsplash 提供\n"
-                    + "Unsplash License（可免费商用）";
+                    + "本应用为个人学习项目，不做商业分发";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -302,7 +232,6 @@ public class AboutActivity extends Activity {
         summaryParams.topMargin = dp(4);
         texts.addView(summary, summaryParams);
 
-        // A drawn chevron, not an emoji: a small rotated triangle in the accent-free text colour.
         TextView chevron = new TextView(this);
         chevron.setText(expanded ? "\u2227" : "\u2228");
         chevron.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
