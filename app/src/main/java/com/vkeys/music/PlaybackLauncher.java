@@ -44,6 +44,7 @@ public final class PlaybackLauncher {
                 .putExtra(PlaybackService.EXTRA_TITLE, song.title)
                 .putExtra(PlaybackService.EXTRA_ARTIST, song.artist)
                 .putExtra(PlaybackService.EXTRA_ALBUM, song.album)
+                .putExtra(PlaybackService.EXTRA_ALBUM_MID, song.albumMid)
                 .putExtra(PlaybackService.EXTRA_COVER, song.cover)
                 .putExtra(PlaybackService.EXTRA_PAY, song.pay)
                 .putExtra(PlaybackService.EXTRA_DURATION_SEC, song.durationSec)

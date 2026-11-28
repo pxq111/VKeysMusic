@@ -59,9 +59,13 @@ public class Song {
      * the mini player and the notification agree on one picture per song.</p>
      */
     static String canonicalCover(String albumMid, String provided) {
+        String fallback = provided == null ? "" : provided.trim();
+        // A downloaded song's artwork is the sidecar JPEG beside it: a local URI, not a CDN URL.
+        // It must survive this normalisation, otherwise every local file falls back to a
+        // placeholder even though its real cover is sitting on disk.
+        if (fallback.startsWith("file://") || fallback.startsWith("content://")) return fallback;
         String mid = albumMid == null ? "" : albumMid.trim();
         if (!mid.isEmpty()) return QQ_ART_300 + mid + ".jpg";
-        String fallback = provided == null ? "" : provided.trim();
         if (fallback.isEmpty() || !fallback.startsWith("http")) return "";
         return fallback;
     }
@@ -82,11 +86,48 @@ public class Song {
      * to search for and nothing to resolve, the bytes are already on disk.
      */
     public boolean isLocalFile() {
-        return mid.startsWith(LOCAL_MID_PREFIX);
+        return mid.startsWith(LOCAL_MID_PREFIX)
+                || id.startsWith("file://") || id.startsWith("content://")
+                || id.startsWith("/");
     }
 
     /** {@code mid} of a local file; the URI the player must open lives in {@link #id}. */
     static final String LOCAL_MID_PREFIX = "local:";
+
+    /**
+     * The path or URI the player opens for a local file.
+     *
+     * <p>MediaPlayer accepts a plain absolute path as-is, which is the fastest source type it has:
+     * no proxy, no headers, no HTTP. A {@code content://} URI (Android 10+ Downloads rows) goes
+     * through the same call because {@code setDataSource(Context, Uri)} handles it.</p>
+     */
+    public String localPath() {
+        String raw = id;
+        if (mid.startsWith(LOCAL_MID_PREFIX)) raw = mid.substring(LOCAL_MID_PREFIX.length());
+        if (raw.startsWith("file://")) return raw.substring("file://".length());
+        return raw;
+    }
+
+    /**
+     * Absolute file path of a local source URL, or {@code null} when it is not a plain file.
+     *
+     * <p>Only a real path can go through {@code MediaPlayer.setDataSource(String)}; a
+     * {@code content://} URI (an Android 10+ Downloads row) must stay a URI, so it returns null and
+     * the caller keeps using the Uri overload.</p>
+     */
+    static String localPathOf(String url) {
+        if (url == null || url.isEmpty()) return null;
+        if (url.startsWith("content://")) return null;
+        if (url.startsWith("http://") || url.startsWith("https://")) return null;
+        if (url.startsWith("file://")) {
+            try {
+                return new java.net.URL(url).getPath();
+            } catch (Exception e) {
+                return url.substring("file://".length());
+            }
+        }
+        return url.startsWith("/") ? url : null;
+    }
 
     /**
      * Builds the playable identity of a file on disk.
@@ -94,9 +135,29 @@ public class Song {
      * @param uri    {@code file://} or {@code content://}
      */
     static Song fromLocalFile(String uri, String title, String artist, int durationSec) {
+        return fromLocalFile(uri, title, artist, durationSec, "");
+    }
+
+    /**
+     * Builds a local song together with the sidecar cover the downloader saved beside it.
+     *
+     * @param coverUri the {@code 歌名 - 歌手.jpg} sitting next to the audio, or ""
+     */
+    static Song fromLocalFile(String uri, String title, String artist, int durationSec,
+                              String coverUri) {
         // The URI goes in `id` because that is the field the service passes to MediaPlayer once it
-        // recognises a local song; `mid` only carries the marker.
-        return new Song(uri, LOCAL_MID_PREFIX + uri, title, artist, "", "", "", durationSec);
+        // recognises a local song; `mid` only carries the marker. The cover is kept as-is: it is a
+        // local file URI, not a catalogue image.
+        return new Song(uri, LOCAL_MID_PREFIX + uri, title, artist, "", "",
+                coverUri == null ? "" : coverUri, "", durationSec);
+    }
+
+    /**
+     * Overrides the artwork. Used for a local file whose sidecar cover was found after the object
+     * was built, and for the player page which shows artwork even when the source had none.
+     */
+    Song withCover(String newCover) {
+        return new Song(id, mid, title, artist, album, albumMid, newCover, pay, durationSec);
     }
 
     public boolean hasMid() {

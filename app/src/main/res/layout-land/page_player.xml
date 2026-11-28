@@ -1,0 +1,354 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Player page, landscape: a real two-column layout.
+
+  Portrait stacks artwork / metadata / lyrics / transport in one column, which is fine when the
+  screen is tall. In landscape that stack had no vertical room left, so the seek bar ended up
+  drawn across the artwork and the transport buttons drifted to the screen edges.
+
+  This variant splits the width instead:
+
+        ┌─────────────────┬──────────────────────────────┐
+        │  封面            │  歌词（占满上半个区域）        │
+        │  居中            │                              │
+        │                 │────────────────────────────  │
+        │  歌名            │  [====== 进度条 620dp 上限 ======] │
+        │  歌手            │  [ 上一首 | 播放 | 下一首 ]     │
+        └─────────────────┴──────────────────────────────┘
+           40%                        60%
+
+  Every view id matches the portrait file, because PlayerActivity binds them all by id. The
+  difference is only geometry: the transport is parented to the right column instead of the whole
+  screen, and the seek bar is capped so it can never reach into the artwork.
+-->
+<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@android:color/transparent">
+
+    <!-- ── Left column: artwork + metadata ────────────────────────────────── -->
+
+    <ImageButton
+        android:id="@+id/backButton"
+        android:layout_width="44dp"
+        android:layout_height="44dp"
+        android:layout_marginLeft="8dp"
+        android:layout_marginTop="8dp"
+        android:background="?android:attr/selectableItemBackgroundBorderless"
+        android:contentDescription="返回"
+        android:padding="10dp"
+        android:src="@drawable/ic_arrow_back"
+        android:tint="#F2FFFFFF"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
+
+    <ImageButton
+        android:id="@+id/reportButton"
+        android:layout_width="1dp"
+        android:layout_height="1dp"
+        android:alpha="0"
+        android:clickable="false"
+        android:focusable="false"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
+
+    <com.vkeys.music.CoverImageView
+        android:id="@+id/playerCover"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:layout_marginLeft="20dp"
+        android:layout_marginTop="56dp"
+        android:layout_marginRight="20dp"
+        android:contentDescription="专辑封面"
+        android:elevation="8dp"
+        app:layout_constraintDimensionRatio="W,1:1"
+        app:layout_constraintEnd_toStartOf="@id/rightColumn"
+        app:layout_constraintHeight_max="380dp"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintWidth_max="380dp"
+        app:layout_constraintWidth_percent="0.9" />
+
+    <TextView
+        android:id="@+id/playerTitle"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginLeft="20dp"
+        android:layout_marginTop="14dp"
+        android:layout_marginRight="20dp"
+        android:ellipsize="end"
+        android:fontFamily="sans-serif-medium"
+        android:maxLines="1"
+        android:text="还没有播放歌曲"
+        android:textColor="#F5FFFFFF"
+        android:textSize="18sp"
+        android:textStyle="bold"
+        app:layout_constraintEnd_toStartOf="@id/rightColumn"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/playerCover" />
+
+    <TextView
+        android:id="@+id/playerArtist"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginLeft="20dp"
+        android:layout_marginTop="4dp"
+        android:layout_marginRight="20dp"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:text="搜索一首歌开始"
+        android:textColor="#B3FFFFFF"
+        android:textSize="12sp"
+        app:layout_constraintEnd_toStartOf="@id/rightColumn"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/playerTitle" />
+
+    <TextView
+        android:id="@+id/sourceStatus"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginLeft="20dp"
+        android:layout_marginTop="4dp"
+        android:layout_marginRight="20dp"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:text=""
+        android:textColor="#99FFFFFF"
+        android:textSize="10sp"
+        android:visibility="gone"
+        app:layout_constraintEnd_toStartOf="@id/rightColumn"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/playerArtist" />
+
+    <!-- ── Right column: lyrics above, transport below ─────────────────────── -->
+
+    <androidx.constraintlayout.widget.ConstraintLayout
+        android:id="@+id/rightColumn"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:layout_marginLeft="8dp"
+        android:layout_marginTop="8dp"
+        android:layout_marginRight="8dp"
+        android:layout_marginBottom="8dp"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toEndOf="@id/playerCover"
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintWidth_percent="0.58">
+
+        <!-- Top bar of the right column: the icons that used to crowd the title row. -->
+        <ImageButton
+            android:id="@+id/downloadButton"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="下载"
+            android:padding="9dp"
+            android:src="@drawable/ic_download"
+            android:tint="#F2FFFFFF"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="parent" />
+
+        <ImageButton
+            android:id="@+id/favoriteButton"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_marginLeft="4dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="收藏"
+            android:padding="9dp"
+            android:src="@drawable/ic_heart_outline"
+            android:tint="#F2FFFFFF"
+            app:layout_constraintStart_toEndOf="@id/downloadButton"
+            app:layout_constraintTop_toTopOf="parent" />
+
+        <ImageButton
+            android:id="@+id/overlayButton"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_marginLeft="4dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="桌面歌词"
+            android:padding="9dp"
+            android:src="@drawable/ic_lyrics_desktop"
+            android:tint="#F2FFFFFF"
+            app:layout_constraintStart_toEndOf="@id/favoriteButton"
+            app:layout_constraintTop_toTopOf="parent" />
+
+        <ImageButton
+            android:id="@+id/moreButton"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_marginLeft="4dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="更多"
+            android:padding="9dp"
+            android:src="@drawable/ic_more_vert"
+            android:tint="#F2FFFFFF"
+            app:layout_constraintStart_toEndOf="@id/overlayButton"
+            app:layout_constraintTop_toTopOf="parent" />
+
+        <!-- Lyrics fill the space between the top bar and the transport block. -->
+        <com.vkeys.music.LyricsView
+            android:id="@+id/inlineLyrics"
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:layout_marginLeft="8dp"
+            android:layout_marginRight="16dp"
+            app:layout_constraintBottom_toTopOf="@id/lyricsMismatchBanner"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/moreButton" />
+
+        <TextView
+            android:id="@+id/lyricsMismatchBanner"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="6dp"
+            android:background="@drawable/bg_chip_dark"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:paddingLeft="12dp"
+            android:paddingTop="5dp"
+            android:paddingRight="12dp"
+            android:paddingBottom="5dp"
+            android:text="音源时长与歌词不匹配，仅供预览"
+            android:textColor="@color/accent"
+            android:textSize="10sp"
+            android:visibility="gone"
+            app:layout_constraintBottom_toTopOf="@id/playerSeek"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent" />
+
+        <!--
+          The seek bar is capped at 620dp and centred inside the right column. Without the cap it
+          stretched across the whole screen, which is exactly what drew it over the artwork.
+        -->
+        <SeekBar
+            android:id="@+id/playerSeek"
+            android:layout_width="0dp"
+            android:layout_height="20dp"
+            android:layout_marginBottom="2dp"
+            android:max="100"
+            android:maxHeight="2dp"
+            android:minHeight="2dp"
+            android:progress="0"
+            android:progressBackgroundTint="#3DFFFFFF"
+            android:progressTint="@color/accent"
+            android:splitTrack="false"
+            android:thumb="@drawable/seek_thumb"
+            android:thumbOffset="0dp"
+            app:layout_constraintBottom_toTopOf="@id/timeRow"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintWidth_max="620dp" />
+
+        <LinearLayout
+            android:id="@+id/timeRow"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="6dp"
+            android:orientation="horizontal"
+            app:layout_constraintBottom_toTopOf="@id/playerControls"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent">
+
+            <TextView
+                android:id="@+id/playerCurrentTime"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:fontFamily="monospace"
+                android:text="00:00"
+                android:textColor="#99FFFFFF"
+                android:textSize="10sp" />
+
+            <TextView
+                android:id="@+id/playerTotalTime"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="monospace"
+                android:text="--:--"
+                android:textColor="#99FFFFFF"
+                android:textSize="10sp" />
+        </LinearLayout>
+
+        <!-- Transport: wrapped and centred so the three buttons stay clustered, never spread. -->
+        <LinearLayout
+            android:id="@+id/playerControls"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="6dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent">
+
+            <ImageButton
+                android:id="@+id/playModeButton"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="播放模式"
+                android:padding="10dp"
+                android:src="@drawable/ic_repeat"
+                android:tint="#D9FFFFFF" />
+
+            <ImageButton
+                android:id="@+id/prevButton"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_marginLeft="18dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="上一首"
+                android:padding="12dp"
+                android:src="@drawable/ic_skip_prev"
+                android:tint="#E6FFFFFF" />
+
+            <ImageButton
+                android:id="@+id/playButton"
+                android:layout_width="60dp"
+                android:layout_height="60dp"
+                android:layout_marginLeft="12dp"
+                android:layout_marginRight="12dp"
+                android:background="@drawable/bg_play_circle"
+                android:contentDescription="播放或暂停"
+                android:padding="19dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_play_fill" />
+
+            <ProgressBar
+                android:id="@+id/playLoading"
+                android:layout_width="60dp"
+                android:layout_height="60dp"
+                android:indeterminate="true"
+                android:indeterminateTint="#FFFFFFFF"
+                android:visibility="gone" />
+
+            <ImageButton
+                android:id="@+id/nextButton"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_marginLeft="12dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="下一首"
+                android:padding="12dp"
+                android:src="@drawable/ic_skip_next"
+                android:tint="#E6FFFFFF" />
+
+            <ImageButton
+                android:id="@+id/queueButton"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:layout_marginLeft="18dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="播放队列"
+                android:padding="10dp"
+                android:src="@drawable/ic_queue_music"
+                android:tint="#D9FFFFFF" />
+        </LinearLayout>
+    </androidx.constraintlayout.widget.ConstraintLayout>
+
+</androidx.constraintlayout.widget.ConstraintLayout>

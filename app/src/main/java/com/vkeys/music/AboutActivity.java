@@ -61,6 +61,12 @@ public class AboutActivity extends Activity {
     private static final List<Release> RELEASES = new ArrayList<>();
 
     static {
+        RELEASES.add(new Release("1.9.1  (PATCH · 稳定性修复)",
+                "修复本地音乐闪退、视频音源恢复可用、新增横屏布局",
+                "修复打开「本地音乐」直接闪退：列表项用错布局文件导致控件为空",
+                "视频音源退回单节点：镜像节点与签名密钥不匹配，会把可用的解析拖垮",
+                "新增横屏布局：主页内容居中限宽，不再横向拉伸",
+                "横屏播放页改为居中竖版列，控制条不再互相挤压"));
         RELEASES.add(new Release("1.9.0  (MINOR · 本地音乐与音源强化)",
                 "新增本地音乐页、视频音源双节点并发、歌词优先，界面文案全面中性化",
                 "修复导入歌单后不显示：导入结果被可见性过滤拦下，现在与本地歌单一样列出",

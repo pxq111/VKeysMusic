@@ -28,6 +28,7 @@ import android.support.v4.media.session.MediaSessionCompat;
 import android.support.v4.media.session.MediaSessionCompat.Callback;
 import android.support.v4.media.session.PlaybackStateCompat;
 import android.support.v4.media.MediaMetadataCompat;
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -180,6 +181,11 @@ public class PlaybackService extends Service {
     public static final String EXTRA_TITLE = "title";
     public static final String EXTRA_ARTIST = "artist";
     public static final String EXTRA_ALBUM = "album";
+    /**
+     * Album mid, so the receiving side can rebuild the official cover. Without it a song handed
+     * across an Intent lost its artwork the moment it started playing.
+     */
+    public static final String EXTRA_ALBUM_MID = "album_mid";
     public static final String EXTRA_COVER = "cover";
     public static final String EXTRA_PAY = "pay";
     public static final String EXTRA_DURATION_SEC = "duration_sec";
@@ -524,6 +530,9 @@ public class PlaybackService extends Service {
     private void playFromIntent(Intent intent) {
         String mid = value(intent.getStringExtra(EXTRA_MID));
         String title = value(intent.getStringExtra(EXTRA_TITLE));
+        // A local song's mid is "local:<uri>", which is a complete, valid identity: it carries the
+        // file path the player must open. Requiring a catalogue mid here rejected every local file.
+        boolean local = mid.startsWith(Song.LOCAL_MID_PREFIX);
         if (mid.isEmpty()) {
             fail("版权受限，无法播放完整版");
             return;
@@ -533,11 +542,20 @@ public class PlaybackService extends Service {
                 intent.getStringExtra(EXTRA_SONG_ID), mid, title,
                 intent.getStringExtra(EXTRA_ARTIST),
                 intent.getStringExtra(EXTRA_ALBUM),
+                intent.getStringExtra(EXTRA_ALBUM_MID),
                 intent.getStringExtra(EXTRA_COVER),
                 intent.getStringExtra(EXTRA_PAY),
                 intent.getIntExtra(EXTRA_DURATION_SEC, 0));
         queue = Song.decodeList(intent.getStringExtra(EXTRA_QUEUE_JSON));
         queueIndex = intent.getIntExtra(EXTRA_QUEUE_INDEX, -1);
+        if (local) {
+            // A downloaded file must never enter the resolution path, whatever the queue says.
+            queueIndex = 0;
+            queue = Collections.singletonList(song);
+            saveQueue();
+            beginSong(song);
+            return;
+        }
         if (queueIndex < 0 || queueIndex >= queue.size()) {
             queueIndex = -1;
             for (int i = 0; i < queue.size(); i++) {
@@ -637,16 +655,17 @@ public class PlaybackService extends Service {
         activeSource = LOCAL_SOURCE;
         broadcastState(false);
         updateNotification();
-        Log.i(TAG, "local playback: " + song.title + " <- " + song.id);
-        // The duration gate is meaningless for a file (it has no "original" to differ from), so
-        // large tolerances make every local stream an accepted strict match.
+        Log.i(TAG, "local playback: " + song.title + " <- " + song.localPath());
+        // Give MediaPlayer the file itself (an absolute path or a content URI), never a URL: there
+        // is no HTTP hop, no proxy, no headers and no resolver involved.
+        final String localSource = song.localPath();
         sourceUrls = new ArrayList<>();
-        sourceUrls.add(song.id);
+        sourceUrls.add(localSource);
         sourceUrlIndex = 0;
         mainHandler.post(new Runnable() {
             @Override
             public void run() {
-                if (gen == generation) preparePlayer(song.id, LOCAL_SOURCE, gen, 0, false);
+                if (gen == generation) preparePlayer(localSource, LOCAL_SOURCE, gen, 0, false);
             }
         });
     }
@@ -656,10 +675,14 @@ public class PlaybackService extends Service {
             fail("版权受限，无法播放完整版");
             return;
         }
-        // A downloaded file needs no resolver: the bytes are on disk. Hand it straight to the
-        // player with a no-op source so the queue, lyrics, overlay and notification all keep
-        // working unchanged.
+        // ── Hard local gate, first statement in the method ─────────────────────────────
+        // A downloaded file needs no resolver: the bytes are on disk. This check comes before the
+        // queue, the negative cache, the race and every source, and playLocalFile() never touches
+        // the network. Logged unconditionally so any future regression is visible in logcat
+        // instead of being inferred from what the UI happens to show.
         if (song.isLocalFile()) {
+            Log.i(TAG, "LOCAL GATE: '" + song.title + "' is a file (mid=" + song.mid
+                    + ", path=" + song.localPath() + "), skipping every source");
             playLocalFile(song);
             return;
         }
@@ -2065,8 +2088,25 @@ public class PlaybackService extends Service {
                 }
             });
 
-            mp.setDataSource(getApplicationContext(), Uri.parse(url),
-                    playbackHeaders(source));
+            // A local file takes a different entry point on purpose: setDataSource(path) reads the
+            // file directly, while the Uri overload would build a content/file request with the
+            // headers map attached, which is meaningless for local bytes and fails on some ROMs.
+            String localPath = Song.localPathOf(url);
+            if (localPath != null) {
+                File file = new File(localPath);
+                if (!file.exists() || !file.canRead()) {
+                    // A path that vanished (file manager cleanup, uninstalled SD card) must report
+                    // as a normal failure instead of a player error later.
+                    releasePlayer();
+                    onAttemptFailed(source, gen, sourceIndex, sourceUrlIndex, "本地文件不存在",
+                            lastResort);
+                    return;
+                }
+                mp.setDataSource(localPath);
+            } else {
+                mp.setDataSource(getApplicationContext(), Uri.parse(url),
+                        playbackHeaders(source));
+            }
             final long timeoutMs = lastResort ? FALLBACK_PROBE_TIMEOUT_MS : PREPARE_TIMEOUT_MS;
             prepareTimeout = new Runnable() {
                 @Override

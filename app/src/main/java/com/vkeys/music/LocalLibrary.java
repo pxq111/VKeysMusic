@@ -101,20 +101,86 @@ public final class LocalLibrary {
             if (cursor == null) return result;
             while (cursor.moveToNext()) {
                 String name = value(cursor, MediaStore.Downloads.DISPLAY_NAME);
-                String path = value(cursor, MediaStore.Downloads.RELATIVE_PATH);
-                if (!path.contains(SUBDIR)) continue;
+                String folder = value(cursor, MediaStore.Downloads.RELATIVE_PATH);
+                if (!folder.contains(SUBDIR)) continue;
                 if (!isAudioName(name)) continue;
                 long id = cursor.getLong(cursor.getColumnIndexOrThrow(MediaStore.Downloads._ID));
                 long size = cursor.getLong(cursor.getColumnIndexOrThrow(MediaStore.Downloads.SIZE));
                 long modified = cursor.getLong(
                         cursor.getColumnIndexOrThrow(MediaStore.Downloads.DATE_MODIFIED));
                 Uri uri = android.content.ContentUris.withAppendedId(collection, id);
-                result.add(build(context, uri.toString(), name, size, modified * 1000L));
+                // Prefer the real absolute path: MediaPlayer.setDataSource(path) is the fastest,
+                // most reliable source type it has, and it is what the user expects ("it is
+                // already a file, just open it"). The content URI is only a fallback for rows whose
+                // data column is unavailable (some scoped-storage configurations).
+                String dataPath = absolutePath(context, uri);
+                String cover = findSidecarCover(context, name);
+                if (dataPath != null && new File(dataPath).canRead()) {
+                    result.add(build(context, Uri.fromFile(new File(dataPath)).toString(), name,
+                            size, modified * 1000L, cover));
+                } else {
+                    result.add(build(context, uri.toString(), name, size, modified * 1000L, cover));
+                }
             }
         } catch (Exception e) {
             Log.w(TAG, "media store query failed: " + e.getMessage());
         }
         return result;
+    }
+
+    /**
+     * Finds the sidecar cover for an audio row in the Downloads collection.
+     *
+     * <p>A downloaded song is stored as {@code 歌名 - 歌手.m4a} plus {@code 歌名 - 歌手.jpg}. The
+     * collection is queried for the image by display name; the caller converts the returned
+     * content URI into something {@link ImageLoader} can fetch.</p>
+     *
+     * @return a {@code content://} URI for the cover, or "" when there is none
+     */
+    private static String findSidecarCover(Context context, String audioDisplayName) {
+        if (audioDisplayName == null || audioDisplayName.isEmpty()) return "";
+        String coverName = AudioDownloader.coverFileName(audioDisplayName);
+        if (coverName.isEmpty()) return "";
+        try (Cursor cursor = context.getContentResolver().query(
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                new String[]{MediaStore.Downloads._ID, MediaStore.Downloads.DISPLAY_NAME,
+                        MediaStore.Downloads.RELATIVE_PATH},
+                MediaStore.Downloads.DISPLAY_NAME + " = ?", new String[]{coverName}, null)) {
+            if (cursor == null) return "";
+            while (cursor.moveToNext()) {
+                String folder = value(cursor, MediaStore.Downloads.RELATIVE_PATH);
+                if (!folder.contains(SUBDIR)) continue;
+                long id = cursor.getLong(
+                        cursor.getColumnIndexOrThrow(MediaStore.Downloads._ID));
+                return android.content.ContentUris.withAppendedId(
+                        MediaStore.Downloads.EXTERNAL_CONTENT_URI, id).toString();
+            }
+        } catch (Exception e) {
+            Log.i(TAG, "sidecar cover lookup failed for " + coverName + ": " + e.getMessage());
+        }
+        return "";
+    }
+
+    /**
+     * Resolves the on-disk path of a Downloads row, or {@code null} when it cannot be read.
+     *
+     * <p>{@code _data} is the canonical column for this; on Android 10+ it is populated read-only
+     * for files the app can already see. It is queried defensively because some ROMs gate it.</p>
+     */
+    private static String absolutePath(Context context, Uri uri) {
+        try (Cursor cursor = context.getContentResolver().query(uri,
+                new String[]{MediaStore.MediaColumns.DATA}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int index = cursor.getColumnIndex(MediaStore.MediaColumns.DATA);
+                if (index >= 0) {
+                    String path = cursor.getString(index);
+                    if (path != null && !path.trim().isEmpty()) return path;
+                }
+            }
+        } catch (Exception e) {
+            Log.i(TAG, "no absolute path for " + uri + ": " + e.getMessage());
+        }
+        return null;
     }
 
     /** Pre-Q: the public Downloads directory is an ordinary readable path. */
@@ -127,8 +193,12 @@ public final class LocalLibrary {
         for (File file : files) {
             if (!file.isFile()) continue;
             if (!isAudioName(file.getName())) continue;
+            // Pre-Q the artwork sits in the same folder as a plainly named file.
+            File coverFile = new File(dir, AudioDownloader.coverFileName(file.getName()));
+            String cover = coverFile.isFile()
+                    ? Uri.fromFile(coverFile).toString() : "";
             result.add(build(null, Uri.fromFile(file).toString(), file.getName(),
-                    file.length(), file.lastModified()));
+                    file.length(), file.lastModified(), cover));
         }
         return result;
     }
@@ -142,6 +212,17 @@ public final class LocalLibrary {
      */
     private static Entry build(Context context, String uri, String fileName, long size,
                                long modifiedAt) {
+        return build(context, uri, fileName, size, modifiedAt, "");
+    }
+
+    /**
+     * Turns one file into an {@link Entry}.
+     *
+     * @param coverUri sidecar artwork for this file (the downloader writes {@code 歌名 - 歌手.jpg}
+     *                 next to {@code 歌名 - 歌手.m4a}); "" when there is none
+     */
+    private static Entry build(Context context, String uri, String fileName, long size,
+                               long modifiedAt, String coverUri) {
         String title = stripExtension(fileName);
         String artist = "";
         int durationSec = 0;
@@ -179,9 +260,10 @@ public final class LocalLibrary {
                 title = title.substring(0, dash).trim();
             }
         }
-        // A local file has no album mid: the player gets the file URI, not a search key.
+        // The sidecar artwork travels as the song's cover, so the row, the player and the mini
+        // player all show the real album image instead of a generated placeholder.
         Song song = Song.fromLocalFile(uri, title,
-                artist.isEmpty() ? "本地文件" : artist, durationSec);
+                artist.isEmpty() ? "本地文件" : artist, durationSec, coverUri);
         return new Entry(song, uri, size, modifiedAt);
     }
 

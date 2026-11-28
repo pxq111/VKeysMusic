@@ -2,6 +2,7 @@ package com.vkeys.music;
 
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.net.Uri;
 import android.util.LruCache;
 import android.widget.ImageView;
 
@@ -127,8 +128,41 @@ public final class ImageLoader {
         });
     }
 
+    /** Decodes a file path / file URI / content URI. Returns null when it cannot be read. */
+    private static Bitmap decodeLocal(String key) {
+        try {
+            if (key.startsWith("file://") || key.startsWith("content://")) {
+                Uri uri = Uri.parse(key);
+                try (InputStream input = APP_CONTEXT.getContentResolver().openInputStream(uri)) {
+                    if (input == null) return null;
+                    return BitmapFactory.decodeStream(input);
+                }
+            }
+            return BitmapFactory.decodeFile(key);
+        } catch (Exception | OutOfMemoryError e) {
+            return null;
+        }
+    }
+
+    /**
+     * Application context for the content resolver. Set once by the service or an activity so a
+     * static loader can open {@code content://} URIs without leaking an activity.
+     */
+    private static volatile android.content.Context APP_CONTEXT;
+
+    static void attachContext(android.content.Context context) {
+        if (context == null) return;
+        APP_CONTEXT = context.getApplicationContext();
+    }
+
     /** Blocking fetch + decode + cache. Shared by both entry points. */
     private static Bitmap fetch(String key) {
+        // Local artwork (a downloaded song's sidecar JPEG) is read straight off the disk or through
+        // the content resolver: no connection, no headers, and it works with the network off.
+        if (key.startsWith("file://") || key.startsWith("content://")
+                || key.startsWith("/")) {
+            return decodeLocal(key);
+        }
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL(key).openConnection();

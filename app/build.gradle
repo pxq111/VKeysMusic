@@ -17,11 +17,14 @@ android {
         //   1.5.0 source engine, 1.6.0 real photography + session resume,
         //   1.7.0 QQ playlist import + official album art + new icon,
         //   1.8.0 donation page + weekly reminder + song download,
-        //   1.9.0 local music page + video source dual-node race + brand-neutral copy.
-        // MINOR because this release adds user-visible capability; PATCH stays reserved for
-        // backward-compatible fixes inside the current milestone.
-        versionCode 16
-        versionName "1.9.0"
+        //   1.9.0 local music page + video source dual-node race + brand-neutral copy,
+        //   1.9.1 fixes: local music crash, video source back to a single host, landscape layouts.
+        //   1.9.2 fixes: video source restored from git (1.8.0 build), real two-column landscape
+        //              player, local files play from their absolute path with no resolver.
+        //   1.9.3 fixes: hard local-file gate on every play path, sidecar cover JPEG beside every
+        //              download so local songs show their real artwork offline.
+        versionCode 19
+        versionName "1.9.3"
         resConfigs "zh", "en"
     }
 

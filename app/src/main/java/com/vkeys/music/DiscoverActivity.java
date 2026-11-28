@@ -48,6 +48,8 @@ public class DiscoverActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_discover);
+        // The loader needs a context to open content:// artwork for downloaded songs.
+        ImageLoader.attachContext(this);
         executor = Executors.newSingleThreadExecutor();
         findViews();
         list.setLayoutManager(new LinearLayoutManager(this));
@@ -159,8 +161,11 @@ public class DiscoverActivity extends Activity {
         @NonNull
         @Override
         public Holder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+            // item_home_song, not item_song: only this row carries a cover, and the holder below
+            // looks up its ids. Inflating the other layout resolved every findViewById to null
+            // and the first bind threw on the main thread, which is what made the page crash.
             View view = LayoutInflater.from(parent.getContext())
-                    .inflate(R.layout.item_song, parent, false);
+                    .inflate(R.layout.item_home_song, parent, false);
             return new Holder(view);
         }
 
@@ -172,11 +177,11 @@ public class DiscoverActivity extends Activity {
             holder.artist.setText(song.artist);
             holder.tag.setText(LocalLibrary.sizeLabel(entry.sizeBytes));
             holder.tag.setVisibility(View.VISIBLE);
-            // Local files carry no album art, so the row shows a stable photograph chosen from
-            // the title rather than a blank square.
+            // The sidecar JPEG saved next to the audio is the song's real cover; only a file with
+            // no cover falls back to the generated photo.
             holder.cover.setPlaceholderPhoto(Photos.bySeed(song.title, Photos.PLACEHOLDERS));
             holder.cover.setPlaceholder(song.title);
-            ImageLoader.load("", holder.cover);
+            ImageLoader.load(song.cover, holder.cover);
             holder.itemView.setOnClickListener(v -> play(holder.getBindingAdapterPosition()));
         }
 
@@ -193,6 +198,7 @@ public class DiscoverActivity extends Activity {
 
             Holder(View itemView) {
                 super(itemView);
+                // These ids belong to item_home_song.xml; the two must be kept in sync.
                 cover = itemView.findViewById(R.id.rowCover);
                 title = itemView.findViewById(R.id.rowTitle);
                 artist = itemView.findViewById(R.id.rowArtist);

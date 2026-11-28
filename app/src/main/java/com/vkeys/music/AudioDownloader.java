@@ -82,12 +82,27 @@ public final class AudioDownloader {
         Log.i(TAG, "download '" + song.title + "' -> " + fileName
                 + " (" + mime + ") from " + shortUrl(cleanUrl));
 
+        // The cover travels with the audio, under the same base name plus ".jpg". That pairing is
+        // the whole reason a downloaded file can look like a real song later: local files carry no
+        // embedded artwork (this app never rewrites containers), so LocalLibrary simply looks for
+        // "歌名 - 歌手.jpg" beside "歌名 - 歌手.m4a". Best effort: a failed cover must never fail
+        // the download itself.
+        final String coverUrl = song.cover;
+        final boolean wantCover = coverUrl != null && !coverUrl.trim().isEmpty();
+        final String coverName = coverFileName(fileName);
+
         // A loopback URL means the stream lives behind LocalStreamProxy, which only exists in this
         // process; DownloadManager would fetch into a dead socket the moment the proxy moved.
         boolean loopback = cleanUrl.contains("127.0.0.1") || cleanUrl.contains("localhost");
         if (!loopback && canUseDownloadManager(activity)) {
             try {
                 enqueueWithDownloadManager(activity, cleanUrl, fileName, mime, headers);
+                // The manager runs out of process, so the cover is fetched here in parallel. It is
+                // a small JPEG and lands long before the audio does, so by the time the user opens
+                // 本地音乐 the pair is complete.
+                if (wantCover) {
+                    POOL.execute(() -> saveCover(activity, coverUrl.trim(), coverName));
+                }
                 finish(callback, Result.QUEUED, "已加入下载队列，请在通知栏查看");
                 return;
             } catch (Exception e) {
@@ -99,12 +114,75 @@ public final class AudioDownloader {
         POOL.execute(() -> {
             String error = fetchToDownloads(activity, cleanUrl, fileName, mime, headers);
             if (error == null) {
+                if (wantCover) saveCover(activity, coverUrl.trim(), coverName);
                 finish(callback, Result.SAVED, "已保存到 Download/" + SUBDIR + "/" + fileName);
             } else {
                 finish(callback, Result.FAILED, "下载失败，请尝试换源后重试");
                 Log.w(TAG, "manual download failed: " + error);
             }
         });
+    }
+
+    // ---------------------------------------------------------------------------------
+    // Cover sidecar
+    // ---------------------------------------------------------------------------------
+
+    /**
+     * {@code 歌名 - 歌手.m4a} -> {@code 歌名 - 歌手.jpg}. Same base name, different extension: that
+     * is the contract {@link LocalLibrary} relies on to find artwork for a downloaded file.
+     */
+    static String coverFileName(String audioFileName) {
+        if (audioFileName == null) return "";
+        int dot = audioFileName.lastIndexOf('.');
+        String base = dot > 0 ? audioFileName.substring(0, dot) : audioFileName;
+        return base + ".jpg";
+    }
+
+    /**
+     * Downloads the album cover next to the audio file. Best effort by design.
+     *
+     * <p>Writing a picture <em>into</em> the M4A/MP3 container would need format-specific tag
+     * surgery per container, which is exactly the kind of code that corrupts files. A sidecar JPEG
+     * is a plain file copy: no parser, no risk, and every file manager shows it as the song's
+     * artwork because it shares the name.</p>
+     *
+     * @return true when a cover file was written
+     */
+    static boolean saveCover(Context context, String coverUrl, String coverFileName) {
+        if (coverUrl == null || coverUrl.isEmpty() || coverFileName == null
+                || coverFileName.isEmpty()) {
+            return false;
+        }
+        try {
+            // The CDN answers the artwork to a normal image request; the stream headers are for the
+            // audio host and some of them (Icy-MetaData) make an image request fail.
+            java.net.HttpURLConnection conn = (java.net.HttpURLConnection)
+                    new java.net.URL(coverUrl).openConnection();
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(12000);
+            conn.setInstanceFollowRedirects(true);
+            conn.setRequestProperty("User-Agent", Http.UA);
+            conn.setRequestProperty("Accept", "image/*");
+            conn.setRequestProperty("Referer", Http.QQ_REFERER);
+            if (conn.getResponseCode() < 200 || conn.getResponseCode() >= 300) {
+                Log.w(TAG, "cover HTTP " + conn.getResponseCode() + " for " + coverFileName);
+                return false;
+            }
+            try (java.io.InputStream input = conn.getInputStream()) {
+                String written = writeToDownloads(context, input, coverFileName, "image/jpeg");
+                if (written != null) {
+                    Log.w(TAG, "cover write failed: " + written);
+                    return false;
+                }
+            } finally {
+                conn.disconnect();
+            }
+            Log.i(TAG, "cover saved: " + coverFileName);
+            return true;
+        } catch (Exception e) {
+            Log.w(TAG, "cover download failed: " + e.getMessage());
+            return false;
+        }
     }
 
     // ---------------------------------------------------------------------------------

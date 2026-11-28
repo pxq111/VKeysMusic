@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Player shell, landscape.
+
+  Portrait stacks the player and the lyrics into two swipeable pages. Landscape has no vertical
+  room to stack: a portrait page squeezed into ~350dp of height packs the artwork, title, seek bar
+  and transport row on top of each other, which is exactly the "一坨大的" the user reported.
+
+  This variant keeps the same ViewPager2 and the same pages (PlayerActivity binds every view by id
+  and paging must keep working), but:
+
+    * the pager is capped to a portrait-width column and centred, so each page keeps the
+      proportions it was designed for instead of stretching edge to edge;
+    * the dots move to the right edge, out of the way of the transport row.
+
+  Capping the width rather than restructuring the pages is deliberate: the pages are complex and
+  every control is bound by id, so a second, structurally different layout would be a second set
+  of bugs. A centred column reuses one well-tested page in both orientations.
+-->
+<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/playerRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/immersive_fallback"
+    android:fitsSystemWindows="true">
+
+    <androidx.viewpager2.widget.ViewPager2
+        android:id="@+id/playerPager"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:overScrollMode="never"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintWidth_max="560dp" />
+
+    <!-- Page indicator, parked against the right edge so it never overlaps the transport row. -->
+    <LinearLayout
+        android:id="@+id/pagerDots"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginEnd="12dp"
+        android:gravity="center"
+        android:orientation="vertical"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintTop_toTopOf="parent">
+
+        <View
+            android:id="@+id/dotPlayer"
+            android:layout_width="6dp"
+            android:layout_height="6dp"
+            android:background="@drawable/bg_pager_dot_active" />
+
+        <View
+            android:id="@+id/dotLyrics"
+            android:layout_width="6dp"
+            android:layout_height="6dp"
+            android:layout_marginTop="6dp"
+            android:background="@drawable/bg_pager_dot" />
+    </LinearLayout>
+
+</androidx.constraintlayout.widget.ConstraintLayout>
