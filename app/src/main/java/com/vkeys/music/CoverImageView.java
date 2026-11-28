@@ -76,6 +76,60 @@ public class CoverImageView extends ImageView {
     /** Explicit photo URL for the placeholder, overriding the seed-derived pick. */
     private String placeholderUrl;
 
+    /** Packaged drawable for the placeholder, or 0 to fall back to {@link #placeholderUrl}. */
+    private int placeholderRes;
+
+    /**
+     * Points the placeholder at a bundled drawable. Preferred over any URL: a packaged image
+     * decodes synchronously, so the tile is painted on the very first frame with no spinner and
+     * no network.
+     */
+    public void setPlaceholderRes(int resId) {
+        if (resId == placeholderRes) return;
+        placeholderRes = resId;
+        if (getDrawable() == null) loadPlaceholder();
+    }
+
+    /**
+     * Shows a bundled drawable immediately as the tile's artwork.
+     *
+     * @return true when the drawable was applied
+     */
+    public boolean showBundled(int resId) {
+        if (resId == 0) return false;
+        android.graphics.drawable.Drawable drawable = loadBundledDrawable(resId);
+        if (drawable == null) return false;
+        setImageDrawable(drawable);
+        return true;
+    }
+
+    /** Decoded-once cache shared by every tile that shows the same bundled artwork. */
+    private static final java.util.Map<Integer, android.graphics.drawable.Drawable> BUNDLED =
+            new java.util.HashMap<>();
+
+    private android.graphics.drawable.Drawable loadBundledDrawable(int resId) {
+        synchronized (BUNDLED) {
+            android.graphics.drawable.Drawable cached = BUNDLED.get(resId);
+            if (cached != null) return cached;
+        }
+        try {
+            android.graphics.BitmapFactory.Options options =
+                    new android.graphics.BitmapFactory.Options();
+            options.inScaled = false;
+            android.graphics.Bitmap bitmap = android.graphics.BitmapFactory.decodeResource(
+                    getResources(), resId, options);
+            if (bitmap == null) return null;
+            android.graphics.drawable.BitmapDrawable drawable =
+                    new android.graphics.drawable.BitmapDrawable(getResources(), bitmap);
+            synchronized (BUNDLED) {
+                BUNDLED.put(resId, drawable);
+            }
+            return drawable;
+        } catch (Exception | OutOfMemoryError e) {
+            return null;
+        }
+    }
+
     /** Points the placeholder at one specific photo (banners, charts, the AI card). */
     public void setPlaceholderPhoto(String url) {
         placeholderUrl = url == null ? "" : url.trim();
@@ -90,6 +144,14 @@ public class CoverImageView extends ImageView {
      */
     private void loadPlaceholder() {
         if (placeholderLoading) return;
+        // A packaged image always wins: it is already on disk, so there is nothing to wait for.
+        if (placeholderRes != 0) {
+            android.graphics.drawable.Drawable bundled = loadBundledDrawable(placeholderRes);
+            if (bundled != null) {
+                setImageDrawable(bundled);
+                return;
+            }
+        }
         String url = placeholderUrl;
         if (url == null || url.isEmpty()) {
             url = Photos.bySeed(placeholderText + "#" + placeholderGlyph, Photos.PLACEHOLDERS);

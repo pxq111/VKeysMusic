@@ -581,8 +581,89 @@ public class PlaybackService extends Service {
         return -1;
     }
 
+    // ---------------------------------------------------------------------------------
+    // Local files
+    // ---------------------------------------------------------------------------------
+
+    /**
+     * A pseudo-source for downloaded files.
+     *
+     * <p>It exists so the rest of the pipeline does not need a second code path: playback, the
+     * duration gate, the notification and the desktop lyrics all keep operating on one
+     * {@link MusicSource}. It never resolves anything, because a local song's URL is the file URI
+     * carried by the song itself.</p>
+     */
+    private static final MusicSource LOCAL_SOURCE = new MusicSource(
+            "local", "本地文件", "已下载到本机", false, false) {
+        @Override
+        public String resolve(Song song) {
+            return song == null ? "" : song.id;
+        }
+    };
+
+    /**
+     * Plays one downloaded file directly from storage.
+     *
+     * <p>Deliberately skips the source pool, the race, the negative cache and the route cache:
+     * none of them can say anything useful about a file that is already on this device, and
+     * asking them would only add latency and the chance of a wrong answer.</p>
+     */
+    private void playLocalFile(Song song) {
+        currentSong = song;
+        generation++;
+        final int gen = generation;
+        cancelRace();
+        releasePlayer();
+        lyrics = Collections.emptyList();
+        lyricText = "";
+        lyricShiftMs = 0;
+        measuredOnsetMs = 0;
+        onsetAnalysisStarted = false;
+        activeStreamUrl = song.id;
+        activeStreamSource = LOCAL_SOURCE;
+        activeStreamIsFallback = false;
+        nowPlaying = null;
+        lyricToken++;
+        overlay.setLyrics(lyrics);
+        overlay.setPosition(0);
+        loading = true;
+        error = "";
+        preview = false;
+        prepared = false;
+        playing = false;
+        lastPositionMs = 0;
+        durationMs = song.durationSec * 1000;
+        sourceStatus = "本地文件…";
+        activeSource = LOCAL_SOURCE;
+        broadcastState(false);
+        updateNotification();
+        Log.i(TAG, "local playback: " + song.title + " <- " + song.id);
+        // The duration gate is meaningless for a file (it has no "original" to differ from), so
+        // large tolerances make every local stream an accepted strict match.
+        sourceUrls = new ArrayList<>();
+        sourceUrls.add(song.id);
+        sourceUrlIndex = 0;
+        mainHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (gen == generation) preparePlayer(song.id, LOCAL_SOURCE, gen, 0, false);
+            }
+        });
+    }
+
     private void beginSong(Song song) {
-        if (song == null || !song.hasMid()) {
+        if (song == null) {
+            fail("版权受限，无法播放完整版");
+            return;
+        }
+        // A downloaded file needs no resolver: the bytes are on disk. Hand it straight to the
+        // player with a no-op source so the queue, lyrics, overlay and notification all keep
+        // working unchanged.
+        if (song.isLocalFile()) {
+            playLocalFile(song);
+            return;
+        }
+        if (!song.hasMid()) {
             fail("版权受限，无法播放完整版");
             return;
         }
@@ -719,7 +800,26 @@ public class PlaybackService extends Service {
         networkExecutor.execute(new Runnable() {
             @Override
             public void run() {
-                String rawLrc = ApiClient.getLyrics(song.mid, song.id);
+                // The source that actually produced this stream may have shipped lyrics with it
+                // (a caption file, a lyric field in the same payload). That text describes the
+                // exact recording being played, so it beats any catalogue lookup and is used
+                // first; the global search is only the fallback.
+                String fromSource = "";
+                MusicSource source = activeStreamSource;
+                if (source != null) {
+                    try {
+                        String text = source.lyricsFor(song);
+                        if (text != null && !text.trim().isEmpty()) {
+                            fromSource = text;
+                            Log.i(TAG, "lyrics from source " + source.name
+                                    + " (" + text.length() + " chars)");
+                        }
+                    } catch (Exception e) {
+                        Log.w(TAG, "source lyric failed: " + e.getMessage());
+                    }
+                }
+                final String rawLrc = fromSource.isEmpty()
+                        ? ApiClient.getLyrics(song.mid, song.id) : fromSource;
                 if (gen != generation) return;
                 mainHandler.post(new Runnable() {
                     @Override

@@ -16,11 +16,12 @@ android {
         //   1.0.0 player, 1.1.0 local library, 1.2.0 discovery, 1.3.0 AI, 1.4.0 lyrics,
         //   1.5.0 source engine, 1.6.0 real photography + session resume,
         //   1.7.0 QQ playlist import + official album art + new icon,
-        //   1.8.0 donation page + weekly reminder + song download.
+        //   1.8.0 donation page + weekly reminder + song download,
+        //   1.9.0 local music page + video source dual-node race + brand-neutral copy.
         // MINOR because this release adds user-visible capability; PATCH stays reserved for
         // backward-compatible fixes inside the current milestone.
-        versionCode 15
-        versionName "1.8.0"
+        versionCode 16
+        versionName "1.9.0"
         resConfigs "zh", "en"
     }
 

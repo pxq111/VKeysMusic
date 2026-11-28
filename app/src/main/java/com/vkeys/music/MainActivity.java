@@ -328,7 +328,8 @@ public class MainActivity extends Activity {
             // Each genre owns a hue, so the grid is not ten copies of one gradient. The key
             // (search keyword) stays the tile key; colour travels with the glyph seed.
             for (String[] genre : DiscoverApi.GENRES) {
-                genreTiles.add(new HomeFeedAdapter.Tile(genre[0], "", "", genre[1],
+                genreTiles.add(new HomeFeedAdapter.Tile(genre[0], "", "",
+                        Photos.genreRes(genre[0]), genre[1],
                         HomeFeedAdapter.Tile.KIND_GENRE,
                         ArtworkPlaceholder.glyphForGenre(genre[1])));
             }
@@ -348,10 +349,13 @@ public class MainActivity extends Activity {
         List<Favorites.Entry> likedEntries = Favorites.list(this);
         myPlaylistTiles.add(new HomeFeedAdapter.Tile("我喜欢的音乐",
                 liked == 0 ? "还没有收藏" : liked + " 首 · 红心收藏",
-                likedCover(), LIKED_KEY, HomeFeedAdapter.Tile.KIND_PLAYLIST,
+                likedCover(), Photos.fixedRes("liked"), LIKED_KEY,
+                HomeFeedAdapter.Tile.KIND_PLAYLIST,
                 ArtworkPlaceholder.GLYPH_HEART));
         for (Playlist playlist : playlistStore.getAll()) {
-            if (playlist.id.startsWith(LEGACY_IMPORT_PREFIX)) continue;
+            // Imported playlists are listed exactly like hand-made ones: once imported their
+            // tracks live on this device. Skipping "qq_" ids here was the second half of the
+            // "import succeeded but nothing appeared" bug.
             myPlaylistTiles.add(new HomeFeedAdapter.Tile(playlist.name,
                     playlist.songs.size() == 0 ? "空歌单" : playlist.songs.size() + " 首",
                     playlistCover(playlist), playlist.id,
@@ -369,7 +373,7 @@ public class MainActivity extends Activity {
                 }
             }
             myPlaylistTiles.add(new HomeFeedAdapter.Tile("最近播放",
-                    recent.size() + " 首 · 本机记录", cover, RECENT_KEY,
+                    recent.size() + " 首 · 本机记录", cover, Photos.fixedRes("recent"), RECENT_KEY,
                     HomeFeedAdapter.Tile.KIND_RECENT, ArtworkPlaceholder.GLYPH_CLOCK));
         }
     }
@@ -516,6 +520,12 @@ public class MainActivity extends Activity {
      */
     private HomeFeedAdapter.Banner chartBanner(String title, String subtitle, List<Song> songs,
                                                int glyph, String seed) {
+        int res = chartPhotoRes(seed);
+        if (res != 0) {
+            // A bundled photo is instant and offline-safe; the banner carries its resource id.
+            return new HomeFeedAdapter.Banner(title, subtitle, "", res, songs,
+                    ArtworkPlaceholder.colorFromText(seed), "", "", glyph);
+        }
         String photo = chartPhoto(seed);
         if (!photo.isEmpty()) {
             // The banner's own cover slot carries the photo, so no drawn fallback is needed.
@@ -531,6 +541,21 @@ public class MainActivity extends Activity {
         }
         return new HomeFeedAdapter.Banner(title, subtitle, cover, songs,
                 ArtworkPlaceholder.colorFromText(seed), "", "", glyph);
+    }
+
+    /** Bundled headline photograph for a chart board. */
+    private static int chartPhotoRes(String seed) {
+        if (seed == null) return 0;
+        switch (seed) {
+            case "热歌榜":
+                return Photos.fixedRes("chart_hot");
+            case "新歌榜":
+                return Photos.fixedRes("chart_new");
+            case "飙升榜":
+                return Photos.fixedRes("chart_rise");
+            default:
+                return 0;
+        }
     }
 
     /** Headline photograph for a chart board, keyed by the board's name. */
@@ -1034,7 +1059,11 @@ public class MainActivity extends Activity {
             mainHandler.post(() -> {
                 if (playlist != null) {
                     playlistStore.save(playlist);
+                    // Land the user on the tab that now contains the new playlist: importing into
+                    // a list they cannot see is indistinguishable from the import failing.
+                    selectTab(TAB_SCENES);
                     buildFeed();
+                    if (homeFeed != null) homeFeed.smoothScrollToPosition(0);
                     toast("已导入「" + playlist.name + "」" + playlist.songs.size() + " 首");
                 } else {
                     toast("导入失败：" + (error == null ? "未知错误" : error));

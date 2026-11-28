@@ -43,6 +43,24 @@ public class BilibiliMusicSource extends MusicSource {
     private static final String TAG = "VKeysBili";
     private static final String API = "https://api.bilibili.com";
     private static final String HOME = "https://www.bilibili.com/";
+
+    /**
+     * Two independent entry points for the same catalogue.
+     *
+     * <p>{@code api.bilibili.com} is the canonical host; {@code api.biliapi.net} is a long-lived
+     * mirror of the same API used by third-party clients. They are different DNS names on
+     * different edges, so one being rate-limited, geo-blocked or mid-outage does not take the
+     * other down with it. Both are queried <b>at the same time</b> and the first usable answer
+     * wins: trying them in sequence would double the worst-case latency, which is exactly what
+     * the 3s first attempt cannot afford.</p>
+     */
+    private static final String[] API_HOSTS = {
+            "https://api.bilibili.com",
+            "https://api.biliapi.net",
+    };
+    /** Marker used to tag which host answered, so the logs of a two-host race stay readable. */
+    private static final String[] API_LABELS = {"primary", "mirror"};
+
     private static final int MAX_CANDIDATES = 1;
     /** Soft budget for stream lookups; the router kills the call at the first-attempt deadline. */
     private static final long BUDGET_MS = 2600L;
@@ -71,7 +89,7 @@ public class BilibiliMusicSource extends MusicSource {
     private final Context context;
 
     public BilibiliMusicSource(Context context) {
-        super("bilibili", "B站 音轨", "WBI 签名 + 本地代理注入 Cookie，2 秒时长强校验", false, false);
+        super("bilibili", "视频音轨", "WBI 签名 + 本地代理注入 Cookie，2 秒时长强校验", false, false);
         this.context = context == null ? null : context.getApplicationContext();
     }
 
@@ -82,7 +100,7 @@ public class BilibiliMusicSource extends MusicSource {
 
     @Override
     public String playbackLabel() {
-        return "B站 音轨";
+        return "视频音轨";
     }
 
     @Override
@@ -116,28 +134,26 @@ public class BilibiliMusicSource extends MusicSource {
 
         String cookie = BiliCookieStore.cookieHeader(context);
         String keyword = (song.title + " " + SongMatch.mainArtist(song.artist)).trim();
-        String searchUrl = API + "/x/web-interface/search/type?search_type=video&page=1&keyword="
+        String searchPath = "/x/web-interface/search/type?search_type=video&page=1&keyword="
                 + Http.encode(keyword);
-        JSONObject root = new JSONObject(Http.getJson(searchUrl, HOME, cookie, CONNECT_MS, READ_MS));
-        if (root.optInt("code", -1) == -412) {
-            // Refresh the fingerprint once, then give up. Repeating the same request would only
-            // deepen the risk-control score for this device.
+        // Both hosts answer this in parallel; whichever returns a usable result first is used and
+        // the other request is cancelled. One host being blocked no longer costs a whole source.
+        JSONObject root = searchViaRace(searchPath, cookie, CONNECT_MS, READ_MS);
+        if (root == null) {
+            // A stale fingerprint is the usual reason both hosts refuse; refresh once and retry.
             BiliCookieStore.invalidate(context);
             cookie = BiliCookieStore.cookieHeader(context);
-            root = new JSONObject(Http.getJson(searchUrl, HOME, cookie, CONNECT_MS, READ_MS));
-            if (root.optInt("code", -1) == -412) {
-                throw new IOException("B站风控 412，跳过");
+            root = searchViaRace(searchPath, cookie, CONNECT_MS, READ_MS);
+            if (root == null) {
+                throw new IOException("视频音源搜索不可用");
             }
-        }
-        if (root.optInt("code", -1) != 0) {
-            throw new IOException("B站搜索 " + root.optInt("code", -1));
         }
         JSONObject data = root.optJSONObject("data");
         JSONArray results = data == null ? null : data.optJSONArray("result");
-        if (results == null || results.length() == 0) throw new IOException("B站无搜索结果");
+        if (results == null || results.length() == 0) throw new IOException("视频音源无搜索结果");
 
         List<Video> matched = collectVideos(song, results);
-        if (matched.isEmpty()) throw new IOException("B站无 2 秒内时长匹配的视频");
+        if (matched.isEmpty()) throw new IOException("无时长匹配的视频");
 
         long started = System.currentTimeMillis();
         List<String> urls = new ArrayList<>();
@@ -151,8 +167,81 @@ public class BilibiliMusicSource extends MusicSource {
             String routed = openVideo(video, cookie, QUALITY_LADDER, CONNECT_MS, READ_MS);
             if (!routed.isEmpty()) urls.add(routed);
         }
-        if (urls.isEmpty()) throw new IOException("B站音轨获取失败");
+        if (urls.isEmpty()) throw new IOException("视频音轨获取失败");
         return urls;
+    }
+
+    /**
+     * Search on both hosts simultaneously and return the first useful payload.
+     *
+     * <p>"Useful" means an HTTP 200 with {@code code == 0} and a non-empty {@code result} array. A
+     * risk-control answer (412), an empty result or a transport error is not useful, so the other
+     * host still decides. Both futures run on a shared pool and both are cancelled once one wins,
+     * which keeps a slow loser from holding a thread for the rest of the round.</p>
+     *
+     * @return the winning JSON body plus the host that produced it, or null when neither answered
+     */
+    private JSONObject searchViaRace(String searchPath, String cookie, int connectMs, int readMs) {
+        java.util.concurrent.ExecutorService pool =
+                java.util.concurrent.Executors.newFixedThreadPool(API_HOSTS.length);
+        List<java.util.concurrent.Future<JSONObject>> futures = new ArrayList<>();
+        try {
+            for (int i = 0; i < API_HOSTS.length; i++) {
+                final String host = API_HOSTS[i];
+                final String label = API_LABELS[i];
+                futures.add(pool.submit(() -> {
+                    long started = System.currentTimeMillis();
+                    JSONObject root = new JSONObject(Http.getJson(host + searchPath, HOME, cookie,
+                            connectMs, readMs));
+                    if (!isUsableSearch(root)) {
+                        Log.i(TAG, "search " + label + " unusable (code="
+                                + root.optInt("code", -1) + ")");
+                        return null;
+                    }
+                    Log.i(TAG, "search " + label + " ok in "
+                            + (System.currentTimeMillis() - started) + "ms");
+                    return root;
+                }));
+            }
+            // First non-null result wins; nulls (unusable / failed) do not.
+            long deadline = System.currentTimeMillis() + connectMs + readMs;
+            for (int round = 0; round < futures.size(); round++) {
+                long remaining = deadline - System.currentTimeMillis();
+                if (remaining <= 0) break;
+                for (java.util.concurrent.Future<JSONObject> future : futures) {
+                    if (future.isDone()) {
+                        try {
+                            JSONObject root = future.get();
+                            if (root != null) {
+                                // Cancel the loser: its answer can no longer be used.
+                                for (java.util.concurrent.Future<JSONObject> other : futures) {
+                                    if (other != future) other.cancel(true);
+                                }
+                                return root;
+                            }
+                        } catch (Exception e) {
+                            Log.i(TAG, "search host failed: " + e.getMessage());
+                        }
+                    }
+                }
+                try {
+                    Thread.sleep(40L);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return null;
+                }
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+        return null;
+    }
+
+    private static boolean isUsableSearch(JSONObject root) {
+        if (root == null || root.optInt("code", -1) != 0) return false;
+        JSONObject data = root.optJSONObject("data");
+        JSONArray results = data == null ? null : data.optJSONArray("result");
+        return results != null && results.length() > 0;
     }
 
     /**
@@ -250,16 +339,13 @@ public class BilibiliMusicSource extends MusicSource {
         if (context == null) return Collections.emptyList();
         String cookie = BiliCookieStore.cookieHeader(context);
         String keyword = (song.title + " " + SongMatch.mainArtist(song.artist)).trim();
-        String searchUrl = API + "/x/web-interface/search/type?search_type=video&page=1&keyword="
+        String searchPath = "/x/web-interface/search/type?search_type=video&page=1&keyword="
                 + Http.encode(keyword);
-        JSONObject root;
-        try {
-            root = new JSONObject(Http.getJson(searchUrl, HOME, cookie, 1800, 2400));
-        } catch (Exception e) {
-            Log.w(TAG, "trial search failed: " + e.getMessage());
+        JSONObject root = searchViaRace(searchPath, cookie, 1800, 2400);
+        if (root == null) {
+            Log.w(TAG, "trial search: neither host answered");
             return Collections.emptyList();
         }
-        if (root.optInt("code", -1) != 0) return Collections.emptyList();
         JSONObject data = root.optJSONObject("data");
         JSONArray results = data == null ? null : data.optJSONArray("result");
         if (results == null) return Collections.emptyList();
@@ -321,15 +407,15 @@ public class BilibiliMusicSource extends MusicSource {
         if (context == null) throw new IOException("缺少 Context，跳过 B 站");
         String cookie = BiliCookieStore.cookieHeader(context);
         String keyword = (song.title + " " + SongMatch.mainArtist(song.artist)).trim();
-        String searchUrl = API + "/x/web-interface/search/type?search_type=video&page=1&keyword="
+        String searchPath = "/x/web-interface/search/type?search_type=video&page=1&keyword="
                 + Http.encode(keyword);
-        JSONObject root = new JSONObject(Http.getJson(searchUrl, HOME, cookie, CONNECT_MS, READ_MS));
-        if (root.optInt("code", -1) == -412) {
+        JSONObject root = searchViaRace(searchPath, cookie, CONNECT_MS, READ_MS);
+        if (root == null) {
             BiliCookieStore.invalidate(context);
             cookie = BiliCookieStore.cookieHeader(context);
-            root = new JSONObject(Http.getJson(searchUrl, HOME, cookie, CONNECT_MS, READ_MS));
+            root = searchViaRace(searchPath, cookie, CONNECT_MS, READ_MS);
         }
-        if (root.optInt("code", -1) != 0) return new ArrayList<>();
+        if (root == null) return new ArrayList<>();
         JSONObject data = root.optJSONObject("data");
         JSONArray results = data == null ? null : data.optJSONArray("result");
         if (results == null) return new ArrayList<>();
@@ -355,7 +441,7 @@ public class BilibiliMusicSource extends MusicSource {
             video.views = item.optLong("play", 0);
             matched.add(video);
         }
-        if (matched.isEmpty()) throw new IOException("B站无可辨识音轨");
+        if (matched.isEmpty()) throw new IOException("无可辨识音轨");
         // Closest length first: the least wrong timeline is the best preview.
         Collections.sort(matched, (a, b) -> Integer.compare(a.distance, b.distance));
 
@@ -458,7 +544,7 @@ public class BilibiliMusicSource extends MusicSource {
 
         JSONObject root = new JSONObject(Http.getJson(url, HOME, cookie, connectMs, readMs));
         int code = root.optInt("code", -1);
-        if (code == -403 || code == -412) throw new IOException("B站取流风控 " + code);
+        if (code == -403 || code == -412) throw new IOException("取流被风控 " + code);
         if (code != 0) return "";
         JSONObject data = root.optJSONObject("data");
         if (data == null) return "";

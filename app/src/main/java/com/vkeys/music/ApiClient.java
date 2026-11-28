@@ -183,13 +183,13 @@ public final class ApiClient {
             JSONObject root = new JSONObject(getText(url, cleanCookie));
             int code = root.optInt("code", -1);
             if (code != 0) {
-                throw new ApiException("QQ 音乐返回错误（" + code + "），歌单可能需要登录");
+                throw new ApiException("在线曲库返回错误（" + code + "），歌单可能需要登录");
             }
             JSONArray cdlist = root.optJSONArray("cdlist");
             JSONObject cd = cdlist != null && cdlist.length() > 0 ? cdlist.optJSONObject(0) : null;
             String name = cd == null ? "" : Song.str(cd, "dissname");
             if (name.isEmpty()) name = Song.str(root, "dissname");
-            if (name.isEmpty()) name = "QQ 歌单 " + playlistId;
+            if (name.isEmpty()) name = "云端歌单 " + playlistId;
             JSONArray list = cd == null ? null : cd.optJSONArray("songlist");
             if (list == null) list = root.optJSONArray("songlist");
             if (list == null) {

@@ -100,6 +100,22 @@ public abstract class MusicSource {
     }
 
     /**
+     * Lyrics carried by this source's own payload, if any.
+     *
+     * <p>Some platforms hand the caption or LRC out together with the stream: a video upload with
+     * subtitles, a track endpoint that returns {@code lyric} beside {@code url}. When that text
+     * exists it is <b>better</b> than a catalogue lookup, because it was written for the exact
+     * recording that is playing (right edit, right intro, right language). The router therefore
+     * prefers it and only falls back to the global lyric search when the source has none.</p>
+     *
+     * <p>Default is empty: most sources do not carry lyrics, and making every implementation
+     * override an empty method would be noise.</p>
+     */
+    public String lyricsFor(Song song) {
+        return "";
+    }
+
+    /**
      * Extra HTTP headers MediaPlayer must send when streaming this source's URL. Bilibili's CDN
      * answers 403 without a bilibili Referer, for example.
      */

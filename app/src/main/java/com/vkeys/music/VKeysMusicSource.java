@@ -95,6 +95,55 @@ public class VKeysMusicSource extends MusicSource {
     }
 
     /**
+     * Lyrics shipped inside the same payload as the stream, when the endpoint includes them.
+     *
+     * <p>Read from the mid-keyed endpoint (not the playurl one) and cached for the current song, so
+     * the router can prefer it over the global lyric search without paying for a second request per
+     * play. A missing field simply returns "" and the caller falls back.</p>
+     */
+    @Override
+    public String lyricsFor(Song song) {
+        if (song == null || song.mid == null || song.mid.trim().isEmpty()) return "";
+        String cached = LyricCache.get(song.mid.trim());
+        if (cached != null) return cached;
+        try {
+            String mid = Http.encode(song.mid.trim());
+            String body = ApiClient.getJson(BASE + String.format(
+                    "/v2/music/tencent?mid=%s&quality=8", mid));
+            org.json.JSONObject root = new org.json.JSONObject(body);
+            if (root.optInt("code", -1) != 200) return "";
+            org.json.JSONObject data = root.optJSONObject("data");
+            if (data == null) return "";
+            String lyric = Song.str(data, "lyric");
+            LyricCache.put(song.mid.trim(), lyric);
+            return lyric;
+        } catch (Exception e) {
+            android.util.Log.i(TAG, "lyric lookup failed: " + e.getMessage());
+            // Remember the miss too: retrying a dead endpoint on every play is pure latency.
+            LyricCache.put(song.mid.trim(), "");
+            return "";
+        }
+    }
+
+    /** Per-mid cache so a repeat play does not re-download the same lyrics. */
+    private static final class LyricCache {
+        private static final java.util.Map<String, String> VALUES = new java.util.HashMap<>();
+
+        static void put(String mid, String text) {
+            if (mid == null) return;
+            synchronized (VALUES) {
+                VALUES.put(mid, text == null ? "" : text);
+            }
+        }
+
+        static String get(String mid) {
+            synchronized (VALUES) {
+                return VALUES.get(mid);
+            }
+        }
+    }
+
+    /**
      * One endpoint attempt. Returns "" when the endpoint has no playable address; the caller
      * decides whether trying the next one is worthwhile. Upstream {@code message} text is
      * deliberately dropped — only the numeric code is logged for diagnosis.

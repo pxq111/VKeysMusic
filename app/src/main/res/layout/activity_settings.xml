@@ -194,7 +194,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="26dp"
-                android:text="B站 登录凭证（可选）" />
+                android:text="视频音源登录凭证（可选）" />
 
             <TextView
                 android:layout_width="match_parent"

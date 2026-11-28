@@ -77,6 +77,28 @@ public class Song {
         return !albumMid.isEmpty();
     }
 
+    /**
+     * {@code true} for a downloaded file. Such a song has no catalogue identity: there is nothing
+     * to search for and nothing to resolve, the bytes are already on disk.
+     */
+    public boolean isLocalFile() {
+        return mid.startsWith(LOCAL_MID_PREFIX);
+    }
+
+    /** {@code mid} of a local file; the URI the player must open lives in {@link #id}. */
+    static final String LOCAL_MID_PREFIX = "local:";
+
+    /**
+     * Builds the playable identity of a file on disk.
+     *
+     * @param uri    {@code file://} or {@code content://}
+     */
+    static Song fromLocalFile(String uri, String title, String artist, int durationSec) {
+        // The URI goes in `id` because that is the field the service passes to MediaPlayer once it
+        // recognises a local song; `mid` only carries the marker.
+        return new Song(uri, LOCAL_MID_PREFIX + uri, title, artist, "", "", "", durationSec);
+    }
+
     public boolean hasMid() {
         return !mid.isEmpty();
     }

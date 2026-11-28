@@ -74,8 +74,90 @@ final class Photos {
             "https://picsum.photos/seed/vkeys-chart-rise/800/400.jpg";
 
     /**
-     * Genre tile photos, keyed by the same label the grid shows. Every genre gets its own image so
-     * the nine-tile grid reads as nine moods rather than nine tints of the same picture.
+     * Packaged artwork for the fixed surfaces, or 0 when there is none.
+     *
+     * <p>Chart cards, the liked/recent tiles, the AI card and the banner rail never change with
+     * the data, so they are bundled exactly like the genre grid: instant and offline-safe. Remote
+     * URLs remain as the documented fallback for a build where a packaged file is missing.</p>
+     */
+    static int fixedRes(String name) {
+        if (name == null) return 0;
+        switch (name) {
+            case "chart_hot":
+                return R.drawable.fixed_chart_hot;
+            case "chart_new":
+                return R.drawable.fixed_chart_new;
+            case "chart_rise":
+                return R.drawable.fixed_chart_rise;
+            case "liked":
+                return R.drawable.fixed_liked;
+            case "recent":
+                return R.drawable.fixed_recent;
+            case "ai":
+                return R.drawable.fixed_ai;
+            case "banner1":
+                return R.drawable.fixed_banner1;
+            case "banner2":
+                return R.drawable.fixed_banner2;
+            case "banner3":
+                return R.drawable.fixed_banner3;
+            case "banner4":
+                return R.drawable.fixed_banner4;
+            case "banner5":
+                return R.drawable.fixed_banner5;
+            case "banner6":
+                return R.drawable.fixed_banner6;
+            default:
+                return 0;
+        }
+    }
+
+    /** Bundled banner for a seed, so the rail order is stable across launches. */
+    static int bannerRes(String seed) {
+        String[] names = {"banner1", "banner2", "banner3", "banner4", "banner5", "banner6"};
+        int hash = Math.abs((seed == null ? "" : seed).hashCode());
+        return fixedRes(names[hash % names.length]);
+    }
+
+    /**
+     * Packaged genre artwork, or 0 when this label has no bundled photo.
+     *
+     * <p>These ship in {@code res/drawable-nodpi/genre_*.jpg}: the genre grid is a fixed set of ten
+     * tiles the user opens constantly, so fetching them from the network meant ten requests and a
+     * visible spinner every single time. A bundled JPEG decodes in a millisecond and survives a
+     * cold start with no network, which is what "极速秒开" actually requires.</p>
+     */
+    static int genreRes(String genre) {
+        String key = genre == null ? "" : genre.trim();
+        switch (key) {
+            case "华语":
+                return R.drawable.genre_mandarin;
+            case "流行":
+                return R.drawable.genre_pop;
+            case "摇滚":
+                return R.drawable.genre_rock;
+            case "民谣":
+                return R.drawable.genre_folk;
+            case "电子":
+                return R.drawable.genre_electronic;
+            case "说唱":
+                return R.drawable.genre_rap;
+            case "古风":
+                return R.drawable.genre_classical;
+            case "爵士":
+                return R.drawable.genre_jazz;
+            case "轻音乐":
+                return R.drawable.genre_light;
+            case "粤语":
+                return R.drawable.genre_cantonese;
+            default:
+                return 0;
+        }
+    }
+
+    /**
+     * Genre tile photos, keyed by the same label the grid shows. Kept as the documented fallback
+     * for a build where a packaged image is missing; the grid uses {@link #genreRes} first.
      */
     static String forGenre(String genre) {
         String key = genre == null ? "" : genre.trim();

@@ -62,7 +62,7 @@
             android:layout_width="0dp"
             android:layout_height="36dp"
             android:layout_weight="1"
-            android:text="B站"
+            android:text="视频音源"
             android:textSize="12sp" />
 
         <Button
@@ -72,7 +72,7 @@
             android:layout_height="36dp"
             android:layout_marginLeft="8dp"
             android:layout_weight="1"
-            android:text="网易云"
+            android:text="在线曲库 A"
             android:textSize="12sp" />
 
         <Button
@@ -82,7 +82,7 @@
             android:layout_height="36dp"
             android:layout_marginLeft="8dp"
             android:layout_weight="1"
-            android:text="QQ音乐"
+            android:text="在线曲库 B"
             android:textSize="12sp" />
     </LinearLayout>
 

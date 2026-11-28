@@ -33,7 +33,7 @@ public class KugouMusicSource extends MusicSource {
     private static final int MAX_DISTANCE_MS = 12000;
 
     public KugouMusicSource() {
-        super("kugou", "酷狗 搜索直连", "免签名搜索与时长校验，取链依赖 Meting 节点", false, false);
+        super("kugou", "曲库 搜索直连", "免签名搜索与时长校验，取链依赖 Meting 节点", false, false);
     }
 
     @Override
@@ -44,13 +44,13 @@ public class KugouMusicSource extends MusicSource {
     @Override
     public String resolve(Song song) throws Exception {
         List<String> urls = candidates(song);
-        if (urls.isEmpty()) throw new IOException("酷狗需签名取链，转由 Meting");
+        if (urls.isEmpty()) throw new IOException("该曲库需签名取链，转由聚合节点");
         return urls.get(0);
     }
 
     @Override
     public List<String> candidates(Song song) throws Exception {
-        if (song.durationSec <= 0) throw new IOException("缺少原曲时长，跳过酷狗");
+        if (song.durationSec <= 0) throw new IOException("缺少原曲时长，跳过该曲库");
         List<Hash> hashes = search(song);
         if (hashes.isEmpty()) throw new IOException("酷狗无时长匹配结果");
 

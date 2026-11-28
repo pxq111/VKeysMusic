@@ -8,7 +8,7 @@
     [  RecyclerView: banner rail, section headers, song rows ]
     [                                                      ]
     [  floating mini player  ]                              <- above the bottom nav
-    [  首页 | 发现 | 收藏 | 我的  ]                          <- fixed bottom navigation
+    [  首页 | 本地音乐 | 最近播放 | 我的  ]                          <- fixed bottom navigation
 
   The feed and the mini player both float above the bottom navigation, so the nav is always
   reachable and never covered by content.
@@ -228,8 +228,8 @@
                 android:id="@+id/navDiscoverIcon"
                 android:layout_width="22dp"
                 android:layout_height="22dp"
-                android:contentDescription="发现"
-                android:src="@drawable/ic_nav_explore"
+                android:contentDescription="本地音乐"
+                android:src="@drawable/ic_download"
                 android:tint="@color/text_muted" />
 
             <TextView
@@ -237,7 +237,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="3dp"
-                android:text="发现"
+                android:text="本地音乐"
                 android:textColor="@color/text_muted"
                 android:textSize="10sp" />
         </LinearLayout>

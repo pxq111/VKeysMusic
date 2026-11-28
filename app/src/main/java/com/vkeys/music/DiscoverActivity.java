@@ -1,20 +1,17 @@
 package com.vkeys.music;
 
 import android.app.Activity;
-import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.Button;
 import android.widget.ProgressBar;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import androidx.annotation.NonNull;
-import androidx.recyclerview.widget.GridLayoutManager;
+import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import java.util.ArrayList;
@@ -23,24 +20,29 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Discover page: a grid of public playlists.
+ * 本地音乐: everything downloaded into {@code Download/VKeys/}, playable without any network.
  *
- * <p>Data comes from {@link DiscoverApi}. Every failure mode ends in a visible, retryable state
- * ("歌单加载失败" + a retry button) instead of an empty grid, and a partial result still renders:
- * one dead playlist id must not hide the rest.</p>
+ * <p>This replaces the old "发现" page. That page showed a grid of public playlists, which
+ * overlapped the chart tab closely enough that the two looked like two copies of one feature. The
+ * bottom bar slot is now spent on something the app could not otherwise offer: the songs the user
+ * saved, playable offline.</p>
+ *
+ * <p>Playback never touches the resolver. A local file has a real path (or a content URI), and
+ * {@link Song#isLocalFile()} marks it, so the queue goes straight to the player and the source pool
+ * is skipped entirely.</p>
  */
 public class DiscoverActivity extends Activity {
-    /** Hard stop for the spinner, slightly above {@code DiscoverApi}'s own batch deadline. */
-    private static final long WATCHDOG_MS = 12000L;
+    /** Scanning is fast, but never run it on the main thread: metadata reads touch the disk. */
+    private static final long SCAN_TIMEOUT_MS = 6000L;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private ExecutorService executor;
 
-    private RecyclerView grid;
+    private RecyclerView list;
     private ProgressBar progress;
     private View emptyState;
     private TextView emptyHint;
-    private GridAdapter adapter;
+    private LocalAdapter adapter;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -48,10 +50,10 @@ public class DiscoverActivity extends Activity {
         setContentView(R.layout.activity_discover);
         executor = Executors.newSingleThreadExecutor();
         findViews();
-        grid.setLayoutManager(new GridLayoutManager(this, 2));
-        adapter = new GridAdapter();
-        grid.setAdapter(adapter);
-        grid.setItemAnimator(null);
+        list.setLayoutManager(new LinearLayoutManager(this));
+        adapter = new LocalAdapter();
+        list.setAdapter(adapter);
+        list.setItemAnimator(null);
         findViewById(R.id.discoverRetry).setOnClickListener(v -> load());
         load();
     }
@@ -59,95 +61,96 @@ public class DiscoverActivity extends Activity {
     private void findViews() {
         View back = findViewById(R.id.discoverBack);
         if (back != null) back.setOnClickListener(v -> finish());
-        grid = findViewById(R.id.discoverGrid);
+        list = findViewById(R.id.discoverGrid);
         progress = findViewById(R.id.discoverProgress);
         emptyState = findViewById(R.id.discoverEmpty);
         emptyHint = findViewById(R.id.discoverEmptyHint);
     }
 
+    /** Re-scans the folder. Cheap enough to run on every resume, which keeps the list truthful. */
     private void load() {
+        if (isFinishing() || isDestroyed()) return;
         progress.setVisibility(View.VISIBLE);
         emptyState.setVisibility(View.GONE);
-        grid.setVisibility(View.INVISIBLE);
-        // Watchdog: even if a socket hangs beneath every timeout, the spinner is dismissed and
-        // the retry button appears. A UI that never leaves Loading is worse than a failed load.
-        mainHandler.postDelayed(watchdog, WATCHDOG_MS);
+        list.setVisibility(View.INVISIBLE);
+        mainHandler.postDelayed(watchdog, SCAN_TIMEOUT_MS);
         executor.execute(() -> {
-            List<DiscoverApi.Playlist> playlists = new ArrayList<>();
-            String failure = null;
+            List<LocalLibrary.Entry> found;
             try {
-                playlists = DiscoverApi.load();
+                found = LocalLibrary.scan(this);
             } catch (Exception e) {
-                failure = e.getMessage();
+                android.util.Log.w("VKeysLocal", "scan failed", e);
+                found = new ArrayList<>();
             }
-            final List<DiscoverApi.Playlist> result = playlists;
-            final String error = failure;
+            final List<LocalLibrary.Entry> result = found;
             mainHandler.post(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 mainHandler.removeCallbacks(watchdog);
-                applyResult(result, error);
+                applyResult(result);
             });
         });
     }
 
-    /** Guarantees the Loading state always terminates, whatever the network does. */
+    /** Guarantees the spinner always terminates, whatever the storage layer does. */
     private final Runnable watchdog = new Runnable() {
         @Override
         public void run() {
             if (isFinishing() || isDestroyed()) return;
             if (progress.getVisibility() != View.VISIBLE) return;
-            if (adapter != null && adapter.getItemCount() > 0) {
-                progress.setVisibility(View.GONE);
-                grid.setVisibility(View.VISIBLE);
+            progress.setVisibility(View.GONE);
+            if (adapter.getItemCount() > 0) {
+                list.setVisibility(View.VISIBLE);
                 return;
             }
-            progress.setVisibility(View.GONE);
-            emptyState.setVisibility(View.VISIBLE);
-            grid.setVisibility(View.GONE);
-            emptyHint.setText("网络响应超时，请重试");
+            showEmpty();
         }
     };
 
-    /** Single place that renders the outcome, so every path clears the spinner. */
-    private void applyResult(List<DiscoverApi.Playlist> result, String error) {
+    private void applyResult(List<LocalLibrary.Entry> result) {
         progress.setVisibility(View.GONE);
         if (result.isEmpty()) {
-            emptyState.setVisibility(View.VISIBLE);
-            grid.setVisibility(View.GONE);
-            emptyHint.setText(error == null || error.isEmpty()
-                    ? "加载失败，请重试" : error);
+            showEmpty();
             return;
         }
-        grid.setVisibility(View.VISIBLE);
+        list.setVisibility(View.VISIBLE);
         emptyState.setVisibility(View.GONE);
         adapter.submit(result);
     }
 
-    /**
-     * Opens the playlist contents page.
-     *
-     * <p>The track list is loaded by {@link PlaylistTracksActivity} itself, so the tap lands on a
-     * real screen immediately instead of waiting for network work first (which is what made the
-     * card look unresponsive).</p>
-     */
-    private void openPlaylist(DiscoverApi.Playlist playlist) {
-        Intent intent = new Intent(this, PlaylistTracksActivity.class);
-        intent.putExtra(PlaylistTracksActivity.EXTRA_ID, playlist.id);
-        intent.putExtra(PlaylistTracksActivity.EXTRA_NAME, playlist.name);
-        intent.putExtra(PlaylistTracksActivity.EXTRA_COVER, playlist.cover);
-        startActivity(intent);
+    private void showEmpty() {
+        emptyState.setVisibility(View.VISIBLE);
+        list.setVisibility(View.GONE);
+        emptyHint.setText("在播放页点下载按钮，\n歌曲就会出现在这里");
+    }
+
+    /** Plays the tapped file, with the rest of the folder as the queue. */
+    private void play(int position) {
+        List<LocalLibrary.Entry> entries = adapter.items;
+        if (entries.isEmpty()) return;
+        if (position < 0 || position >= entries.size()) return;
+        List<Song> queue = new ArrayList<>();
+        for (LocalLibrary.Entry entry : entries) queue.add(entry.song);
+        PlaybackLauncher.play(this, queue, position);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // A download finished while the user was in the player must appear on return.
+        if (adapter != null) load();
     }
 
     @Override
     protected void onDestroy() {
+        mainHandler.removeCallbacks(watchdog);
         if (executor != null) executor.shutdownNow();
         super.onDestroy();
     }
 
-    private final class GridAdapter extends RecyclerView.Adapter<GridAdapter.Holder> {
-        private final List<DiscoverApi.Playlist> items = new ArrayList<>();
+    private final class LocalAdapter extends RecyclerView.Adapter<LocalAdapter.Holder> {
+        private final List<LocalLibrary.Entry> items = new ArrayList<>();
 
-        void submit(List<DiscoverApi.Playlist> next) {
+        void submit(List<LocalLibrary.Entry> next) {
             items.clear();
             if (next != null) items.addAll(next);
             notifyDataSetChanged();
@@ -157,36 +160,24 @@ public class DiscoverActivity extends Activity {
         @Override
         public Holder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
             View view = LayoutInflater.from(parent.getContext())
-                    .inflate(R.layout.item_discover_playlist, parent, false);
+                    .inflate(R.layout.item_song, parent, false);
             return new Holder(view);
         }
 
         @Override
         public void onBindViewHolder(@NonNull Holder holder, int position) {
-            DiscoverApi.Playlist playlist = items.get(position);
-            // Floating cards need a gap for their shadow to read on the grey canvas.
-            ViewGroup.MarginLayoutParams lp =
-                    (ViewGroup.MarginLayoutParams) holder.itemView.getLayoutParams();
-            int gap = Math.round(5 * holder.itemView.getResources()
-                    .getDisplayMetrics().density);
-            if (lp.leftMargin != gap || lp.rightMargin != gap
-                    || lp.topMargin != gap || lp.bottomMargin != gap) {
-                lp.leftMargin = gap;
-                lp.rightMargin = gap;
-                lp.topMargin = gap;
-                lp.bottomMargin = gap;
-                holder.itemView.setLayoutParams(lp);
-            }
-            holder.name.setText(playlist.name);
-            StringBuilder meta = new StringBuilder();
-            if (playlist.trackCount > 0) meta.append(playlist.trackCount).append(" 首");
-            if (!playlist.creator.isEmpty()) {
-                if (meta.length() > 0) meta.append(" · ");
-                meta.append(playlist.creator);
-            }
-            holder.meta.setText(meta.toString());
-            ImageLoader.load(playlist.cover, holder.cover);
-            holder.itemView.setOnClickListener(v -> openPlaylist(playlist));
+            LocalLibrary.Entry entry = items.get(position);
+            Song song = entry.song;
+            holder.title.setText(song.title);
+            holder.artist.setText(song.artist);
+            holder.tag.setText(LocalLibrary.sizeLabel(entry.sizeBytes));
+            holder.tag.setVisibility(View.VISIBLE);
+            // Local files carry no album art, so the row shows a stable photograph chosen from
+            // the title rather than a blank square.
+            holder.cover.setPlaceholderPhoto(Photos.bySeed(song.title, Photos.PLACEHOLDERS));
+            holder.cover.setPlaceholder(song.title);
+            ImageLoader.load("", holder.cover);
+            holder.itemView.setOnClickListener(v -> play(holder.getBindingAdapterPosition()));
         }
 
         @Override
@@ -196,14 +187,20 @@ public class DiscoverActivity extends Activity {
 
         final class Holder extends RecyclerView.ViewHolder {
             final CoverImageView cover;
-            final TextView name;
-            final TextView meta;
+            final TextView title;
+            final TextView artist;
+            final TextView tag;
 
             Holder(View itemView) {
                 super(itemView);
-                cover = itemView.findViewById(R.id.plCover);
-                name = itemView.findViewById(R.id.plName);
-                meta = itemView.findViewById(R.id.plMeta);
+                cover = itemView.findViewById(R.id.rowCover);
+                title = itemView.findViewById(R.id.rowTitle);
+                artist = itemView.findViewById(R.id.rowArtist);
+                tag = itemView.findViewById(R.id.rowTag);
+                // No favourite affordance for a bare file: it has no catalogue identity to store,
+                // and a heart that cannot persist would be a lie.
+                View favorite = itemView.findViewById(R.id.rowFavorite);
+                if (favorite != null) favorite.setVisibility(View.GONE);
             }
         }
     }

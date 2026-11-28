@@ -71,12 +71,12 @@ public class AuthActivity extends Activity {
     private static String label(String platform) {
         switch (platform) {
             case CookieStore.NETEASE:
-                return "网易云";
+                return "在线曲库 A";
             case CookieStore.TENCENT:
-                return "QQ音乐";
+                return "在线曲库 B";
             case CookieStore.BILIBILI:
             default:
-                return "B站";
+                return "视频音源";
         }
     }
 

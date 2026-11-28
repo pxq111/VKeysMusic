@@ -48,11 +48,11 @@ public final class QqPlaylistApi {
         try {
             JSONObject root = new JSONObject(body);
             JSONObject req = root.optJSONObject("req_0");
-            if (req == null) throw new IOException("QQ 返回格式异常");
+            if (req == null) throw new IOException("曲库返回格式异常");
             int code = req.optInt("code", -1);
             if (code != 0) {
                 Log.w(TAG, "req_0 code=" + code);
-                throw new IOException("QQ 歌单接口返回 " + code);
+                throw new IOException("云端歌单接口返回 " + code);
             }
             JSONObject data = req.optJSONObject("data");
             JSONArray list = data == null ? null : data.optJSONArray("v_playlist");
@@ -88,7 +88,7 @@ public final class QqPlaylistApi {
         } catch (IOException e) {
             throw e;
         } catch (Exception e) {
-            throw new IOException("QQ 歌单解析失败：" + e.getMessage());
+            throw new IOException("云端歌单解析失败：" + e.getMessage());
         }
         return result;
     }

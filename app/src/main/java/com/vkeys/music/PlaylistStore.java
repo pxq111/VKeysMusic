@@ -31,6 +31,8 @@ public class PlaylistStore {
     private static final String KEY_ITEMS = "items";
     /** Local ids are prefixed so they can never collide with an imported {@code qq_} id. */
     public static final String LOCAL_ID_PREFIX = "local_";
+    /** Playlists imported from an online account. Stored locally once imported. */
+    public static final String IMPORTED_ID_PREFIX = "qq_";
     private final SharedPreferences prefs;
 
     public PlaylistStore(Context context) {
@@ -38,7 +40,13 @@ public class PlaylistStore {
     }
 
     /**
-     * Every local playlist, newest first.
+     * Every playlist the user owns in this app, newest first.
+     *
+     * <p>Includes playlists imported from an online account, which carry a source id such as
+     * {@code qq_<id>} instead of {@link #LOCAL_ID_PREFIX}. Filtering those out here is what made
+     * an import look like it silently failed: the tracks were fetched, saved and toasted, then
+     * never rendered. Once imported, a playlist is as local as any other: its songs are stored on
+     * this device and playable without the network.</p>
      *
      * <p>Empty playlists are kept: a playlist the user just created has zero tracks until songs
      * are added, and hiding it would look like the creation silently failed.</p>
@@ -46,7 +54,7 @@ public class PlaylistStore {
     public synchronized List<Playlist> getAll() {
         List<Playlist> result = new ArrayList<>();
         for (Playlist playlist : readAll()) {
-            if (isLocal(playlist.id)) result.add(playlist);
+            if (isVisible(playlist.id)) result.add(playlist);
         }
         Collections.sort(result, new Comparator<Playlist>() {
             @Override
@@ -55,6 +63,20 @@ public class PlaylistStore {
             }
         });
         return result;
+    }
+
+    /**
+     * {@code true} for anything the 我的歌单 grid should list: locally created playlists and
+     * imported ones. Only ids saved by this app count, so a stale row written by an older build
+     * cannot resurrect itself.
+     */
+    public boolean isVisible(String id) {
+        return isLocal(id) || isImported(id);
+    }
+
+    /** Imported-from-account playlist ({@code qq_<id>}). */
+    public boolean isImported(String id) {
+        return id != null && id.startsWith(IMPORTED_ID_PREFIX);
     }
 
     public boolean isLocal(String id) {

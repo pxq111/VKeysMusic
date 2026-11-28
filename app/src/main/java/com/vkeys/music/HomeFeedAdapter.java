@@ -116,6 +116,8 @@ final class HomeFeedAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
         final String title;
         final String subtitle;
         final String cover;
+        /** Packaged artwork for a fixed card (a chart board), or 0 to use {@link #cover}. */
+        final int coverRes;
         final List<Song> songs;
         /** Base tint used when the card has no artwork. */
         final int tintColor;
@@ -130,20 +132,27 @@ final class HomeFeedAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
         final int glyph;
 
         Banner(String title, String subtitle, String cover, List<Song> songs, int tintColor) {
-            this(title, subtitle, cover, songs, tintColor, "", "", ArtworkPlaceholder.GLYPH_NOTE);
+            this(title, subtitle, cover, 0, songs, tintColor, "", "",
+                    ArtworkPlaceholder.GLYPH_NOTE);
         }
 
         Banner(String title, String subtitle, String cover, List<Song> songs, int tintColor,
                String playlistId, String action) {
-            this(title, subtitle, cover, songs, tintColor, playlistId, action,
+            this(title, subtitle, cover, 0, songs, tintColor, playlistId, action,
                     ArtworkPlaceholder.GLYPH_NOTE);
         }
 
         Banner(String title, String subtitle, String cover, List<Song> songs, int tintColor,
                String playlistId, String action, int glyph) {
+            this(title, subtitle, cover, 0, songs, tintColor, playlistId, action, glyph);
+        }
+
+        Banner(String title, String subtitle, String cover, int coverRes, List<Song> songs,
+               int tintColor, String playlistId, String action, int glyph) {
             this.title = title;
             this.subtitle = subtitle;
             this.cover = cover == null ? "" : cover;
+            this.coverRes = coverRes;
             this.songs = songs == null ? new ArrayList<>() : songs;
             this.tintColor = tintColor;
             this.playlistId = playlistId == null ? "" : playlistId;
@@ -431,13 +440,17 @@ final class HomeFeedAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
                 cover.setLayoutParams(coverParams);
             }
             if (genre) {
-                // Genre tiles: a real photograph per genre, so the grid reads as nine moods
-                // instead of nine tints of one drawn glyph.
+                // Genre tiles: a packaged photograph per genre, applied synchronously so the grid
+                // is fully painted on its first frame. A network fetch per tile made this the
+                // slowest screen in the app and left it blank offline.
                 cover.setVisibility(View.VISIBLE);
                 cover.setCornerRadiusDp(14);
-                cover.setImageDrawable(null);
-                cover.setPlaceholderPhoto(Photos.forGenre(tile.title));
-                cover.setPlaceholder(tile.title, tile.glyph);
+                if (!cover.showBundled(tile.coverRes)) {
+                    cover.setImageDrawable(null);
+                    cover.setPlaceholderRes(tile.coverRes);
+                    cover.setPlaceholderPhoto(Photos.forGenre(tile.title));
+                    cover.setPlaceholder(tile.title, tile.glyph);
+                }
                 title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14);
                 title.setGravity(android.view.Gravity.CENTER);
                 title.setPadding(0, dp(column.getContext(), 10), 0, 0);
@@ -457,24 +470,28 @@ final class HomeFeedAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
                     ImageLoader.load(tile.cover, cover);
                 }
             } else {
-                // Playlist / song tiles: server artwork when it exists, else a stable photo.
-                // "我喜欢的音乐" and 最近播放 are pure-local collections and never carry a server
-                // cover, so they get their own fixed photographs rather than a random pick.
+                // Playlist / song tiles: bundled artwork for the two fixed collections, server
+                // artwork when it exists, else a stable photo.
                 cover.setVisibility(View.VISIBLE);
                 cover.setCornerRadiusDp(14);
-                String fallback;
-                if (Tile.KIND_RECENT.equals(tile.kind)) {
-                    fallback = Photos.RECENT;
-                } else if (!tile.cover.isEmpty()) {
-                    fallback = "";
-                } else if ("我喜欢的音乐".equals(tile.title)) {
-                    fallback = Photos.LIKED;
+                if (tile.coverRes != 0 && cover.showBundled(tile.coverRes)) {
+                    // "我喜欢的音乐" and 最近播放 are fixed entries: painted instantly, no network.
                 } else {
-                    fallback = Photos.forPlaylist(tile.title);
+                    String fallback;
+                    if (Tile.KIND_RECENT.equals(tile.kind)) {
+                        fallback = Photos.RECENT;
+                    } else if (!tile.cover.isEmpty()) {
+                        fallback = "";
+                    } else if ("我喜欢的音乐".equals(tile.title)) {
+                        fallback = Photos.LIKED;
+                    } else {
+                        fallback = Photos.forPlaylist(tile.title);
+                    }
+                    cover.setPlaceholderRes(tile.coverRes);
+                    cover.setPlaceholderPhoto(fallback);
+                    cover.setPlaceholder(tile.title, tile.glyph);
+                    ImageLoader.load(tile.cover, cover);
                 }
-                cover.setPlaceholderPhoto(fallback);
-                cover.setPlaceholder(tile.title, tile.glyph);
-                ImageLoader.load(tile.cover, cover);
             }
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -510,16 +527,20 @@ final class HomeFeedAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
             title.setText(banner.title);
             subtitle.setText(banner.subtitle);
             subtitle.setVisibility(banner.subtitle.isEmpty() ? View.GONE : View.VISIBLE);
-            // Cards without server artwork get a wide photograph instead of a drawn gradient.
-            // Banners are ~2:1, so the pool is 1200x600 rather than square.
+            // Cards without server artwork get a packaged photograph: instant and offline-safe.
             cover.setCornerRadiusDp(16);
-            cover.setPlaceholderPhoto(banner.cover.isEmpty()
-                    ? Photos.bySeed(banner.title + banner.subtitle, Photos.BANNERS) : "");
-            cover.setPlaceholder(banner.title, banner.glyph);
-            if (banner.cover.isEmpty()) {
-                cover.setImageDrawable(null);
+            if (banner.coverRes != 0 && cover.showBundled(banner.coverRes)) {
+                // Painted on the first frame; nothing to wait for.
             } else {
-                ImageLoader.load(banner.cover, cover);
+                cover.setPlaceholderRes(banner.coverRes);
+                cover.setPlaceholderPhoto(banner.cover.isEmpty()
+                        ? Photos.bySeed(banner.title + banner.subtitle, Photos.BANNERS) : "");
+                cover.setPlaceholder(banner.title, banner.glyph);
+                if (banner.cover.isEmpty()) {
+                    cover.setImageDrawable(null);
+                } else {
+                    ImageLoader.load(banner.cover, cover);
+                }
             }
             card.setBackgroundColor(banner.tintColor);
             card.setOnClickListener(v -> listener.onBannerClick(banner));
