@@ -61,6 +61,15 @@ public class AboutActivity extends Activity {
     private static final List<Release> RELEASES = new ArrayList<>();
 
     static {
+        RELEASES.add(new Release("2.0.0  (MINOR · 音源架构升级)",
+                "酷我音源加固、支持自建 API 兜底，音源池策略统一",
+                "酷我音源只请求标准与高品质，永不请求无损，避免拿到无法播放的加密文件",
+                "新增兜底校验：任何加密格式（.mflac/.mgg/flac）直链一律拒收",
+                "设置页新增「自定义音源 API」，可填入自建聚合地址参与并发竞速",
+                "自定义 API 支持 action=search + action=music_url 与 Meting 两种格式",
+                "自定义 API 留空即不启用，不影响内置音源的可用性",
+                "酷我源确认位于竞速池首位，遵循 3 秒首轮超时与阶梯降级",
+                "失败分类与负结果缓存对自定义 API 同样生效"));
         RELEASES.add(new Release("1.9.1  (PATCH · 稳定性修复)",
                 "修复本地音乐闪退、视频音源恢复可用、新增横屏布局",
                 "修复打开「本地音乐」直接闪退：列表项用错布局文件导致控件为空",

@@ -35,6 +35,8 @@ public class SettingsActivity extends Activity {
         buildSourceList();
         findViewById(R.id.jsPluginButton).setOnClickListener(v -> showJsDialog());
         findViewById(R.id.sessDataButton).setOnClickListener(v -> showSessDataDialog());
+        findViewById(R.id.customApiButton).setOnClickListener(v -> showCustomApiDialog());
+        renderCustomApi();
 
         aiDoubaoHint = findViewById(R.id.aiDoubaoHint);
         findViewById(R.id.aiOpenButton).setOnClickListener(v ->
@@ -61,6 +63,75 @@ public class SettingsActivity extends Activity {
     protected void onResume() {
         super.onResume();
         renderDoubaoHint();
+        renderCustomApi();
+    }
+
+    /** Shows the configured aggregation endpoint, or that none is set. */
+    private void renderCustomApi() {
+        TextView value = findViewById(R.id.customApiValue);
+        if (value == null) return;
+        String base = CustomApiSource.storedBaseUrl(this);
+        if (base.isEmpty()) {
+            value.setText("未设置 · 仅使用内置音源");
+            value.setTextColor(getColor(R.color.text_muted));
+        } else {
+            value.setText(base);
+            value.setTextColor(getColor(R.color.accent));
+        }
+    }
+
+    /**
+     * Edits the custom aggregation endpoint.
+     *
+     * <p>Empty input clears it. Anything that is not an http(s) address is rejected with an
+     * explanation rather than silently saved: a typo here would surface later as "this source
+     * never works", which is much harder to diagnose than a refusal at entry time.</p>
+     */
+    private void showCustomApiDialog() {
+        EditText input = new EditText(this);
+        input.setText(CustomApiSource.storedBaseUrl(this));
+        input.setSelection(input.length());
+        input.setSingleLine(true);
+        input.setHint("http://127.0.0.1:7002");
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(20);
+        box.setPadding(pad, dp(8), pad, 0);
+
+        TextView hint = new TextView(this);
+        hint.setText("支持的返回格式：action=search + action=music_url，"
+                + "或 Meting 风格的 type=url。音质固定为标准/高品质，不会请求无损。");
+        hint.setTextColor(getColor(R.color.text_secondary));
+        hint.setTextSize(12);
+        hint.setLineSpacing(dp(2), 1f);
+        box.addView(hint);
+        box.addView(input);
+
+        new AlertDialog.Builder(this)
+                .setTitle("自定义音源 API")
+                .setView(box)
+                .setNegativeButton("取消", null)
+                .setNeutralButton("清空", (d, w) -> {
+                    CustomApiSource.saveBaseUrl(this, "");
+                    renderCustomApi();
+                    Toast.makeText(this, "已清空自定义 API", Toast.LENGTH_SHORT).show();
+                })
+                .setPositiveButton("保存", (d, w) -> {
+                    String raw = input.getText().toString().trim();
+                    if (CustomApiSource.saveBaseUrl(this, raw)) {
+                        renderCustomApi();
+                        Toast.makeText(this,
+                                raw.isEmpty() ? "已清空自定义 API"
+                                        : "已保存，将参与并发竞速",
+                                Toast.LENGTH_SHORT).show();
+                    } else {
+                        Toast.makeText(this, "请填写以 http:// 或 https:// 开头的地址",
+                                Toast.LENGTH_LONG).show();
+                    }
+                })
+                .show();
     }
 
     /** Optional Bilibili login token for higher quality; blank keeps anonymous access. */

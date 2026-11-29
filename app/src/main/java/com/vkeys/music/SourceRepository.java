@@ -46,6 +46,13 @@ public class SourceRepository {
         List<MusicSource> sources = new ArrayList<>();
         // Primary: Kuwo's own encrypted gateway, direct m4a links.
         sources.add(new KuwoParserSource());
+        // User-supplied aggregation endpoint, when configured. It races alongside the built-ins
+        // rather than replacing any of them: a dead custom API must never cost the user a song,
+        // and a working one simply answers first.
+        String custom = CustomApiSource.storedBaseUrl(context);
+        if (!custom.isEmpty()) {
+            sources.add(new CustomApiSource(custom));
+        }
         // Cross-platform NetEase single-track match; first fallback from 3.3.0 on.
         sources.add(new GdStudioMatchSource());
         // Kugou: broadest catalogue. Its search is unsigned and fast; the link step falls

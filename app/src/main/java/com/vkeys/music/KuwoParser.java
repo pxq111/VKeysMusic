@@ -67,6 +67,12 @@ public final class KuwoParser {
      * gets HTTP 200 with a signed {@code .m4a} link in 77-160 ms. Older builds asked for
      * {@code 128kmp3} first, which the gateway does not treat the same way. Higher qualities stay
      * as fallbacks, but never ahead of the shape the client actually uses.</p>
+     *
+     * <p><b>Lossless is deliberately absent.</b> Every entry here is a standard/128k/192k/320k
+     * MP3-style stream; the lossless tier would come back as an encrypted {@code .mflac} that this
+     * app cannot decode, so asking for it could only ever waste a request. Callers that select by
+     * quality name (the custom API path) map onto {@code h}/{@code p} only — never {@code ff}.
+     * {@link #isUnplayableFormat} is the backstop in case an endpoint ignores the request.</p>
      */
     private static final String[] FORMATS = {"48", "128kmp3", "192kmp3", "320kmp3"};
 
@@ -342,6 +348,30 @@ public final class KuwoParser {
      * as the six characters {@code \u0026}. Both that literal and a real backslash-escape are
      * turned back into a plain ampersand, which is what makes the signed CDN query valid.</p>
      */
+    /**
+     * Extensions this app can never play, no matter which endpoint minted the link.
+     *
+     * <p>Kuwo serves its lossless tier as {@code .mflac} / {@code .mgg}, an encrypted container
+     * that only its own client can open; handing one to MediaPlayer produces a silent failure that
+     * looks exactly like a dead link. Lossless is therefore never requested, and any URL that still
+     * comes back in those formats is rejected here: this is the single choke point every link
+     * passes through, so one guard protects every caller.</p>
+     */
+    private static final String[] ENCRYPTED_EXTENSIONS = {".mflac", ".mgg", ".mggl", ".flac"};
+
+    /** {@code true} when the URL points at a container this app cannot decode. */
+    static boolean isUnplayableFormat(String url) {
+        if (url == null) return false;
+        String lower = url.toLowerCase(java.util.Locale.ROOT);
+        int query = lower.indexOf('?');
+        if (query >= 0) lower = lower.substring(0, query);
+        for (String ext : ENCRYPTED_EXTENSIONS) {
+            if (lower.endsWith(ext)) return true;
+        }
+        // A query parameter can carry the format too ("&f=flac", "&format$flac").
+        return url.contains("f=flac") || url.contains("format$flac");
+    }
+
     static String extractUrl(String body) {
         if (body == null) return null;
         String json = unescapeAmpersands(normaliseKuwoJson(body));
@@ -353,12 +383,22 @@ public final class KuwoParser {
                 if (data != null) value = Song.str(data, "url");
             }
             if (value.isEmpty()) return null;
-            return unescapeAmpersands(value).replace("\\/", "/");
+            value = unescapeAmpersands(value).replace("\\/", "/");
+            if (isUnplayableFormat(value)) {
+                Log.w(TAG, "rejecting encrypted lossless link: " + shortUrl(value));
+                return null;
+            }
+            return value;
         } catch (Exception e) {
             // Not JSON (a wrapped callback body, for instance): fall back to a plain regex.
             Matcher m = Pattern.compile("\"url\"\\s*:\\s*\"([^\"]+)\"").matcher(json);
             if (!m.find()) return null;
-            return unescapeAmpersands(m.group(1)).replace("\\/", "/");
+            String value = unescapeAmpersands(m.group(1)).replace("\\/", "/");
+            if (isUnplayableFormat(value)) {
+                Log.w(TAG, "rejecting encrypted lossless link (regex path): " + shortUrl(value));
+                return null;
+            }
+            return value;
         }
     }
 

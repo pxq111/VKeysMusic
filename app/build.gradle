@@ -23,8 +23,12 @@ android {
         //              player, local files play from their absolute path with no resolver.
         //   1.9.3 fixes: hard local-file gate on every play path, sidecar cover JPEG beside every
         //              download so local songs show their real artwork offline.
-        versionCode 19
-        versionName "1.9.3"
+        //   2.0.0 MINOR-of-major: source architecture. Lossless is never requested and encrypted
+        //              containers are rejected at the choke point; a user-configurable
+        //              aggregation endpoint joins the race; Kuwo is confirmed in the pool under
+        //              the 3s ladder + negative-cache policy.
+        versionCode 20
+        versionName "2.0.0"
         resConfigs "zh", "en"
     }
 
