@@ -46,12 +46,21 @@ public class SourceRepository {
         List<MusicSource> sources = new ArrayList<>();
         // Primary: Kuwo's own encrypted gateway, direct m4a links.
         sources.add(new KuwoParserSource());
-        // User-supplied aggregation endpoint, when configured. It races alongside the built-ins
-        // rather than replacing any of them: a dead custom API must never cost the user a song,
-        // and a working one simply answers first.
+        // User-supplied endpoints, when configured. They race alongside the built-ins rather than
+        // replacing any of them: a dead custom API must never cost the user a song, and a working
+        // one simply answers first. Each switched-on preset is its own source, so a slow or dead
+        // one is skipped by the race instead of delaying the one that works.
+        for (String presetId : CustomApiSource.storedPresetIds(context)) {
+            ApiPresets.Preset preset = ApiPresets.byId(presetId);
+            // Random-draw endpoints cannot match a requested song, so they never join the pool.
+            if (preset != null && preset.isSearchable() && !preset.baseUrl.isEmpty()) {
+                sources.add(new CustomApiSource(preset));
+            }
+        }
         String custom = CustomApiSource.storedBaseUrl(context);
         if (!custom.isEmpty()) {
-            sources.add(new CustomApiSource(custom));
+            sources.add(new CustomApiSource(custom,
+                    CustomApiSource.storedPresetDialect(context)));
         }
         // Cross-platform NetEase single-track match; first fallback from 3.3.0 on.
         sources.add(new GdStudioMatchSource());

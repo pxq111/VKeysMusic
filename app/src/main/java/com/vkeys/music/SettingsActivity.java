@@ -3,15 +3,22 @@ package com.vkeys.music;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.net.Uri;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
+import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -25,6 +32,8 @@ import java.util.List;
 public class SettingsActivity extends Activity {
     private SourceRepository repository;
     private TextView aiDoubaoHint;
+    /** Set while the spinner is being rebuilt, so a programmatic setSelection is not a toggle. */
+    private boolean suppressSpinner;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -37,6 +46,7 @@ public class SettingsActivity extends Activity {
         findViewById(R.id.sessDataButton).setOnClickListener(v -> showSessDataDialog());
         findViewById(R.id.customApiButton).setOnClickListener(v -> showCustomApiDialog());
         findViewById(R.id.customApiTestButton).setOnClickListener(v -> testCustomApi());
+        setupPresetPicker();
         renderCustomApi();
 
         aiDoubaoHint = findViewById(R.id.aiDoubaoHint);
@@ -79,6 +89,195 @@ public class SettingsActivity extends Activity {
             value.setText(base);
             value.setTextColor(getColor(R.color.accent));
         }
+        renderPresetSummary();
+    }
+
+    // ---------------------------------------------------------------------------------
+    // Preset picker
+    // ---------------------------------------------------------------------------------
+
+    /**
+     * Builds the preset dropdown.
+     *
+     * <p>Only presets that were measured to work are offered ({@link ApiPresets#ALL}), plus the
+     * "none" row that switches them all off. Selecting a row saves immediately, so the user's
+     * whole action is one tap: no URL to type, no separate save button to forget.</p>
+     *
+     * <p>Several presets can be on at once — each becomes its own source in the race — so a
+     * selection is a toggle, and the summary line below states what is currently live. The last
+     * chosen row is kept selected in the spinner only as a pointer, never as the whole state.</p>
+     */
+    private void setupPresetPicker() {
+        Spinner spinner = findViewById(R.id.customApiPresetSpinner);
+        if (spinner == null) return;
+        List<ApiPresets.Preset> presets = ApiPresets.ALL;
+        List<String> labels = new ArrayList<>();
+        for (ApiPresets.Preset preset : presets) {
+            boolean on = CustomApiSource.isPresetEnabled(this, preset.id);
+            labels.add((on ? "✓ " : "　") + preset.name);
+        }
+
+        ArrayAdapter<String> adapter = new ArrayAdapter<String>(this,
+                android.R.layout.simple_spinner_item, labels) {
+            @Override
+            public View getView(int position, View convertView, ViewGroup parent) {
+                TextView view = (TextView) super.getView(position, convertView, parent);
+                styleSpinnerRow(view, presets.get(position), false);
+                return view;
+            }
+
+            @Override
+            public View getDropDownView(int position, View convertView, ViewGroup parent) {
+                View row = super.getDropDownView(position, convertView, parent);
+                TextView view = (TextView) row;
+                styleSpinnerRow(view, presets.get(position), true);
+                return row;
+            }
+        };
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        spinner.setAdapter(adapter);
+        spinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                if (suppressSpinner) return;
+                if (position < 0 || position >= presets.size()) return;
+                ApiPresets.Preset preset = presets.get(position);
+                boolean enable = !CustomApiSource.isPresetEnabled(SettingsActivity.this,
+                        preset.id);
+                CustomApiSource.setPresetEnabled(SettingsActivity.this, preset.id, enable);
+                // Rebuild the row list, then put the spinner back on this row without firing
+                // another toggle from the programmatic setSelection.
+                suppressSpinner = true;
+                try {
+                    setupPresetPicker();
+                    Spinner again = findViewById(R.id.customApiPresetSpinner);
+                    if (again != null) again.setSelection(position);
+                    refreshSourceList();
+                } finally {
+                    suppressSpinner = false;
+                }
+                renderCustomApi();
+                Toast.makeText(SettingsActivity.this,
+                        (enable ? "已加入竞速：" : "已移出竞速：") + preset.name,
+                        Toast.LENGTH_SHORT).show();
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {
+            }
+        });
+
+        findViewById(R.id.customApiPresetTestButton).setOnClickListener(v ->
+                testSelectedPreset(presets, spinner.getSelectedItemPosition()));
+        findViewById(R.id.customApiLuckButton).setOnClickListener(v -> tryLuck());
+        renderPresetSummary();
+    }
+
+    /** Name in the accent colour plus the honest one-liner under it. */
+    private void styleSpinnerRow(TextView view, ApiPresets.Preset preset, boolean inDropdown) {
+        if (view == null) return;
+        boolean on = CustomApiSource.isPresetEnabled(this, preset.id);
+        view.setText(preset.name + (inDropdown ? "\n" + preset.summary : ""));
+        view.setTextColor(getColor(on ? R.color.accent : R.color.text_primary));
+        view.setTextSize(inDropdown ? 12 : 13);
+        view.setPadding(dp(4), dp(inDropdown ? 10 : 0), dp(4), dp(inDropdown ? 10 : 0));
+    }
+
+    private void renderPresetSummary() {
+        TextView summary = findViewById(R.id.customApiPresetSummary);
+        if (summary == null) return;
+        String text = CustomApiSource.summary(this);
+        if (text.isEmpty()) {
+            summary.setText("未选择预设 · 仅使用内置音源");
+            summary.setTextColor(getColor(R.color.text_muted));
+        } else {
+            summary.setText("正在参与竞速：" + text);
+            summary.setTextColor(getColor(R.color.accent));
+        }
+    }
+
+    /** Rejects nothing: called after a toggle, the source list reads the new pool. */
+    private void refreshSourceList() {
+        LinearLayout container = findViewById(R.id.sourceContainer);
+        if (container != null) buildSourceList();
+    }
+
+    private void testSelectedPreset(List<ApiPresets.Preset> presets, int position) {
+        if (position < 0 || position >= presets.size()) {
+            Toast.makeText(this, "请先在下拉菜单里选一个预设", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        ApiPresets.Preset preset = presets.get(position);
+        Button button = findViewById(R.id.customApiPresetTestButton);
+        button.setEnabled(false);
+        button.setText("测试中…");
+        Toast.makeText(this, "正在测试 " + preset.name, Toast.LENGTH_SHORT).show();
+        Thread worker = new Thread(() -> {
+            final CustomApiSource.TestResult result =
+                    CustomApiSource.testConnection(this, preset);
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                button.setEnabled(true);
+                button.setText("测试所选预设");
+                Toast.makeText(this, result.message, Toast.LENGTH_LONG).show();
+            });
+        }, "vkeys-preset-test");
+        worker.setDaemon(true);
+        worker.start();
+    }
+
+    /**
+     * 试试运气 against the random-draw endpoint.
+     *
+     * <p>That endpoint answers every call with a song name and a cover but an empty {@code url}
+     * most of the time, so a single draw would usually look like a failure. A few draws are taken
+     * and the first real link is reported; the UI says how many were wasted rather than claiming
+     * the endpoint is broken.</p>
+     */
+    private void tryLuck() {
+        Button button = findViewById(R.id.customApiLuckButton);
+        button.setEnabled(false);
+        button.setText("抽奖中…");
+        final String base = LUCK_ENDPOINT;
+        Thread worker = new Thread(() -> {
+            long start = System.currentTimeMillis();
+            final CustomApiSource.RandomTrack track = CustomApiSource.randomTrack(base);
+            final long elapsed = System.currentTimeMillis() - start;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                button.setEnabled(true);
+                button.setText("试试运气（随机酷我，可能抽到歌也可能抽到空）");
+                if (track == null) {
+                    Toast.makeText(this,
+                            "这次没抽到带直链的歌（该接口多数返回空 url），再点一次试试",
+                            Toast.LENGTH_LONG).show();
+                    return;
+                }
+                new AlertDialog.Builder(this)
+                        .setTitle("抽到了")
+                        .setMessage(track.title + (track.singer.isEmpty() ? ""
+                                : " — " + track.singer)
+                                + "\n\n直链：\n" + track.url
+                                + "\n\n耗时 " + elapsed + " ms")
+                        .setNegativeButton("关闭", null)
+                        .setPositiveButton("播放这条直链", (d, w) ->
+                                openExternal(track.url))
+                        .show();
+            });
+        }, "vkeys-luck");
+        worker.setDaemon(true);
+        worker.start();
+    }
+
+    /** The only endpoint measured to hand out a playable random track on some draws. */
+    private static final String LUCK_ENDPOINT = "https://api.brtl.cn/api/randomkuwo";
+
+    private void openExternal(String url) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (Exception e) {
+            Toast.makeText(this, "没有能打开这个链接的应用", Toast.LENGTH_SHORT).show();
+        }
     }
 
     /**
@@ -110,6 +309,44 @@ public class SettingsActivity extends Activity {
         box.addView(hint);
         box.addView(input);
 
+        // The request vocabulary cannot be guessed reliably from the address alone, and guessing
+        // wrong reports "no results" for a perfectly good endpoint. The user picks it instead.
+        TextView formatLabel = new TextView(this);
+        formatLabel.setText("接口返回格式");
+        formatLabel.setTextColor(getColor(R.color.text_primary));
+        formatLabel.setTextSize(12);
+        LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        labelParams.topMargin = dp(14);
+        box.addView(formatLabel, labelParams);
+
+        final List<ApiPresets.Dialect> dialects = new ArrayList<>();
+        dialects.add(ApiPresets.Dialect.Action);
+        dialects.add(ApiPresets.Dialect.GDStudio);
+        dialects.add(ApiPresets.Dialect.Meting);
+        List<String> dialectLabels = new ArrayList<>();
+        dialectLabels.add("action= (apizero 风格)");
+        dialectLabels.add("types= (GDStudio / 音乐台风格)");
+        dialectLabels.add("server=/type= (Meting 风格)");
+        Spinner dialectSpinner = new Spinner(this);
+        ArrayAdapter<String> dialectAdapter = new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_item, dialectLabels);
+        dialectAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        dialectSpinner.setAdapter(dialectAdapter);
+        dialectSpinner.setSelection(Math.max(0,
+                dialects.indexOf(CustomApiSource.storedPresetDialect(this))));
+        box.addView(dialectSpinner);
+
+        TextView dead = new TextView(this);
+        dead.setText(ApiPresets.KNOWN_DEAD);
+        dead.setTextColor(getColor(R.color.text_muted));
+        dead.setTextSize(11);
+        dead.setLineSpacing(dp(2), 1f);
+        LinearLayout.LayoutParams deadParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        deadParams.topMargin = dp(14);
+        box.addView(dead, deadParams);
+
         new AlertDialog.Builder(this)
                 .setTitle("自定义音源 API")
                 .setView(box)
@@ -122,7 +359,10 @@ public class SettingsActivity extends Activity {
                 .setPositiveButton("保存", (d, w) -> {
                     String raw = input.getText().toString().trim();
                     if (CustomApiSource.saveBaseUrl(this, raw)) {
+                        CustomApiSource.savePresetDialect(this,
+                                dialects.get(dialectSpinner.getSelectedItemPosition()));
                         renderCustomApi();
+                        refreshSourceList();
                         Toast.makeText(this,
                                 raw.isEmpty() ? "已清空自定义 API"
                                         : "已保存，将参与并发竞速",
@@ -257,7 +497,9 @@ public class SettingsActivity extends Activity {
         button.setText("测试中…");
         Toast.makeText(this, "正在测试 " + base, Toast.LENGTH_SHORT).show();
         Thread worker = new Thread(() -> {
-            final CustomApiSource.TestResult result = CustomApiSource.testConnection(base);
+            final CustomApiSource.TestResult result =
+                    CustomApiSource.testConnection(base,
+                            CustomApiSource.storedPresetDialect(this));
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 button.setEnabled(true);
