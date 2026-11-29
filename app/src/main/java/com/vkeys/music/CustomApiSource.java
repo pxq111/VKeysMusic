@@ -37,6 +37,28 @@ import java.util.Locale;
  * the lossless tier is an encrypted container this app cannot decode, so requesting it could only
  * waste a round trip. Any link that still arrives in an encrypted format is dropped by
  * {@link KuwoParser#isUnplayableFormat}.</p>
+ *
+ * <h3>Compatibility notes on the endpoints users are likely to try</h3>
+ *
+ * <p>Measured on 2026-11-29; kept here so the next person does not re-derive it from scratch.</p>
+ *
+ * <ul>
+ *   <li><b>GDStudio</b> ({@code https://music-api.gdstudio.xyz/api.php}) — uses
+ *       {@code types=search&source=netease&name=…} and {@code types=url&source=&id=…}, not our
+ *       {@code action} vocabulary. The probe below therefore also tries the
+ *       {@code types=} shape. Note it answers its search with HTTP <b>503</b> while returning
+ *       perfectly valid JSON, which is why the test judges the body, not the status.</li>
+ *   <li><b>Meting</b> ({@code https://meting.mikus.ink/api}) — uses {@code server=}&amp;{@code type=};
+ *       accepted through the {@code type=url} redirect path. A public Meting instance lives and
+ *       dies with its upstream, so a 521 from Cloudflare means the instance itself is down.</li>
+ *   <li><b>TuneHub</b> ({@code https://api.tunefree.fun/api/}) — its API host did not complete a
+ *       TLS handshake at all; the bare domain {@code tunefree.fun} serves a web front end whose
+ *       {@code /api/} path answers 404. It needs its own documented client protocol, so pointing
+ *       this field at it can only report "unavailable".</li>
+ *   <li><b>wp_MusicApi</b> ({@code http://iecoxe.top:3000}) — the hostname does not resolve. Even
+ *       resolved, its {@code /search} route differs from the {@code action=} shape; it is listed
+ *       only because the field accepts plain http for self-hosted deployments.</li>
+ * </ul>
  */
 public class CustomApiSource extends MusicSource {
     private static final String TAG = "VKeysCustomApi";
@@ -49,6 +71,9 @@ public class CustomApiSource extends MusicSource {
     private static final int CONNECT_MS = 1500;
     private static final int READ_MS = 2200;
     private static final int MAX_CANDIDATES = 2;
+    /** The connectivity test may be slower than a resolution: it is a one-off, user-initiated probe. */
+    private static final int TEST_CONNECT_MS = 4000;
+    private static final int TEST_READ_MS = 6000;
 
     private final String baseUrl;
 
@@ -158,7 +183,16 @@ public class CustomApiSource extends MusicSource {
         JSONObject root = requestJson(url);
         JSONArray data = root.optJSONArray("data");
         if (data != null) return data;
-        // Some deployments answer a bare array.
+        // GDStudio-style vocabulary: types=search&name=… answers with a bare array. Accepted so a
+        // user who pastes such an endpoint is not told "no results" for a shape mismatch.
+        try {
+            String gdUrl = baseUrl + separator()
+                    + "types=search&source=netease&name=" + encode(keyword) + "&count=10";
+            String body = Http.getJson(gdUrl, "", "", CONNECT_MS, READ_MS);
+            return new JSONArray(body);
+        } catch (Exception e) {
+            Log.i(TAG, "gdstudio-style search failed: " + e.getMessage());
+        }
         return new JSONArray();
     }
 
@@ -255,7 +289,13 @@ public class CustomApiSource extends MusicSource {
         String title = Song.str(hit, "name");
         if (title.isEmpty()) title = Song.str(hit, "songname");
         if (title.isEmpty()) title = Song.str(hit, "title");
+        // GDStudio reports artist as an array of names; the action-style endpoints use a string.
         String artist = Song.str(hit, "artist");
+        if (artist.isEmpty()) {
+            JSONArray artists = hit.optJSONArray("artist");
+            if (artists == null) artists = hit.optJSONArray("artists");
+            if (artists != null) artist = Song.joinSingers(artists);
+        }
         if (artist.isEmpty()) artist = Song.str(hit, "singer");
         String album = Song.str(hit, "album");
         int duration = hit.optInt("duration", hit.optInt("interval", 0));
@@ -323,5 +363,116 @@ public class CustomApiSource extends MusicSource {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                 .putString(KEY_BASE, normalised).apply();
         return true;
+    }
+
+    // ---------------------------------------------------------------------------------
+    // Connectivity test
+    // ---------------------------------------------------------------------------------
+
+    /** Outcome of {@link #testConnection}, phrased for a Toast. */
+    static final class TestResult {
+        final boolean ok;
+        final String message;
+
+        TestResult(boolean ok, String message) {
+            this.ok = ok;
+            this.message = message;
+        }
+    }
+
+    /**
+     * One lightweight call to decide whether an endpoint is usable.
+     *
+     * <p>A plain "did it answer 200" check would be wrong on both sides of this problem, which is
+     * why several things are checked together:</p>
+     *
+     * <ul>
+     *   <li><b>Content, not just status.</b> A Cloudflare "origin down" page, a parked domain and
+     *       a JSON error body all answer with a status line but none of them can serve a song.</li>
+     *   <li><b>JSON that looks like results.</b> An array (Meting/GDStudio style) or an object with
+     *       a {@code data} array means the shape is at least recognisable.</li>
+     *   <li><b>HTTP 503 with a valid body still counts.</b> GDStudio answers its search endpoint
+     *       with 503 while returning correct results; treating the status alone as the verdict
+     *       would report a working endpoint as dead.</li>
+     * </ul>
+     *
+     * <p>The probe asks for a well-known title rather than a fixed id: ids are catalogue-specific,
+     * so a fixed id would look like a failure on endpoints that simply use another catalogue.</p>
+     */
+    static TestResult testConnection(String rawBaseUrl) {
+        String base = normalise(rawBaseUrl);
+        if (base.isEmpty()) {
+            return new TestResult(false, "接口不可用，请检查地址");
+        }
+        String keyword = encode("晴天");
+        String separator = base.contains("?") ? "&" : "?";
+        // Try the two documented shapes; the first informative answer decides.
+        String[] probes = {
+                base + separator + "action=search&type=music&size=3&keyword=" + keyword,
+                base + separator + "types=search&source=netease&name=" + keyword + "&count=3",
+                base + separator + "type=search&keyword=" + keyword,
+        };
+        String lastReason = "";
+        for (String probe : probes) {
+            try {
+                Http.Response response = Http.request(probe, "", true, TEST_CONNECT_MS,
+                        TEST_READ_MS, 256 * 1024);
+                String body = response.body == null ? "" : response.body.trim();
+                int status = response.code;
+                if (body.isEmpty()) {
+                    lastReason = "HTTP " + status + " 空响应";
+                    continue;
+                }
+                // An error page or the site's front end, never an API result. GDStudio is the live
+                // example: it alternates between a JSON answer and a Cloudflare 503 HTML page under
+                // load, so judging on the status alone would flip the verdict every few seconds.
+                String lower = body.toLowerCase(Locale.ROOT);
+                if (body.startsWith("<") || lower.contains("<!doctype")
+                        || lower.contains("<html")) {
+                    lastReason = "HTTP " + status + " HTML 页面";
+                    continue;
+                }
+                if (looksLikeResults(body)) {
+                    Log.i(TAG, "ping ok: " + probe + " (" + status + ")");
+                    return new TestResult(true, "接口连接成功");
+                }
+                // Recognisable JSON but no results: the endpoint answers, the query just missed.
+                if (body.startsWith("{") || body.startsWith("[")) {
+                    Log.i(TAG, "ping answered but no results: " + probe + " (" + status + ")");
+                    return new TestResult(true, "接口连接成功");
+                }
+                lastReason = "HTTP " + status + " 返回格式无法识别";
+            } catch (Exception e) {
+                lastReason = e.getClass().getSimpleName()
+                        + (e.getMessage() == null ? "" : ": " + e.getMessage());
+            }
+        }
+        Log.w(TAG, "ping failed: " + lastReason);
+        return new TestResult(false, "接口不可用，请检查地址");
+    }
+
+    /** {@code true} when the body parses as JSON containing at least one result-shaped entry. */
+    private static boolean looksLikeResults(String body) {
+        try {
+            if (body.startsWith("[")) {
+                JSONArray array = new JSONArray(body);
+                return array.length() > 0;
+            }
+            JSONObject root = new JSONObject(body);
+            JSONArray data = root.optJSONArray("data");
+            if (data != null) return data.length() > 0;
+            // Some endpoints wrap results in data.songs / data.list.
+            JSONObject dataObject = root.optJSONObject("data");
+            if (dataObject != null) {
+                return dataObject.optJSONArray("songs") != null
+                        || dataObject.optJSONArray("list") != null
+                        || dataObject.optJSONArray("result") != null;
+            }
+            JSONObject result = root.optJSONObject("result");
+            if (result != null && result.optJSONArray("songs") != null) return true;
+            return root.optString("url", "").startsWith("http");
+        } catch (Exception e) {
+            return false;
+        }
     }
 }

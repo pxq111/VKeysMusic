@@ -36,6 +36,7 @@ public class SettingsActivity extends Activity {
         findViewById(R.id.jsPluginButton).setOnClickListener(v -> showJsDialog());
         findViewById(R.id.sessDataButton).setOnClickListener(v -> showSessDataDialog());
         findViewById(R.id.customApiButton).setOnClickListener(v -> showCustomApiDialog());
+        findViewById(R.id.customApiTestButton).setOnClickListener(v -> testCustomApi());
         renderCustomApi();
 
         aiDoubaoHint = findViewById(R.id.aiDoubaoHint);
@@ -236,6 +237,36 @@ public class SettingsActivity extends Activity {
                     Toast.makeText(this, "插件已保存（当前不执行）", Toast.LENGTH_SHORT).show();
                 })
                 .show();
+    }
+
+    /**
+     * Pings the configured endpoint and reports the verdict.
+     *
+     * <p>Runs on a worker thread: the probe is a real network call with multi-second timeouts, and
+     * blocking the main thread for it would freeze the settings page. The button is disabled while
+     * a probe is in flight so a double tap cannot stack two probes on the same address.</p>
+     */
+    private void testCustomApi() {
+        String base = CustomApiSource.storedBaseUrl(this);
+        if (base.isEmpty()) {
+            Toast.makeText(this, "请先设置自定义 API 地址", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        android.widget.Button button = findViewById(R.id.customApiTestButton);
+        button.setEnabled(false);
+        button.setText("测试中…");
+        Toast.makeText(this, "正在测试 " + base, Toast.LENGTH_SHORT).show();
+        Thread worker = new Thread(() -> {
+            final CustomApiSource.TestResult result = CustomApiSource.testConnection(base);
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                button.setEnabled(true);
+                button.setText("测试连接");
+                Toast.makeText(this, result.message, Toast.LENGTH_SHORT).show();
+            });
+        }, "vkeys-api-test");
+        worker.setDaemon(true);
+        worker.start();
     }
 
     private int dp(int value) {
