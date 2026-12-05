@@ -61,6 +61,13 @@ public class AboutActivity extends Activity {
     private static final List<Release> RELEASES = new ArrayList<>();
 
     static {
+        RELEASES.add(new Release("2.3.0  (MINOR · 歌词字体库)",
+                "六款开源歌词字体 + 重做的字体选择器",
+                "新增朱雀仿宋、思源宋体、思源黑体、得意黑、方舟像素五款字体，与霞鹜文楷共六款可选",
+                "全部为 SIL OFL 1.1 开源授权，裁剪到 3970 个常用字符，单个体积 0.7–2.3 MB",
+                "字体选择器重做：深色卡片、20dp 圆角、每行用该字体预览同一句歌词，当前项橙色标记",
+                "播放页与「我的」共用同一个选择器，不再各写一套逻辑",
+                "选中即生效：整页歌词与迷你歌词立刻换字形，桌面歌词在下次显示时同步"));
         RELEASES.add(new Release("2.2.4  (MINOR · 歌词字体可用)",
                 "歌词页的「字体」入口从占位提示变成真正可用的切换器",
                 "修复点了只弹「字体包准备中，下一版本可用」：字体其实早就打包在 APK 里（assets/fonts，1.8 MB 霞鹜文楷 GB2312 一级子集）",

@@ -1,7 +1,6 @@
 package com.vkeys.music;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.Intent;
 import android.os.Bundle;
 import android.view.View;
@@ -65,30 +64,9 @@ public class MineActivity extends Activity {
         if (face != null) fontValue.setTypeface(face);
     }
 
-    /** Two-option chooser; each option is previewed in its own typeface. */
+    /** Same picker as the lyrics page, so the two entry points cannot drift apart. */
     private void chooseFont() {
-        if (!FontManager.assetAvailable(this)) {
-            new AlertDialog.Builder(this)
-                    .setTitle("字体不可用")
-                    .setMessage("字体文件缺失，已回退到系统字体。")
-                    .setPositiveButton("好", null)
-                    .show();
-            return;
-        }
-        String[] options = new String[]{"系统字体", "霞鹜文楷（歌词）"};
-        int checked = FontManager.ID_WENKAI.equals(FontManager.selectedId(this)) ? 1 : 0;
-        new AlertDialog.Builder(this)
-                .setTitle("歌词字体")
-                .setSingleChoiceItems(options, checked, (dialog, which) -> {
-                    FontManager.select(this, which == 1 ? FontManager.ID_WENKAI
-                            : FontManager.ID_SYSTEM);
-                    renderFontValue();
-                    dialog.dismiss();
-                    android.widget.Toast.makeText(this, "已切换为 " + options[which],
-                            android.widget.Toast.LENGTH_SHORT).show();
-                })
-                .setNegativeButton("取消", null)
-                .show();
+        LyricFontPicker.show(this, this::renderFontValue);
     }
 
     @Override

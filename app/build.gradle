@@ -50,8 +50,10 @@ android {
         //         local cover (file:// or content://) threw and the row kept its placeholder.
         //   2.2.4 feature: the lyric font chip is live — the bundled WenKai subset was already in
         //         assets and the preference already existed, only the entry was a placeholder.
-        versionCode 28
-        versionName "2.2.4"
+        //   2.3.0 feature: five more OFL faces (Zhuque/Source Han Serif/Source Han Sans/Smiley
+        //         Sans/Ark Pixel, all subset to 3970 glyphs) and a real picker card with previews.
+        versionCode 29
+        versionName "2.3.0"
         resConfigs "zh", "en"
     }
 

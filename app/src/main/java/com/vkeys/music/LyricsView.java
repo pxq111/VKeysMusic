@@ -53,8 +53,9 @@ public class LyricsView extends View {
     /** Compact rendering for the inline preview on the player page. */
     private boolean compact = false;
     /**
-     * User-selected lyric face (null = the platform sans-serif). Resolved once per view; the
-     * font switch recreates the lyric views, so there is no live-update path to maintain.
+     * User-selected lyric face (null = the platform sans-serif). Applied live: the picker calls
+     * this on both lyric views the moment a face is chosen, so the change is visible while the
+     * page is open instead of on the next cold start.
      */
     private Typeface baseTypeface = null;
 

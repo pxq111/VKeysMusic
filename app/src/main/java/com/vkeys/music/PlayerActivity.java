@@ -3,7 +3,6 @@ package com.vkeys.music;
 import android.animation.ObjectAnimator;
 import android.animation.PropertyValuesHolder;
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -702,32 +701,13 @@ public class PlayerActivity extends Activity {
     /**
      * Lyric typeface chooser, opened from the chip on the lyrics page.
      *
-     * <p>Only two options on purpose: the system face and the bundled 霞鹜文楷 subset (GB2312
-     * level-1, 1.8 MB) which covers every common lyric character without shipping the 13 MB
-     * original. Rare characters fall back to the system font through normal font fallback.</p>
+     * <p>All bundled faces are open-source (SIL OFL) subsets of the same 3970-character set
+     * (ASCII + GB2312 level-1 + CJK punctuation); rare characters fall back to the system font
+     * through normal font fallback. The picker itself lives in {@link LyricFontPicker} so this
+     * page and 我的 share one dialog instead of two drifting copies.</p>
      */
     private void chooseLyricFont() {
-        if (!FontManager.assetAvailable(this)) {
-            new AlertDialog.Builder(this)
-                    .setTitle("字体不可用")
-                    .setMessage("字体文件缺失，已回退到系统字体。")
-                    .setPositiveButton("好", null)
-                    .show();
-            return;
-        }
-        final String[] options = {"系统字体", "霞鹜文楷（歌词）"};
-        int checked = FontManager.ID_WENKAI.equals(FontManager.selectedId(this)) ? 1 : 0;
-        new AlertDialog.Builder(this)
-                .setTitle("歌词字体")
-                .setSingleChoiceItems(options, checked, (dialog, which) -> {
-                    FontManager.select(this,
-                            which == 1 ? FontManager.ID_WENKAI : FontManager.ID_SYSTEM);
-                    applyLyricFont();
-                    dialog.dismiss();
-                    toast("已切换为 " + options[which]);
-                })
-                .setNegativeButton("取消", null)
-                .show();
+        LyricFontPicker.show(this, this::applyLyricFont);
     }
 
     /** Pushes the saved selection into both lyric surfaces and the chip that shows it. */
