@@ -40,6 +40,9 @@ final class BilibiliHeatSearch {
     /** Pages merged per keyword: 20 videos each, doubling the pool the heat ranking sees. */
     private static final int SEARCH_PAGES = 2;
 
+    /** How many Bilibili rows the top search box shows. */
+    private static final int MAX_SONGS = 10;
+
     /**
      * Bilibili answers -412 (risk control) after a burst of searches, and a 200-with-nothing
      * payload is the softer form of the same thing. Requests are paced and the whole feature
@@ -63,8 +66,7 @@ final class BilibiliHeatSearch {
     private BilibiliHeatSearch() {
     }
 
-    /** One ranked candidate. */
-    static final class Hit {
+    /** One ranked candidate. */    static final class Hit {
         final String bvid;
         final String title;
         final int durationMs;
@@ -92,6 +94,70 @@ final class BilibiliHeatSearch {
             return bvid + " play=" + play + " 弹幕=" + danmaku + " 点赞=" + like
                     + " 收藏=" + favorites + " 时长=" + (durationMs / 1000) + "s"
                     + " score=" + score + " 「" + title + "」";
+        }
+    }
+
+    /**
+     * Top-search-box results: playable songs, hottest first.
+     *
+     * <p>Unlike {@link #find}, this does not need a target song to compare against — it is the
+     * user's own keyword — so the only gates are "is a real video", the duration window and the
+     * junk-title list. Everything returned here carries a {@code bili:<bvid>} id, which means the
+     * pool can open it directly: no catalogue lookup, no second search, nothing to fail.</p>
+     */
+    static List<Song> searchSongs(Context context, String keyword) {
+        List<Song> out = new ArrayList<>();
+        if (keyword == null || keyword.trim().isEmpty()) return out;
+        long cooling = riskCooldownUntil - System.currentTimeMillis();
+        if (cooling > 0) {
+            Log.i(TAG, "B站搜索：风控冷却中，还有 " + (cooling / 1000) + "s，本轮跳过");
+            return out;
+        }
+        String cookie = context == null ? "" : BiliCookieStore.cookieHeader(context);
+        // One page is enough for a ten-row list, and it keeps the search box snappy.
+        JSONArray results = searchPage(keyword.trim(), cookie, 1);
+        if (results == null) {
+            Log.i(TAG, "B站搜索「" + keyword + "」无结果");
+            return out;
+        }
+
+        List<Ranked> ranked = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
+        for (int i = 0; i < results.length(); i++) {
+            JSONObject item = results.optJSONObject(i);
+            if (item == null || !"video".equals(Song.str(item, "type"))) continue;
+            String bvid = Song.str(item, "bvid");
+            if (bvid.isEmpty() || !seen.add(bvid)) continue;
+            String title = SongMatch.stripMarkup(Song.str(item, "title"));
+            if (title.isEmpty() || isJunkTitle(title)) continue;
+            int durationMs = SongMatch.parseDurationToMs(Song.str(item, "duration"));
+            if (durationMs < MIN_DURATION_MS || durationMs > MAX_DURATION_MS) continue;
+            String cover = Song.str(item, "pic");
+            if (cover.startsWith("//")) cover = "https:" + cover;
+            String mid = "bili:" + bvid;
+            Song song = new Song(mid, mid, title, Song.str(item, "author"), "", "", cover,
+                    "B站", Math.max(1, durationMs / 1000));
+            long score = item.optLong("play", 0) + item.optLong("video_review", 0) * 5L
+                    + item.optLong("like", 0) * 10L;
+            ranked.add(new Ranked(song, score));
+        }
+        // Hottest first, the same formula the fallback uses, so both surfaces agree on "best".
+        java.util.Collections.sort(ranked, (a, b) -> Long.compare(b.score, a.score));
+        List<Song> songs = new ArrayList<>();
+        for (int i = 0; i < ranked.size() && i < MAX_SONGS; i++) songs.add(ranked.get(i).song);
+        Log.i(TAG, "B站搜索「" + keyword + "」→ 原始 " + results.length()
+                + " 条，可播 " + songs.size());
+        return songs;
+    }
+
+    /** A song plus the engagement score that orders it. */
+    private static final class Ranked {
+        final Song song;
+        final long score;
+
+        Ranked(Song song, long score) {
+            this.song = song;
+            this.score = score;
         }
     }
 

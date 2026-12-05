@@ -177,6 +177,13 @@ public class BilibiliMusicSource extends MusicSource {
         if (context == null) throw new IOException("缺少 Context，跳过 B 站");
 
         String cookie = BiliCookieStore.cookieHeader(context);
+        // A song picked from the Bilibili section of the search box already carries its bvid in
+        // the mid; open exactly that video. Searching again would be slower and could land on a
+        // different upload than the row the user tapped.
+        String direct = song.mid.startsWith("bili:") ? song.mid.substring("bili:".length()) : "";
+        if (!direct.isEmpty()) {
+            return candidatesForPreferred(song, direct, cookie);
+        }
         // Heat-search winner: open exactly that upload. A second search here would have to guess
         // again and could easily land on a different video than the one the ranking chose.
         String preferred = preferredBvid(song);

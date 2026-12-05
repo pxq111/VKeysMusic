@@ -61,6 +61,14 @@ public class AboutActivity extends Activity {
     private static final List<Release> RELEASES = new ArrayList<>();
 
     static {
+        RELEASES.add(new Release("2.6.0  (MINOR · 搜索接入 B 站)",
+                "顶部搜索框同时搜 B 站，B 站结果排在最前，并且点开就能播",
+                "搜索结果 = B 站（最多 10 首）+ 曲库，B 站行带视频封面、UP 主与时长",
+                "B 站行直接携带 bili:<bvid> 身份，点击即播，不经过曲库补全，也不会有二次搜索",
+                "播放这类歌曲时 B 站排在音源池首位，只有它失败才会轮到其他源",
+                "封面按 B 站图片域名单独使用 bilibili Referer，避免 CDN 拒绝外链",
+                "任一侧搜索失败只影响自己的区块；两边都没结果才提示没找到",
+                "沿用热度排序（播放 + 弹幕×5 + 点赞×10）与风控节流"));
         RELEASES.add(new Release("2.5.1  (PATCH · B 站权重)",
                 "B 站音源提到聚合源之前，并放宽门槛让它真的能被选中",
                 "音源池顺序改为：酷我 → 自定义 API → B 站 → GDStudio → 酷狗 → Meting → 短视频 → VKeys",

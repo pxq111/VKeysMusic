@@ -112,7 +112,9 @@ public class SourceRepository {
      */
     public List<MusicSource> playbackSources(Song song) {
         List<MusicSource> sources = playbackSources();
-        if (song == null || !BilibiliMusicSource.hasPreferred(song)) return sources;
+        boolean biliSong = song != null && (song.mid.startsWith("bili:")
+                || BilibiliMusicSource.hasPreferred(song));
+        if (!biliSong) return sources;
         MusicSource bili = null;
         for (MusicSource source : sources) {
             if (source instanceof BilibiliMusicSource) {

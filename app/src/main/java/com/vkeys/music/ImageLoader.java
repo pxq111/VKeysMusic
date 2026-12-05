@@ -157,7 +157,9 @@ public final class ImageLoader {
             conn.setReadTimeout(9000);
             conn.setInstanceFollowRedirects(true);
             conn.setRequestProperty("User-Agent", Http.UA);
-            conn.setRequestProperty("Referer", Http.QQ_REFERER);
+            // Bilibili's image CDN refuses a foreign referer; QQ's artwork CDN is the opposite.
+            conn.setRequestProperty("Referer", key.contains("hdslb.com")
+                    ? "https://www.bilibili.com/" : Http.QQ_REFERER);
             conn.setRequestProperty("Accept-Encoding", "identity");
             int code = conn.getResponseCode();
             if (code < 200 || code >= 300) return null;

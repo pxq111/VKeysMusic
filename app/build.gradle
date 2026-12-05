@@ -58,8 +58,10 @@ android {
         //         play + danmaku*5 + like*10 ranking) as the resolver's last-resort fallback.
         //   2.5.1 tuning: Bilibili promoted above the aggregators, 6s duration tolerance,
         //         two search pages per keyword, heat floor lowered to 3000 plays.
-        versionCode 32
-        versionName "2.5.1"
+        //   2.6.0 search: the top search box now asks Bilibili too; its rows lead the list with
+        //         the video's own cover, duration and playable bili:<bvid> identity.
+        versionCode 33
+        versionName "2.6.0"
         resConfigs "zh", "en"
     }
 

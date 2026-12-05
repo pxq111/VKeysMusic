@@ -283,39 +283,52 @@ public class SearchActivity extends Activity {
         songList.setVisibility(View.GONE);
 
         executor.execute(() -> {
+            // Bilibili rows lead: everything found there is playable in-app, and each row already
+            // carries its own cover and duration. The catalogue is merged behind them, and either
+            // side failing only removes its own section instead of blanking the page.
+            List<Song> bili = new ArrayList<>();
             try {
-                final List<Song> songs = ApiClient.search(query);
-                mainHandler.post(() -> {
-                    // A newer search superseded this one: drop the stale result entirely.
-                    if (isFinishing() || isDestroyed() || token != searchToken) return;
-                    searching = false;
-                    progress.setVisibility(View.GONE);
-                    results.clear();
-                    results.addAll(songs);
-                    // The adapter shares this exact list, so filling it in place plus a direct
-                    // refresh is what makes the rows appear.
-                    adapter.notifyDataSetChanged();
-                    if (songs.isEmpty()) {
-                        status.setText("没有找到相关歌曲");
-                        emptyText.setVisibility(View.VISIBLE);
-                        songList.setVisibility(View.GONE);
-                    } else {
-                        status.setText("找到 " + songs.size() + " 首 · 点击卡片播放");
-                        songList.setVisibility(View.VISIBLE);
-                    }
-                });
-            } catch (final Exception e) {
-                mainHandler.post(() -> {
-                    if (isFinishing() || isDestroyed() || token != searchToken) return;
-                    searching = false;
-                    progress.setVisibility(View.GONE);
-                    String message = e.getMessage() == null ? "搜索失败" : e.getMessage();
-                    status.setText(message);
-                    emptyText.setText("搜索失败，请检查网络后重试");
+                bili = BilibiliHeatSearch.searchSongs(this, query);
+            } catch (Exception e) {
+                android.util.Log.w("VKeysSearch", "bili search failed: " + e.getMessage());
+            }
+            List<Song> catalogue = new ArrayList<>();
+            String error = "";
+            try {
+                catalogue = ApiClient.search(query);
+            } catch (Exception e) {
+                error = e.getMessage() == null ? "搜索失败" : e.getMessage();
+            }
+            final List<Song> songs = new ArrayList<>();
+            songs.addAll(bili);
+            songs.addAll(catalogue);
+            final int biliCount = bili.size();
+            final String failure = error;
+            mainHandler.post(() -> {
+                // A newer search superseded this one: drop the stale result entirely.
+                if (isFinishing() || isDestroyed() || token != searchToken) return;
+                searching = false;
+                progress.setVisibility(View.GONE);
+                results.clear();
+                results.addAll(songs);
+                // The adapter shares this exact list, so filling it in place plus a direct
+                // refresh is what makes the rows appear.
+                adapter.notifyDataSetChanged();
+                if (songs.isEmpty()) {
+                    status.setText(failure.isEmpty() ? "没有找到相关歌曲" : failure);
+                    emptyText.setText(failure.isEmpty()
+                            ? "没有找到相关歌曲" : "搜索失败，请检查网络后重试");
                     emptyText.setVisibility(View.VISIBLE);
                     songList.setVisibility(View.GONE);
-                });
-            }
+                } else {
+                    status.setText(biliCount > 0
+                            ? "B站 " + biliCount + " 首 · 曲库 " + (songs.size() - biliCount)
+                            + " 首 · 点击卡片播放"
+                            : "找到 " + songs.size() + " 首 · 点击卡片播放");
+                    songList.setVisibility(View.VISIBLE);
+                    emptyText.setVisibility(View.GONE);
+                }
+            });
         });
     }
 
