@@ -46,8 +46,10 @@ android {
         //   2.2.2 fixes: local playback was dead — preparePlayer() accepted http(s) only, so a
         //         downloaded song was rejected as "empty address"; Downloads are now opened by
         //         content URI and carry their embedded artwork.
-        versionCode 26
-        versionName "2.2.2"
+        //   2.2.3 fixes: the list's cover loader still opened every URL as HttpURLConnection, so a
+        //         local cover (file:// or content://) threw and the row kept its placeholder.
+        versionCode 27
+        versionName "2.2.3"
         resConfigs "zh", "en"
     }
 

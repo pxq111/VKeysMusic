@@ -49,34 +49,21 @@ public final class ImageLoader {
         POOL.execute(new Runnable() {
             @Override
             public void run() {
-                HttpURLConnection conn = null;
-                try {
-                    conn = (HttpURLConnection) new URL(key).openConnection();
-                    conn.setConnectTimeout(7000);
-                    conn.setReadTimeout(9000);
-                    conn.setInstanceFollowRedirects(true);
-                    conn.setRequestProperty("User-Agent", Http.UA);
-                    conn.setRequestProperty("Referer", Http.QQ_REFERER);
-                    conn.setRequestProperty("Accept-Encoding", "identity");
-                    int code = conn.getResponseCode();
-                    if (code < 200 || code >= 300) return;
-                    try (InputStream input = conn.getInputStream()) {
-                        Bitmap bitmap = BitmapFactory.decodeStream(input);
-                        if (bitmap == null) return;
-                        CACHE.put(key, bitmap);
-                        view.post(new Runnable() {
-                            @Override
-                            public void run() {
-                                if (key.equals(view.getTag())) {
-                                    view.setImageBitmap(bitmap);
-                                }
-                            }
-                        });
+                // fetch() is the single entry point that knows about local artwork as well: a
+                // downloaded song's cover is a file:// URI (embedded art) or a content:// row (the
+                // sidecar JPEG). Opening it as an HttpURLConnection threw MalformedURLException and
+                // the list silently kept its placeholder, which is why local covers never appeared
+                // even though the bytes were right there.
+                final Bitmap bitmap = fetch(key);
+                if (bitmap == null) return;
+                view.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (key.equals(view.getTag())) {
+                            view.setImageBitmap(bitmap);
+                        }
                     }
-                } catch (Exception ignored) {
-                } finally {
-                    if (conn != null) conn.disconnect();
-                }
+                });
             }
         });
     }

@@ -61,6 +61,11 @@ public class AboutActivity extends Activity {
     private static final List<Release> RELEASES = new ArrayList<>();
 
     static {
+        RELEASES.add(new Release("2.2.3  (PATCH · 本地封面显示)",
+                "本地音乐的封面终于能显示了：列表、播放页、迷你播放器统一走同一条加载路径",
+                "修复本地封面不显示：列表的图片加载器把 file:// / content:// 当成网络地址打开，直接异常并保留占位图",
+                "网络封面与本地封面现在共用同一条解码与缓存路径，行为一致",
+                "通知栏与锁屏的本地封面在 2.2.2 已修复，本版补齐界面内的显示"));
         RELEASES.add(new Release("2.2.2  (PATCH · 本地音乐可播放)",
                 "本地音乐真正直接播放磁盘上的文件，并显示歌曲自带的专辑封面",
                 "修复点本地歌曲却去走网络解析：播放前的地址校验只放行 http，本地文件被当成空地址丢弃",
