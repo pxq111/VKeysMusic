@@ -381,7 +381,13 @@ public class LyricsOverlay {
             setBackgroundColor(Color.TRANSPARENT);
             setPadding(dp(16), 0, dp(16), 0);
 
-            Typeface bold = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD);
+            // Same face as the in-app lyrics when the user picked 霞鹜文楷. This view's context is
+            // the playback service, so the preference is read straight from there; a missing asset
+            // degrades to the system font instead of breaking the overlay.
+            Typeface base = FontManager.lyricTypeface(getContext());
+            if (base == null) base = Typeface.SANS_SERIF;
+            Typeface bold = Typeface.create(base, Typeface.BOLD);
+            Typeface normal = Typeface.create(base, Typeface.NORMAL);
             // Main lyric: white text with a dark outline, readable on any wallpaper.
             textPaint.setTypeface(bold);
             textPaint.setTextAlign(Paint.Align.CENTER);
@@ -398,7 +404,7 @@ public class LyricsOverlay {
             strokePaint.setColor(0xB3000000);
 
             // Next line: dimmer, but the same outline treatment.
-            nextPaint.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL));
+            nextPaint.setTypeface(normal);
             nextPaint.setTextAlign(Paint.Align.CENTER);
             nextPaint.setColor(0xDDE8E8EA);
             nextPaint.setTextSize(sp(12));
@@ -408,7 +414,7 @@ public class LyricsOverlay {
             nextStrokePaint.setStrokeWidth(dp(2.6f));
             nextStrokePaint.setStrokeJoin(Paint.Join.ROUND);
             nextStrokePaint.setTextAlign(Paint.Align.CENTER);
-            nextStrokePaint.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL));
+            nextStrokePaint.setTypeface(normal);
             nextStrokePaint.setTextSize(sp(12));
             nextStrokePaint.setColor(0xA6000000);
 

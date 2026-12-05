@@ -61,6 +61,13 @@ public class AboutActivity extends Activity {
     private static final List<Release> RELEASES = new ArrayList<>();
 
     static {
+        RELEASES.add(new Release("2.2.4  (MINOR · 歌词字体可用)",
+                "歌词页的「字体」入口从占位提示变成真正可用的切换器",
+                "修复点了只弹「字体包准备中，下一版本可用」：字体其实早就打包在 APK 里（assets/fonts，1.8 MB 霞鹜文楷 GB2312 一级子集）",
+                "切换后整页歌词与播放页的迷你歌词立即生效，无需重启",
+                "字体入口本身会显示当前选择并用该字体预览",
+                "桌面悬浮歌词也同样使用所选字体（下次显示时生效）",
+                "系统字体与霞鹜文楷两种选项，冷僻字自动回落到系统字体"));
         RELEASES.add(new Release("2.2.3  (PATCH · 本地封面显示)",
                 "本地音乐的封面终于能显示了：列表、播放页、迷你播放器统一走同一条加载路径",
                 "修复本地封面不显示：列表的图片加载器把 file:// / content:// 当成网络地址打开，直接异常并保留占位图",

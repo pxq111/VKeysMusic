@@ -3,6 +3,7 @@ package com.vkeys.music;
 import android.animation.ObjectAnimator;
 import android.animation.PropertyValuesHolder;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -205,6 +206,9 @@ public class PlayerActivity extends Activity {
         android.graphics.Typeface lyricFace = FontManager.lyricTypeface(this);
         lyricsView.setLyricTypeface(lyricFace);
         inlineLyrics.setLyricTypeface(lyricFace);
+        // The chip doubles as the current-value preview, so it must show the saved face too.
+        fontLabel.setText(FontManager.label(this));
+        if (lyricFace != null) fontLabel.setTypeface(lyricFace);
 
         pagerAdapter = new PagerAdapter();
         pager.setAdapter(pagerAdapter);
@@ -273,8 +277,10 @@ public class PlayerActivity extends Activity {
         reportButton.setOnClickListener(v -> confirmReportSource());
         overlayLockLabel.setOnClickListener(
                 v -> PlaybackLauncher.sendAction(this, PlaybackService.ACTION_TOGGLE_OVERLAY_LOCK));
-        // Font switching is staged: the subset font is not bundled yet, so the entry explains.
-        fontLabel.setOnClickListener(v -> toast("字体包准备中，下一版本可用"));
+        // Font switching is live now: the WenKai subset ships inside the APK (assets/fonts), the
+        // preference already backed the row in 我的, and both lyric views accept a typeface — this
+        // entry used to be the last "next version" placeholder left in the player.
+        fontLabel.setOnClickListener(v -> chooseLyricFont());
 
         // Tapping the artwork slides to the lyrics page.
         cover.setOnClickListener(v -> pager.setCurrentItem(PAGE_LYRICS, true));
@@ -691,6 +697,48 @@ public class PlayerActivity extends Activity {
     private void forceRetryCurrentSong() {
         toast("正在强制重试：清空缓存、重置熔断…");
         PlaybackLauncher.sendAction(this, PlaybackService.ACTION_FORCE_RETRY);
+    }
+
+    /**
+     * Lyric typeface chooser, opened from the chip on the lyrics page.
+     *
+     * <p>Only two options on purpose: the system face and the bundled 霞鹜文楷 subset (GB2312
+     * level-1, 1.8 MB) which covers every common lyric character without shipping the 13 MB
+     * original. Rare characters fall back to the system font through normal font fallback.</p>
+     */
+    private void chooseLyricFont() {
+        if (!FontManager.assetAvailable(this)) {
+            new AlertDialog.Builder(this)
+                    .setTitle("字体不可用")
+                    .setMessage("字体文件缺失，已回退到系统字体。")
+                    .setPositiveButton("好", null)
+                    .show();
+            return;
+        }
+        final String[] options = {"系统字体", "霞鹜文楷（歌词）"};
+        int checked = FontManager.ID_WENKAI.equals(FontManager.selectedId(this)) ? 1 : 0;
+        new AlertDialog.Builder(this)
+                .setTitle("歌词字体")
+                .setSingleChoiceItems(options, checked, (dialog, which) -> {
+                    FontManager.select(this,
+                            which == 1 ? FontManager.ID_WENKAI : FontManager.ID_SYSTEM);
+                    applyLyricFont();
+                    dialog.dismiss();
+                    toast("已切换为 " + options[which]);
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /** Pushes the saved selection into both lyric surfaces and the chip that shows it. */
+    private void applyLyricFont() {
+        android.graphics.Typeface face = FontManager.lyricTypeface(this);
+        if (lyricsView != null) lyricsView.setLyricTypeface(face);
+        if (inlineLyrics != null) inlineLyrics.setLyricTypeface(face);
+        if (fontLabel != null) {
+            fontLabel.setText(FontManager.label(this));
+            fontLabel.setTypeface(face);
+        }
     }
 
     private void handleState(Intent state) {

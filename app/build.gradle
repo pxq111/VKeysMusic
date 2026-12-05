@@ -48,8 +48,10 @@ android {
         //         content URI and carry their embedded artwork.
         //   2.2.3 fixes: the list's cover loader still opened every URL as HttpURLConnection, so a
         //         local cover (file:// or content://) threw and the row kept its placeholder.
-        versionCode 27
-        versionName "2.2.3"
+        //   2.2.4 feature: the lyric font chip is live — the bundled WenKai subset was already in
+        //         assets and the preference already existed, only the entry was a placeholder.
+        versionCode 28
+        versionName "2.2.4"
         resConfigs "zh", "en"
     }
 
