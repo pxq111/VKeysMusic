@@ -8,8 +8,6 @@ import android.os.Bundle;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
-import android.view.ViewGroup;
-import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
@@ -22,8 +20,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Settings: the source pool, the 豆包 login/debug entry, the Bilibili token and the JS plugin
- * placeholder.
+ * Settings: the source pool, the preset dropdown, the 豆包 login/debug entry, the Bilibili token
+ * and the JS plugin placeholder.
  *
  * <p>There is no API Key, BaseURL or model field any more: recommendations run through 豆包's
  * own web page in a hidden WebView, which authenticates with the cookies saved from
@@ -32,8 +30,6 @@ import java.util.List;
 public class SettingsActivity extends Activity {
     private SourceRepository repository;
     private TextView aiDoubaoHint;
-    /** Set while the spinner is being rebuilt, so a programmatic setSelection is not a toggle. */
-    private boolean suppressSpinner;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -46,7 +42,11 @@ public class SettingsActivity extends Activity {
         findViewById(R.id.sessDataButton).setOnClickListener(v -> showSessDataDialog());
         findViewById(R.id.customApiButton).setOnClickListener(v -> showCustomApiDialog());
         findViewById(R.id.customApiTestButton).setOnClickListener(v -> testCustomApi());
-        setupPresetPicker();
+        findViewById(R.id.customApiPresetsButton).setOnClickListener(v -> showPresetDialog());
+        findViewById(R.id.customApiValuePresets).setOnClickListener(v -> showPresetDialog());
+        findViewById(R.id.customApiPresetTestButton).setOnClickListener(v ->
+                testSelectedPreset());
+        findViewById(R.id.customApiLuckButton).setOnClickListener(v -> tryLuck());
         renderCustomApi();
 
         aiDoubaoHint = findViewById(R.id.aiDoubaoHint);
@@ -89,7 +89,7 @@ public class SettingsActivity extends Activity {
             value.setText(base);
             value.setTextColor(getColor(R.color.accent));
         }
-        renderPresetSummary();
+        renderPresetRow();
     }
 
     // ---------------------------------------------------------------------------------
@@ -97,124 +97,117 @@ public class SettingsActivity extends Activity {
     // ---------------------------------------------------------------------------------
 
     /**
-     * Builds the preset dropdown.
+     * The preset entry row: current state on one line, one tap to change it.
      *
-     * <p>Only presets that were measured to work are offered ({@link ApiPresets#ALL}), plus the
-     * "none" row that switches them all off. Selecting a row saves immediately, so the user's
-     * whole action is one tap: no URL to type, no separate save button to forget.</p>
+     * <h3>Why this is not a Spinner any more</h3>
      *
-     * <p>Several presets can be on at once — each becomes its own source in the race — so a
-     * selection is a toggle, and the summary line below states what is currently live. The last
-     * chosen row is kept selected in the spinner only as a pointer, never as the whole state.</p>
+     * <p>The first version used a Spinner whose {@code onItemSelected} rebuilt the adapter. The
+     * listener was installed after {@code setAdapter}, whose first layout immediately reports
+     * {@code onItemSelected(0)}; the handler then built a new adapter, whose first layout reported
+     * again, and so on. In practice: several presets toggling themselves thousands of times a
+     * second, 2539 logcat lines of "Package has already queued 5 toasts", a frozen settings page
+     * and a source list flickering between states. That was a hard bug, not a style nit.</p>
+     *
+     * <p>A Spinner also cannot express what this control needs. It always reports "something is
+     * selected", so position alone cannot mean "the user chose this"; and tapping the row that is
+     * already selected fires no callback at all, so a second tap could never switch a preset off.</p>
+     *
+     * <p>A checked-list dialog has neither problem: {@code setMultiChoiceItems} reports exactly
+     * which rows the user toggled, the state after the dialog is the user's own choice, and
+     * nothing rebuilds a widget from inside a callback.</p>
      */
-    private void setupPresetPicker() {
-        Spinner spinner = findViewById(R.id.customApiPresetSpinner);
-        if (spinner == null) return;
-        List<ApiPresets.Preset> presets = ApiPresets.ALL;
-        List<String> labels = new ArrayList<>();
-        for (ApiPresets.Preset preset : presets) {
-            boolean on = CustomApiSource.isPresetEnabled(this, preset.id);
-            labels.add((on ? "✓ " : "　") + preset.name);
+    private void showPresetDialog() {
+        final List<ApiPresets.Preset> presets = ApiPresets.ALL;
+        if (presets.isEmpty()) return;
+        String[] labels = new String[presets.size()];
+        boolean[] checked = new boolean[presets.size()];
+        for (int i = 0; i < presets.size(); i++) {
+            ApiPresets.Preset preset = presets.get(i);
+            labels[i] = preset.name + "\n" + preset.summary;
+            checked[i] = CustomApiSource.isPresetEnabled(this, preset.id);
         }
+        // The tick the dialog paints is only a preview; the array below is the truth, and it is
+        // written to preferences when the dialog is dismissed with 确定.
+        final boolean[] chosen = checked.clone();
 
-        ArrayAdapter<String> adapter = new ArrayAdapter<String>(this,
-                android.R.layout.simple_spinner_item, labels) {
-            @Override
-            public View getView(int position, View convertView, ViewGroup parent) {
-                TextView view = (TextView) super.getView(position, convertView, parent);
-                styleSpinnerRow(view, presets.get(position), false);
-                return view;
-            }
-
-            @Override
-            public View getDropDownView(int position, View convertView, ViewGroup parent) {
-                View row = super.getDropDownView(position, convertView, parent);
-                TextView view = (TextView) row;
-                styleSpinnerRow(view, presets.get(position), true);
-                return row;
-            }
-        };
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        spinner.setAdapter(adapter);
-        spinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override
-            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-                if (suppressSpinner) return;
-                if (position < 0 || position >= presets.size()) return;
-                ApiPresets.Preset preset = presets.get(position);
-                boolean enable = !CustomApiSource.isPresetEnabled(SettingsActivity.this,
-                        preset.id);
-                CustomApiSource.setPresetEnabled(SettingsActivity.this, preset.id, enable);
-                // Rebuild the row list, then put the spinner back on this row without firing
-                // another toggle from the programmatic setSelection.
-                suppressSpinner = true;
-                try {
-                    setupPresetPicker();
-                    Spinner again = findViewById(R.id.customApiPresetSpinner);
-                    if (again != null) again.setSelection(position);
+        new AlertDialog.Builder(this)
+                .setTitle("选择音源 API 预设")
+                .setMultiChoiceItems(labels, checked, (dialog, which, isChecked) ->
+                        chosen[which] = isChecked)
+                .setNegativeButton("取消", null)
+                .setNeutralButton("全部清除", (d, w) -> clearPresets())
+                .setPositiveButton("确定", (d, w) -> {
+                    for (int i = 0; i < presets.size(); i++) {
+                        CustomApiSource.setPresetEnabled(this, presets.get(i).id, chosen[i]);
+                    }
+                    renderPresetRow();
                     refreshSourceList();
-                } finally {
-                    suppressSpinner = false;
-                }
-                renderCustomApi();
-                Toast.makeText(SettingsActivity.this,
-                        (enable ? "已加入竞速：" : "已移出竞速：") + preset.name,
-                        Toast.LENGTH_SHORT).show();
-            }
-
-            @Override
-            public void onNothingSelected(AdapterView<?> parent) {
-            }
-        });
-
-        findViewById(R.id.customApiPresetTestButton).setOnClickListener(v ->
-                testSelectedPreset(presets, spinner.getSelectedItemPosition()));
-        findViewById(R.id.customApiLuckButton).setOnClickListener(v -> tryLuck());
-        renderPresetSummary();
+                    String text = CustomApiSource.summary(this);
+                    Toast.makeText(this,
+                            text.isEmpty() ? "已清除预设，仅使用内置音源"
+                                    : "正在参与竞速：" + text,
+                            Toast.LENGTH_SHORT).show();
+                })
+                .show();
     }
 
-    /** Name in the accent colour plus the honest one-liner under it. */
-    private void styleSpinnerRow(TextView view, ApiPresets.Preset preset, boolean inDropdown) {
-        if (view == null) return;
-        boolean on = CustomApiSource.isPresetEnabled(this, preset.id);
-        view.setText(preset.name + (inDropdown ? "\n" + preset.summary : ""));
-        view.setTextColor(getColor(on ? R.color.accent : R.color.text_primary));
-        view.setTextSize(inDropdown ? 12 : 13);
-        view.setPadding(dp(4), dp(inDropdown ? 10 : 0), dp(4), dp(inDropdown ? 10 : 0));
-    }
-
-    private void renderPresetSummary() {
-        TextView summary = findViewById(R.id.customApiPresetSummary);
-        if (summary == null) return;
-        String text = CustomApiSource.summary(this);
-        if (text.isEmpty()) {
-            summary.setText("未选择预设 · 仅使用内置音源");
-            summary.setTextColor(getColor(R.color.text_muted));
-        } else {
-            summary.setText("正在参与竞速：" + text);
-            summary.setTextColor(getColor(R.color.accent));
+    /** Drops every switched-on preset from the settings page itself. */
+    private void clearPresets() {
+        for (ApiPresets.Preset preset : ApiPresets.ALL) {
+            CustomApiSource.setPresetEnabled(this, preset.id, false);
         }
+        renderPresetRow();
+        refreshSourceList();
+        Toast.makeText(this, "已清除全部预设", Toast.LENGTH_SHORT).show();
     }
 
-    /** Rejects nothing: called after a toggle, the source list reads the new pool. */
+    /** Repaints the entry row: what is live, or that nothing is. */
+    private void renderPresetRow() {
+        String text = CustomApiSource.summary(this);
+        TextView hint = findViewById(R.id.customApiPresetHint);
+        if (hint != null) {
+            hint.setText(text.isEmpty()
+                    ? "未选择预设 · 仅使用内置音源"
+                    : "正在参与竞速：" + text);
+            hint.setTextColor(getColor(text.isEmpty() ? R.color.text_muted : R.color.accent));
+        }
+        TextView row = findViewById(R.id.customApiValuePresets);
+        if (row == null) return;
+        row.setText(text.isEmpty() ? "未选择 · 点此选择预设" : text);
+        row.setTextColor(getColor(text.isEmpty() ? R.color.text_muted : R.color.accent));
+    }
+
+    /** Repaints the source list after a preset change so the pool on screen matches the pool. */
     private void refreshSourceList() {
         LinearLayout container = findViewById(R.id.sourceContainer);
         if (container != null) buildSourceList();
     }
 
-    private void testSelectedPreset(List<ApiPresets.Preset> presets, int position) {
-        if (position < 0 || position >= presets.size()) {
-            Toast.makeText(this, "请先在下拉菜单里选一个预设", Toast.LENGTH_SHORT).show();
+    private void testSelectedPreset() {
+        Button button = findViewById(R.id.customApiPresetTestButton);
+        // The first preset that is actually on; falling back to the first row beats doing
+        // nothing when the user has not switched one on yet.
+        ApiPresets.Preset preset = null;
+        for (ApiPresets.Preset candidate : ApiPresets.ALL) {
+            if (CustomApiSource.isPresetEnabled(this, candidate.id)) {
+                preset = candidate;
+                break;
+            }
+        }
+        if (preset == null && !ApiPresets.ALL.isEmpty()) {
+            preset = ApiPresets.ALL.get(0);
+        }
+        if (preset == null) {
+            Toast.makeText(this, "没有可测试的预设", Toast.LENGTH_SHORT).show();
             return;
         }
-        ApiPresets.Preset preset = presets.get(position);
-        Button button = findViewById(R.id.customApiPresetTestButton);
         button.setEnabled(false);
         button.setText("测试中…");
         Toast.makeText(this, "正在测试 " + preset.name, Toast.LENGTH_SHORT).show();
+        final ApiPresets.Preset target = preset;
         Thread worker = new Thread(() -> {
             final CustomApiSource.TestResult result =
-                    CustomApiSource.testConnection(this, preset);
+                    CustomApiSource.testConnection(this, target);
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 button.setEnabled(true);
@@ -354,6 +347,7 @@ public class SettingsActivity extends Activity {
                 .setNeutralButton("清空", (d, w) -> {
                     CustomApiSource.saveBaseUrl(this, "");
                     renderCustomApi();
+                    refreshSourceList();
                     Toast.makeText(this, "已清空自定义 API", Toast.LENGTH_SHORT).show();
                 })
                 .setPositiveButton("保存", (d, w) -> {
@@ -492,7 +486,7 @@ public class SettingsActivity extends Activity {
             Toast.makeText(this, "请先设置自定义 API 地址", Toast.LENGTH_SHORT).show();
             return;
         }
-        android.widget.Button button = findViewById(R.id.customApiTestButton);
+        Button button = findViewById(R.id.customApiTestButton);
         button.setEnabled(false);
         button.setText("测试中…");
         Toast.makeText(this, "正在测试 " + base, Toast.LENGTH_SHORT).show();

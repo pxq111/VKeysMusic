@@ -201,21 +201,25 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
                 android:lineSpacingExtra="3dp"
-                android:text="下拉点选即可，不用手敲 URL。只列出本机实测能搜到歌、能拿到可播放直链的接口；选中后会与内置音源一起并发竞速。"
+                android:text="点开勾选即可，不用手敲 URL。只列出本机实测能搜到歌、能拿到可播放直链的接口；勾选后会与内置音源一起并发竞速。"
                 android:textColor="@color/text_secondary"
                 android:textSize="12sp" />
 
-            <Spinner
-                android:id="@+id/customApiPresetSpinner"
+            <TextView
+                android:id="@+id/customApiValuePresets"
                 android:layout_width="match_parent"
-                android:layout_height="48dp"
+                android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
-                android:background="@drawable/bg_edittext"
-                android:paddingLeft="12dp"
-                android:paddingRight="12dp" />
+                android:background="@drawable/bg_card"
+                android:ellipsize="end"
+                android:maxLines="2"
+                android:padding="14dp"
+                android:text="未选择 · 点此选择预设"
+                android:textColor="@color/text_muted"
+                android:textSize="12sp" />
 
             <TextView
-                android:id="@+id/customApiPresetSummary"
+                android:id="@+id/customApiPresetHint"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
@@ -223,6 +227,15 @@
                 android:text="未选择预设 · 仅使用内置音源"
                 android:textColor="@color/text_muted"
                 android:textSize="11sp" />
+
+            <Button
+                android:id="@+id/customApiPresetsButton"
+                style="@style/PillButton"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="8dp"
+                android:text="选择音源预设"
+                android:textSize="12sp" />
 
             <Button
                 android:id="@+id/customApiPresetTestButton"

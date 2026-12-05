@@ -329,6 +329,23 @@ public class Song {
         return minutes * 60 + seconds;
     }
 
+    /**
+     * The id that identifies the recording a source actually served, for a blacklist rule.
+     *
+     * <p>Deliberately source-aware: B站 is handed a search keyword and picks a video itself, so
+     * the song's own {@code mid} says nothing about which upload was played — the source's own
+     * last-served BVID does. Every other source resolves the song's catalogue id, so the song
+     * carries it. Falling back to {@code mid} keeps the rule meaningful for anything unexpected.</p>
+     */
+    public static String trackIdForReport(MusicSource source, Song song) {
+        if (source instanceof BilibiliMusicSource) {
+            String served = ((BilibiliMusicSource) source).lastServedBvid();
+            if (served != null && !served.isEmpty()) return served;
+        }
+        if (song == null) return "";
+        return !song.mid.isEmpty() ? song.mid : (song.id == null ? "" : song.id);
+    }
+
     public static String str(JSONObject o, String key) {
         String value = o.optString(key, "");
         if (value == null || "null".equalsIgnoreCase(value)) return "";

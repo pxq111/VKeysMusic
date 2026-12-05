@@ -29,8 +29,20 @@ android {
         //              the 3s ladder + negative-cache policy.
         //   2.0.1 adds the connectivity test for the custom endpoint, GDStudio-style search
         //         compatibility, and the measured notes on the public APIs users are likely to try.
-        versionCode 21
-        versionName "2.0.1"
+        //   2.1.0 adds the measured API preset picker (only endpoints that were probed to return
+        //         a playable link), GDStudio 503 retry, and the 试试运气 drawer.
+        //   2.1.1 fixes the preset picker's infinite selection loop (the settings page was left
+        //         unusable), makes the audio source's own lyrics really take priority (the request
+        //         used to start before the winning source was known, so that branch never ran) and
+        //         adds B站 subtitle lyrics, plus the pre-resolved neighbour window for skips.
+        //   2.1.2 rewrites the blacklist to be per-recording (source + song + track id + URL)
+        //         instead of per-platform, and stops a "no match for this song" from counting as a
+        //         platform fault — the pair of bugs that made one rejected B站 video take B站 down
+        //         for every song. Adds the dual-player preload (PrewarmPlayer) for instant skips.
+        //   2.2.0 video source: unsigned html5 playurl (WBI dropped), multi-part `p` support via
+        //         view() pages[p-1], qn 80 -> 64 -> 32 -> 16 ladder.
+        versionCode 24
+        versionName "2.2.0"
         resConfigs "zh", "en"
     }
 

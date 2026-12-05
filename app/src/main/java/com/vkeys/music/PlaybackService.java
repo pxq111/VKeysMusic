@@ -713,6 +713,13 @@ public class PlaybackService extends Service {
         }
         bypassNegativeCache = false;
         currentSong = song;
+        // The preload window follows the queue position, not the song: every entry point above
+        // (tap, next/prev, auto-advance, restore) funnels through here, and some of them bypass
+        // playAtIndex() entirely. Re-arming is idempotent — cached and in-flight songs are
+        // skipped — so calling it per song change costs nothing when the window is already warm.
+        if (queueIndex >= 0 && queueIndex < queue.size()) {
+            schedulePreload(queueIndex);
+        }
         generation++;
         final int gen = generation;
         // Kill any race left over from the previous song before touching its state.
@@ -805,9 +812,221 @@ public class PlaybackService extends Service {
             }
         }
 
+        // Second fast path: the preload window resolved this song moments ago while the previous
+        // track was still playing. It is deliberately checked after the persistent RouteCache
+        // (which records what actually played) and before the race, because it still saves the
+        // search-and-mint round trip even though the media connection has to be opened.
+        PreloadCache.Link preloaded = PreloadCache.get().lookup(song);
+        if (preloaded != null) {
+            MusicSource preloadedSource = findSource(preloaded.sourceId);
+            if (preloadedSource != null) {
+                cachedPlayback = true;
+                activeSource = preloadedSource;
+                sourceStatus = "预加载命中 · " + preloadedSource.playbackLabel() + "，正在连接…";
+                broadcastState(false);
+                Log.i(TAG, "preload hit for '" + song.title + "' via " + preloaded.sourceId
+                        + " age=" + (System.currentTimeMillis() - preloaded.resolvedAt) + "ms");
+                preparePlayer(preloaded.url, preloadedSource, gen, -1, false);
+                backgroundLyrics(song, gen);
+                return;
+            }
+            // The source it came from is gone from this pool (disabled, blacklisted): the entry
+            // is unusable, so drop it rather than retrying it on every play.
+            PreloadCache.get().invalidate(song);
+        }
+
+        // Third fast path, and the only one that removes the spinner rather than just a request:
+        // the spare player for this song already reached onPrepared while the previous track was
+        // playing. isReady() is the state machine's own flag, set only from onPrepared, so a
+        // false here — still preparing, failed, timed out, expired — simply falls through to the
+        // paths below. That is the seamless degradation: the user never waits for the warm path.
+        if (PrewarmPlayer.get().isReadyFor(RouteCache.keyOf(song))) {
+            if (adoptWarmPlayer(song, gen)) {
+                backgroundLyrics(song, gen);
+                return;
+            }
+            // Adoption was refused (wrong duration, dead source): the slot has been dropped by
+            // adoptWarmPlayer, so continue with the normal route.
+            Log.w(TAG, "预热接管被拒绝，回落到常规路径");
+        } else {
+            Log.i(TAG, "预热未就绪，走常规路径 (" + PrewarmPlayer.get().stateLabel() + ")");
+        }
+
         startRace(gen);
 
+        // Lyrics are requested only now, after the sources are walking. This ordering is load
+        // bearing: backgroundLyrics() asks the *winning* source for its own lyrics first, and that
+        // field is only set once a source has produced a stream, so starting the request earlier
+        // (as this code used to, from every path including the cached ones) made the source-first
+        // branch read null and fall straight through to the global lookup -- the exact bug that
+        // made "audio source's own lyrics take priority" silently never work.
         backgroundLyrics(song, gen);
+    }
+
+
+    /**
+     * Adopts the pre-warmed player as the live one.
+     *
+     * <p>Order is deliberate and load bearing:</p>
+     *
+     * <ol>
+     *   <li><b>Silence the old player first.</b> {@code stop()} then release, before the new one
+     *       is started. Starting first would put two decoders on one output for a few
+     *       milliseconds of overlapped audio — the classic double-audio artefact.</li>
+     *   <li><b>Validate before starting.</b> A warm stream whose duration no longer matches the
+     *       track is dropped, and the caller falls back to the pool. Playing the wrong length
+     *       silently is worse than a second of loading.</li>
+     *   <li><b>Re-acquire audio focus</b> only once the old player is gone, so focus is never
+     *       held on behalf of a released stream.</li>
+     * </ol>
+     *
+     * @return true when the warm player is now playing; false when the caller must fall back
+     */
+    private boolean adoptWarmPlayer(final Song song, final int gen) {
+        final String songKey = RouteCache.keyOf(song);
+        final PrewarmPlayer.Handover handover = PrewarmPlayer.get().take(songKey);
+        if (handover == null) return false;
+        final MediaPlayer mp = handover.player;
+        final int warmDuration = handover.durationMs;
+        final int expected = song.durationSec * 1000;
+
+        // Resolve which source the warm stream came from. It travels with the handover, because
+        // the slot has already been cleared; a stream with no source could not be labelled or
+        // banned, so it is not adopted.
+        MusicSource source = findSource(handover.sourceHint);
+        if (source == null) {
+            Log.w(TAG, "预热接管放弃：无法确定音源 (" + handover.sourceHint + ")");
+            releaseQuietly(mp);
+            return false;
+        }
+        if (warmDuration <= 0) {
+            Log.w(TAG, "预热接管放弃：时长未知");
+            releaseQuietly(mp);
+            return false;
+        }
+        if (source.isStrictDuration() && expected > 0
+                && Math.abs(warmDuration - expected) > source.durationToleranceMs()) {
+            Log.w(TAG, "预热接管放弃：时长不符 warm=" + warmDuration + "ms expected=" + expected
+                    + "ms delta=" + Math.abs(warmDuration - expected) + "ms");
+            PreloadCache.get().invalidate(song);
+            releaseQuietly(mp);
+            return false;
+        }
+
+        // ── 1. old player down, before anything new makes sound ──────────────────────────
+        stopOldPlayerForHandover();
+
+        // ── 2. hand the prepared player in ──────────────────────────────────────────────
+        final int token = ++prepareToken;
+        player = mp;
+        preparingUrl = "";
+        loading = false;
+        prepared = true;
+        playing = true;
+        preview = false;
+        error = "";
+        durationMismatch = false;
+        degradedSourceName = "";
+        degradedDeltaMs = 0;
+        durationMs = warmDuration;
+        lastPositionMs = 0;
+        activeSource = source;
+        cachedPlayback = false;
+        if (NegativeCache.isCached(this, song)) NegativeCache.invalidate(this, song);
+        cancelOverallTimeout();
+        cancelFallbackStagger();
+        cancelRace();
+
+        mp.setOnErrorListener((mediaPlayer, what, extra) -> {
+            if (gen != generation || token != prepareToken || mediaPlayer != player) return true;
+            Log.e("Prewarm", "预热播放器运行中出错: " + what + " - " + extra);
+            cancelPrepareTimeout();
+            releasePlayer();
+            onAttemptFailed(source, gen, -1, sourceUrlIndex, "播放器错误：" + what + "/" + extra,
+                    false);
+            return true;
+        });
+        mp.setOnCompletionListener(mediaPlayer -> {
+            if (mediaPlayer != player) return;
+            playing = false;
+            prepared = false;
+            try {
+                lastPositionMs = mediaPlayer.getDuration();
+            } catch (Exception ignored) {
+            }
+            stopTicker();
+            overlay.setPosition(lastPositionMs);
+            broadcastState(false);
+            updateNotification();
+            mainHandler.postDelayed(() -> onTrackFinished(gen), 150L);
+        });
+
+        // ── 3. focus, then sound ────────────────────────────────────────────────────────
+        requestAudioFocus();
+        try {
+            mp.start();
+        } catch (Exception e) {
+            Log.e("Prewarm", "预热播放器 start 异常: " + e, e);
+            releaseQuietly(mp);
+            player = null;
+            prepared = false;
+            playing = false;
+            onAttemptFailed(source, gen, -1, sourceUrlIndex, "播放器启动失败", false);
+            return false;
+        }
+        scheduleTicker();
+        sourceStatus = "预热秒播 · " + source.playbackLabel();
+        activeStreamUrl = "";
+        activeStreamSource = source;
+        activeStreamIsFallback = false;
+        broadcastState(false);
+        updateNotification();
+        Log.i("Prewarm", "预热秒播生效: '" + song.title + "' duration=" + warmDuration
+                + "ms source=" + source.name);
+        return true;
+    }
+
+    /**
+     * Stops and releases the current player before a handover, guaranteeing no overlap.
+     *
+     * <p>{@code stop()} happens before {@code release()} so the decoder has actually flushed
+     * before the new stream is allowed to start; {@link #releasePlayer()} alone does not promise
+     * that ordering on every ROM.</p>
+     */
+    private void stopOldPlayerForHandover() {
+        cancelPrepareTimeout();
+        stopTicker();
+        if (player != null) {
+            try {
+                if (player.isPlaying()) player.stop();
+            } catch (Exception e) {
+                Log.w("Prewarm", "旧播放器 stop 异常: " + e.getMessage());
+            }
+            try {
+                player.reset();
+            } catch (Exception ignored) {
+            }
+            try {
+                player.release();
+            } catch (Exception ignored) {
+            }
+            player = null;
+        }
+        prepared = false;
+        playing = false;
+    }
+
+    /** Releases a player that was handed over but then refused. */
+    private static void releaseQuietly(MediaPlayer mp) {
+        if (mp == null) return;
+        try {
+            mp.reset();
+        } catch (Exception ignored) {
+        }
+        try {
+            mp.release();
+        } catch (Exception ignored) {
+        }
     }
 
     /** Recreates the source object for a cached entry so its headers/labels still apply. */
@@ -818,17 +1037,48 @@ public class PlaybackService extends Service {
         return null;
     }
 
+
+    /**
+     * Loads lyrics for the song: <b>the audio source's own lyrics always win</b>.
+     *
+     * <p>Priority is a hard rule here, not a preference: a source that shipped lyrics with its own
+     * stream (B站 subtitles, a track endpoint's {@code lyric} field) wrote them for the exact
+     * recording being played — right edit, right intro, right language — while the global
+     * catalogue lookup is guessing from metadata. So the order is</p>
+     *
+     * <ol>
+     *   <li>{@link MusicSource#lyricsFor} of the source that produced the stream, retried while
+     *       the source is still resolving/opening (it is set only after a stream exists, and this
+     *       request may be started just before that);</li>
+     *   <li>only if that produced nothing, the global lyrics API.</li>
+     * </ol>
+     *
+     * <p>The retry exists because the source is assigned late by design: on a cold start the race
+     * can take a second or two, and without waiting the first pass would always see no source and
+     * jump to the catalogue lookup, permanently losing the better lyrics.</p>
+     */
     private void backgroundLyrics(final Song song, final int gen) {
         if (networkExecutor == null) return;
         networkExecutor.execute(new Runnable() {
             @Override
             public void run() {
-                // The source that actually produced this stream may have shipped lyrics with it
-                // (a caption file, a lyric field in the same payload). That text describes the
-                // exact recording being played, so it beats any catalogue lookup and is used
-                // first; the global search is only the fallback.
                 String fromSource = "";
-                MusicSource source = activeStreamSource;
+                MusicSource source = null;
+                // Wait, briefly, for the stream to have a source: up to ~3s in 150ms steps, and
+                // give up the moment the song changes or the player gives up.
+                for (int i = 0; i < 20; i++) {
+                    if (gen != generation) return;
+                    source = activeStreamSource;
+                    if (source != null) break;
+                    if (!loading && activeStreamUrl.isEmpty()) break;
+                    try {
+                        Thread.sleep(150L);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                }
+                if (gen != generation) return;
                 if (source != null) {
                     try {
                         String text = source.lyricsFor(song);
@@ -841,9 +1091,11 @@ public class PlaybackService extends Service {
                         Log.w(TAG, "source lyric failed: " + e.getMessage());
                     }
                 }
-                final String rawLrc = fromSource.isEmpty()
-                        ? ApiClient.getLyrics(song.mid, song.id) : fromSource;
                 if (gen != generation) return;
+                // The source's own lyrics are unconditional: the catalogue is never consulted
+                // when they exist, because it describes a different recording.
+                final String rawLrc = !fromSource.isEmpty()
+                        ? fromSource : ApiClient.getLyrics(song.mid, song.id);
                 mainHandler.post(new Runnable() {
                     @Override
                     public void run() {
@@ -1413,7 +1665,19 @@ public class PlaybackService extends Service {
                         : "failed") + " in " + elapsed + "ms "
                         + (reason == null ? "" : reason));
                 if (resolved == null || resolved.isEmpty()) {
-                    SourceHealth.recordFailure(source.id);
+                    // Classify before counting — the same rule the race path already applies.
+                    // Without this branch, "B站 searched and found no video whose length matches"
+                    // (a healthy answer about one song) incremented the platform breaker, and two
+                    // such songs in a row muted B站 entirely for two minutes. That is precisely
+                    // the reported bug: one bad B站 track took down every B站 track.
+                    final boolean platformFault = FailureKind.isPlatformFaultMessage(reason)
+                            || FailureKind.isRouterTimeout(reason);
+                    if (platformFault) {
+                        SourceHealth.recordFailure(source.id, reason);
+                    } else {
+                        SourceHealth.recordNoMatch(source.id, reason);
+                        cleanNoMatchSources.add(source.id);
+                    }
                     // Step down the same source before giving the turn to the next one.
                     if (startTrialForSerial(source, gen)) return;
                 } else {
@@ -1502,6 +1766,10 @@ public class PlaybackService extends Service {
         if (cachedPlayback) {
             cachedPlayback = false;
             RouteCache.remove(this, currentSong);
+            // The same failure can come from the preload window (its link is minutes old by
+            // definition, so an expired token is the expected failure there). Drop that entry too,
+            // or the very next tap on this song would replay the dead link instead of re-routing.
+            PreloadCache.get().invalidate(currentSong);
             Log.w(TAG, "cached URL failed for " + (currentSong == null ? "?" : currentSong.title)
                     + " -> re-routing through the pool");
             sourceStatus = "缓存已失效，重新全网匹配…";
@@ -1867,6 +2135,16 @@ public class PlaybackService extends Service {
             onAttemptFailed(source, gen, sourceIndex, sourceUrlIndex, "音源地址为空", lastResort);
             return;
         }
+        // The exact stream the user rejected for this song must never be opened again, however it
+        // arrives here (a stale RouteCache entry, a preloaded neighbour, a re-race that picks the
+        // same upload). Checked at this single choke point because the URL only exists by now.
+        if (SourceBlacklist.isUrlBlocked(this, currentSong, url)) {
+            Log.i(TAG, "skipping user-rejected url from " + (source == null ? "?" : source.name)
+                    + ": " + (url.length() > 60 ? url.substring(0, 60) + "…" : url));
+            onAttemptFailed(source, gen, sourceIndex, sourceUrlIndex, "已被你拉黑的版本",
+                    lastResort);
+            return;
+        }
         releasePlayer();
         preparingUrl = url;
         final int token = ++prepareToken;
@@ -2185,16 +2463,53 @@ public class PlaybackService extends Service {
     }
 
     /**
-     * QQ lyrics may be empty for tracks whose mid drifted; once audio is actually playing we know
-     * the song is real, so a second broader attempt is worth one background request.
+     * Second chance once audio is actually playing.
+     *
+     * <p>Two cases land here, and the source still comes first in both:</p>
+     *
+     * <ul>
+     *   <li>The source carried lyrics but they were not available yet when
+     *       {@link #backgroundLyrics} looked (B站 subtitle list is fetched after the stream opens,
+     *       so it can lose the race by a few hundred milliseconds). Asking the source again — with
+     *       a short backoff — recovers the higher-priority text.</li>
+     *   <li>Both were empty: the catalogue gets one broader attempt, because the song is now
+     *       provably real and a mid that drifted may still be fixable.</li>
+     * </ul>
      */
     private void retryLyricsIfEmpty(MusicSource source, int gen) {
         if (!lyrics.isEmpty() || networkExecutor == null) return;
         final Song song = currentSong;
         if (song == null) return;
+        final MusicSource streamSource = source != null ? source : activeStreamSource;
         networkExecutor.execute(new Runnable() {
             @Override
             public void run() {
+                // Give the source time to finish opening (subtitle list arrives after the audio
+                // URL on B站), then ask it once more before the catalogue is consulted.
+                if (streamSource != null) {
+                    for (int i = 0; i < 6; i++) {
+                        if (gen != generation) return;
+                        try {
+                            String text = streamSource.lyricsFor(song);
+                            if (text != null && !text.trim().isEmpty()) {
+                                Log.i(TAG, "late source lyrics from " + streamSource.name
+                                        + " (" + text.length() + " chars)");
+                                if (gen != generation) return;
+                                mainExecutorApply(text);
+                                return;
+                            }
+                        } catch (Exception e) {
+                            Log.w(TAG, "late source lyric failed: " + e.getMessage());
+                        }
+                        try {
+                            Thread.sleep(400L);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                            return;
+                        }
+                    }
+                }
+                if (gen != generation) return;
                 String raw = ApiClient.getLyricsFallback(song);
                 if (raw == null || raw.trim().isEmpty()) return;
                 if (gen != generation) return;
@@ -2233,9 +2548,13 @@ public class PlaybackService extends Service {
     }
 
     /**
-     * The user says the current audio is the wrong version (e.g. a cover). Ban the source that
-     * produced it for this song, drop the cached URL so it cannot be replayed, then re-run the
-     * pool with that source excluded. Repeated reports walk further down the pool.
+     * The user says the current audio is the wrong version (e.g. a cover).
+     *
+     * <p>Records the rejection as precisely as possible — <b>this platform's specific upload</b>,
+     * pinned by the track id and the exact stream URL — then re-runs the pool without that
+     * recording. The platform itself is never banned: its other uploads of the same song, and
+     * every other song on that platform, stay fully available. That is the fix for the report
+     * where rejecting one B站 track made every B站 track unplayable.</p>
      */
     private void reportWrongSource(String wrongArtist) {
         if (currentSong == null || activeSource == null) {
@@ -2245,9 +2564,19 @@ public class PlaybackService extends Service {
         }
         Song song = currentSong;
         MusicSource bad = activeSource;
-        SourceBlacklist.add(this, song, bad, wrongArtist);
+        // The id of the upload actually served, so the rejection follows that one video rather
+        // than the whole platform. B站 keeps the last served BVID; other sources carry the
+        // catalogue id in the song itself.
+        String trackId = Song.trackIdForReport(bad, song);
+        String url = activeStreamUrl == null ? "" : activeStreamUrl;
+        SourceBlacklist.add(this, song, bad, wrongArtist, trackId, url);
+        // The exact stream must never come back through either cache, in this session or the next.
+        if (!url.isEmpty()) SourceHealth.recordLinkFailure(url);
         RouteCache.remove(this, song);
-        Log.i(TAG, "user reported wrong source " + bad.name + " for " + song.title);
+        PreloadCache.get().invalidate(song);
+        Log.i(TAG, "user reported wrong source " + bad.name + " for " + song.title
+                + " trackId=" + trackId + " url=" + (url.isEmpty() ? "" : url.substring(0,
+                Math.min(60, url.length()))));
         reswitch(false);
     }
 
@@ -2453,6 +2782,114 @@ public class PlaybackService extends Service {
         queueIndex = index;
         saveQueue();
         beginSong(queue.get(queueIndex));
+    }
+
+    /**
+     * Warm the links for the songs around {@code center} (two each side, nearest first).
+     *
+     * <p>Fired on every song change. It returns immediately: everything happens on
+     * {@link PreloadCache}'s own two threads, and no audio bytes are fetched — only the URLs. The
+     * search-and-mint round trip is what this removes from a skip; the media connection itself is
+     * still opened by the player when the song actually starts.</p>
+     */
+    private void schedulePreload(final int center) {
+        List<Song> snapshot = new ArrayList<>(queue);
+        PreloadCache.get().schedule(snapshot, center,
+                song -> !song.isLocalFile() && song.hasMid(),
+                this::resolveForPreload);
+        // The next track gets a second treatment the window cannot give it: a live player.
+        scheduleWarm(snapshot, center);
+    }
+
+    /**
+     * Prepares a spare player for the track the "next" button would reach.
+     *
+     * <p>Runs off the main thread. The warm player only ever covers the <b>immediate</b> next
+     * track — one decoder is affordable, four are not — and everything about it is guarded by
+     * {@link PrewarmPlayer}'s own state machine, so this method can be called on every song
+     * change without stacking work.</p>
+     */
+    private void scheduleWarm(final List<Song> snapshot, final int center) {
+        if (snapshot == null || center < 0 || center >= snapshot.size()) return;
+        final int nextIndex = playMode.nextIndex(center, snapshot.size(), random);
+        if (nextIndex < 0 || nextIndex >= snapshot.size()) return;
+        final Song next = snapshot.get(nextIndex);
+        if (next == null || next.isLocalFile() || !next.hasMid()) return;
+        final String songKey = RouteCache.keyOf(next);
+        if (songKey.isEmpty()) return;
+        // Already warm for exactly this song: nothing to do, and doing it again is what used to
+        // release the working player.
+        if (PrewarmPlayer.get().isReadyFor(songKey)) return;
+        // canPrepareFor() is the slot's own admission test: it refuses only a prepare that is
+        // already opening THIS song, and lets a newer target supersede a stale one. Asking it
+        // rather than re-implementing the rules here is what keeps the two in step.
+        if (!PrewarmPlayer.get().canPrepareFor(songKey)) {
+            Log.i("Prewarm", "跳过预热调度：状态为 " + PrewarmPlayer.get().stateLabel());
+            return;
+        }
+        if (networkExecutor == null) return;
+        networkExecutor.execute(() -> {
+            try {
+                if (!serviceRunning) return;
+                if (queueIndex != center) {
+                    Log.i("Prewarm", "放弃预热：播放位置已变化");
+                    return;
+                }
+                String url = null;
+                String sourceId = null;
+                PreloadCache.Link cached = PreloadCache.get().lookup(next);
+                if (cached != null) {
+                    url = cached.url;
+                    sourceId = cached.sourceId;
+                } else {
+                    PreloadCache.Resolved resolved = resolveForPreload(next);
+                    if (resolved != null) {
+                        url = resolved.url;
+                        sourceId = resolved.sourceId;
+                        PreloadCache.get().put(next, url, sourceId);
+                    }
+                }
+                if (url == null || url.isEmpty()) {
+                    Log.e("Prewarm", "预热失败原因: 解析不到直链 key=" + songKey);
+                    return;
+                }
+                if (!serviceRunning || queueIndex != center) {
+                    Log.i("Prewarm", "放弃预热：解析完成后位置已变化");
+                    return;
+                }
+                PrewarmPlayer.get().prepare(getApplicationContext(),
+                        PrewarmPlayer.mediaAttributes(), songKey, url, sourceId);
+            } catch (Exception e) {
+                Log.e("Prewarm", "预热失败原因: 调度异常 " + e, e);
+            }
+        });
+    }
+
+    private PreloadCache.Resolved resolveForPreload(Song song) {
+        // Same gates the foreground race applies, so a preloaded link is one the race would
+        // genuinely have accepted: blacklisted sources are skipped, cooling-down sources are
+        // skipped, placeholders and undecodable containers are never cached.
+        java.util.Set<String> blocked = SourceBlacklist.blockedSources(this, song);
+        List<MusicSource> pool = sourceRepository == null
+                ? Collections.emptyList() : sourceRepository.playbackSources();
+        for (MusicSource source : pool) {
+            if (blocked.contains(source.id)) continue;
+            if (SourceHealth.isOpen(source.id)) continue;
+            try {
+                List<String> urls = source.candidates(song);
+                if (urls == null) continue;
+                for (String url : urls) {
+                    if (url == null || url.isEmpty()) continue;
+                    if (source.isPlaceholder(url)) continue;
+                    if (KuwoParser.isUnplayableFormat(url)) continue;
+                    return new PreloadCache.Resolved(url, source.id);
+                }
+            } catch (Exception e) {
+                Log.i(TAG, "preload " + source.name + " failed for " + song.title
+                        + ": " + e.getMessage());
+            }
+        }
+        return null;
     }
 
     private void cyclePlayMode() {
@@ -3181,6 +3618,11 @@ public class PlaybackService extends Service {
         if (sourceExecutor != null) sourceExecutor.shutdownNow();
         if (probeExecutor != null) probeExecutor.shutdownNow();
         if (vadExecutor != null) vadExecutor.shutdownNow();
+        // The preload pool holds its own threads and a window of URLs; both are process-local
+        // and meaningless once the service is gone. The warm player is a real MediaPlayer with an
+        // open CDN connection, so it must be released here or it leaks the audio decoder.
+        PreloadCache.get().shutdown();
+        PrewarmPlayer.get().reset("服务销毁");
         super.onDestroy();
     }
 

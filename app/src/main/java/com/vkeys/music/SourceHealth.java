@@ -101,12 +101,30 @@ public final class SourceHealth {
         recordFailure(sourceId, "fault");
     }
 
+    /** Reasons that are decisions by the user or about one recording, never about the platform. */
+    private static final String[] NEVER_A_PLATFORM_FAULT = {
+            "已被你拉黑", "blacklist", "wrong version", "错误版本", "用户"
+    };
+
     /**
      * @param detail short tag for the log; kept explicit so a misclassification is visible in
      *               logcat instead of silently counting a no-match as a fault
      */
     static void recordFailure(String sourceId, String detail) {
         if (sourceId == null || sourceId.isEmpty()) return;
+        // A rejection the user made, or a link refused because of one, says nothing about whether
+        // the platform is reachable. Counting it here is how "I rejected one B站 video" could
+        // still mute B站 for everything: the refusal would arrive as a failure with a
+        // user-specific reason. These never reach the breaker.
+        if (detail != null) {
+            for (String marker : NEVER_A_PLATFORM_FAULT) {
+                if (detail.contains(marker)) {
+                    Log.i(TAG, "not counting a breaker fault for " + sourceId
+                            + ": user/recording decision (" + detail + ")");
+                    return;
+                }
+            }
+        }
         Breaker breaker = BREAKERS.computeIfAbsent(sourceId, k -> new Breaker());
         long now = System.currentTimeMillis();
         if (breaker.isOpen(now)) {

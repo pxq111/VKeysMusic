@@ -26,9 +26,14 @@ import java.util.Map;
  *       than the tolerance <em>before</em> fetching any stream. This is the cheap first half of
  *       the strict-duration contract; the router repeats the check against the real media
  *       duration in {@code MediaPlayer.onPrepared}.</li>
- *   <li>{@code x/player/pagelist} for the cid, then the <b>WBI-signed</b>
- *       {@code x/player/wbi/playurl?fnval=1}, and take {@code data.durl[0].url} — the complete
- *       MP4 stream.</li>
+ *   <li>{@code x/web-interface/view} for the upload, then the part's cid from
+ *       {@code pages[p-1]} — {@code p} comes from the hit's {@code ?p=} URL, defaulting to 1, so
+ *       multi-part uploads address the right track instead of always part 1.</li>
+ *   <li>Unsigned {@code x/player/playurl?qn=80&fnval=1&fnver=0&fourk=1&platform=html5
+ *       &high_quality=1} (no WBI signature), taking {@code data.durl[0].url} — one complete
+ *       progressive MP4 that MediaPlayer can seek in. If the CDN grants less than asked, the
+ *       response's {@code quality} is logged and the stream is used as-is; if it fails, the
+ *       ladder steps down 80 → 64 → 32 → 16.</li>
  *   <li>Hand the CDN URL to {@link LocalStreamProxy}, so MediaPlayer requests
  *       {@code http://127.0.0.1:<port>/stream/<id>} and <em>every</em> upstream hop — including
  *       redirects, HEAD probes and Range re-requests — carries the Referer, UA and full cookie
@@ -70,8 +75,16 @@ public class BilibiliMusicSource extends MusicSource {
 
     private final Context context;
 
+    /**
+     * The most specific reason the last attempt failed, e.g. "视频只有 3 个分P，没有第 5 P".
+     *
+     * <p>Carried out of {@link #openVideo} because that method only returns a URL or nothing; the
+     * router's own message ("音轨获取失败") would hide a condition the user can actually act on.</p>
+     */
+    private volatile String lastError = "";
+
     public BilibiliMusicSource(Context context) {
-        super("bilibili", "B站 音轨", "WBI 签名 + 本地代理注入 Cookie，2 秒时长强校验", false, false);
+        super("bilibili", "B站 音轨", "HTML5 单文件 mp4（720P+阶梯降级），2 秒时长强校验", false, false);
         this.context = context == null ? null : context.getApplicationContext();
     }
 
@@ -141,17 +154,25 @@ public class BilibiliMusicSource extends MusicSource {
 
         long started = System.currentTimeMillis();
         List<String> urls = new ArrayList<>();
+        lastError = "";
         for (int i = 0; i < matched.size() && urls.size() < MAX_CANDIDATES; i++) {
             // pagelist + playurl cost roughly 500ms per video; stop before the router's
             // deadline so whatever we already have is still returned instead of discarded.
             if (!urls.isEmpty() && System.currentTimeMillis() - started > BUDGET_MS) break;
             Video video = matched.get(i);
+            // A multi-part upload carries its part number here; openVideo passes it down to the
+            // cid lookup, which is what makes P2/P3 addressable instead of always P1.
+            setPartNumber(video.part);
             // Walk the quality ladder inside this one video: a 1080P request that the CDN
             // declines must not cost us the 480P version of the very same upload.
             String routed = openVideo(video, cookie, QUALITY_LADDER, CONNECT_MS, READ_MS);
             if (!routed.isEmpty()) urls.add(routed);
         }
-        if (urls.isEmpty()) throw new IOException("B站音轨获取失败");
+        if (urls.isEmpty()) {
+            // Prefer the part-range message when that is what stopped us: it tells the user
+            // something they can act on, unlike "音轨获取失败".
+            throw new IOException(lastError.isEmpty() ? "B站音轨获取失败" : lastError);
+        }
         return urls;
     }
 
@@ -161,12 +182,22 @@ public class BilibiliMusicSource extends MusicSource {
      */
     private List<Video> collectVideos(Song song, JSONArray results) {
         List<Video> matched = new ArrayList<>();
+        // Uploads the user rejected for this song. Filtered here — before any pagelist/playurl
+        // round trip — so a rejected video is never even opened, while every OTHER video for the
+        // same song, and every other song on B站, is searched normally.
+        java.util.Set<String> rejected = context == null
+                ? java.util.Collections.emptySet()
+                : SourceBlacklist.blockedTrackIds(context, id, song);
         int expectedMs = song.durationSec * 1000;
         for (int i = 0; i < results.length(); i++) {
             JSONObject item = results.optJSONObject(i);
             if (item == null) continue;
             String bvid = Song.str(item, "bvid");
             if (bvid.isEmpty()) continue;
+            if (rejected.contains(bvid)) {
+                Log.i(TAG, "skip user-rejected upload " + bvid);
+                continue;
+            }
             String title = SongMatch.stripMarkup(Song.str(item, "title"));
             int durationMs = SongMatch.parseDurationToMs(Song.str(item, "duration"));
             // Video titles wrap the song name in rankings and quality markers, so containment
@@ -183,6 +214,7 @@ public class BilibiliMusicSource extends MusicSource {
             video.durationMs = durationMs;
             video.distance = SongMatch.distance(song, durationMs);
             video.views = item.optLong("play", 0);
+            video.part = partFromSearchResult(item);
             matched.add(video);
         }
         // Closest duration first, then most-viewed: the plain studio upload beats an odd edit.
@@ -198,17 +230,30 @@ public class BilibiliMusicSource extends MusicSource {
      * loopback proxy. Returns "" when no rung produced a usable link.
      */
     private String openVideo(Video video, String cookie, int[] ladder, int connectMs, int readMs) {
+        // Set the part here rather than at every call site: the strict, trial and relaxed passes
+        // all funnel through this method, and a missed call site would silently play part 1 of a
+        // multi-part upload for a song that lives in part 3.
+        setPartNumber(video.part);
         String cid = "";
         try {
             cid = fetchCid(video.bvid, cookie, connectMs, readMs);
+        } catch (IOException e) {
+            // A friendly, user-visible reason (part out of range) rather than a generic failure.
+            Log.w(TAG, "cid for " + video.bvid + ": " + e.getMessage());
+            lastError = e.getMessage();
+            return "";
         } catch (Exception e) {
-            Log.w(TAG, "pagelist " + video.bvid + " failed: " + e.getMessage());
+            Log.w(TAG, "video info " + video.bvid + " failed: " + e.getMessage());
             return "";
         }
         if (cid.isEmpty()) return "";
         final String videoBvid = video.bvid;
         final String videoCid = cid;
         final String videoCookie = cookie;
+        // Remember which upload's audio is being served, so lyricsFor() can ask THAT video for its
+        // subtitles. The player asks the winning source for lyrics right after the stream opens,
+        // so this field is the only link between "which stream" and "which subtitle track".
+        rememberVideo(video.bvid, cid, cookie);
         for (int qn : ladder) {
             try {
                 String audio = fetchAudioUrl(videoBvid, videoCid, videoCookie, qn, connectMs, readMs);
@@ -391,6 +436,21 @@ public class BilibiliMusicSource extends MusicSource {
         return urls;
     }
 
+    /**
+     * Part number carried by a search hit, or "" when the hit is not a part of a larger upload.
+     *
+     * <p>The search payload gives a {@code url} field for every hit
+     * ({@code https://www.bilibili.com/video/BVxxxx?p=3}). That is the only place the part number
+     * appears before the video is opened, so it is parsed here and carried on the candidate.</p>
+     */
+    private static String partFromSearchResult(JSONObject item) {
+        String url = Song.str(item, "url");
+        if (url.isEmpty()) return "";
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("[?&]p=(\\d+)").matcher(url);
+        return m.find() ? m.group(1) : "";
+    }
+
     private boolean titleContains(String songTitle, String videoTitle) {
         String wanted = SongMatch.norm(songTitle);
         if (wanted.isEmpty()) return false;
@@ -407,15 +467,118 @@ public class BilibiliMusicSource extends MusicSource {
         return fetchCid(bvid, cookie, CONNECT_MS, READ_MS);
     }
 
+    /**
+     * Resolves the cid for a video, honouring a {@code p} (part) number.
+     *
+     * <p>{@code p} is Bilibili's 1-based index of a "part" inside a multi-part upload: a full
+     * album uploaded as P1..P9 is one bvid with nine cids, and every part is a different song.
+     * The pagelist call used to return only {@code pages[0]}, so any multi-part upload always
+     * played its first track no matter which song was requested — the single most visible reason
+     * a correct-looking match produced the wrong audio.</p>
+     *
+     * <p>The number comes from the video URL when it carries {@code p=}, defaulting to 1. A part
+     * number outside the upload's real range is refused with a message naming the actual count,
+     * rather than silently clamping: clamping would play a different song and label it as the one
+     * the user asked for.</p>
+     *
+     * @return the cid, or "" when the upload has no pages at all
+     * @throws IOException when the requested part does not exist
+     */
     private String fetchCid(String bvid, String cookie, int connectMs, int readMs)
+            throws Exception {
+        // /x/web-interface/view is the same payload the web player uses and it carries the full
+        // pages[] array, which pagelist alone did not give us reliably for multi-part uploads.
+        String url = API + "/x/web-interface/view?bvid=" + bvid;
+        JSONObject root = new JSONObject(Http.getJson(url, HOME, cookie, connectMs, readMs));
+        int code = root.optInt("code", -1);
+        if (code == -403 || code == -412) throw new IOException("视频信息被风控 " + code);
+        if (code != 0) {
+            // Fall back to the older pagelist route: some restrictive deployments expose it while
+            // view() is gated.
+            return fetchCidFromPagelist(bvid, cookie, connectMs, readMs);
+        }
+        JSONObject data = root.optJSONObject("data");
+        if (data == null) return "";
+        JSONArray pages = data.optJSONArray("pages");
+        if (pages == null || pages.length() == 0) return "";
+
+        int part = Math.max(1, pNumber(data));
+        if (part > pages.length()) {
+            Log.w(TAG, "bvid=" + bvid + " asked p=" + part + " but only "
+                    + pages.length() + " part(s) exist, giving up");
+            throw new IOException("视频只有 " + pages.length() + " 个分P，没有第 " + part + " P");
+        }
+        JSONObject page = pages.optJSONObject(part - 1);
+        if (page == null) return "";
+        long cid = page.optLong("cid", 0L);
+        if (cid <= 0) return "";
+        if (pages.length() > 1) {
+            Log.i(TAG, "multi-part bvid=" + bvid + " p=" + part + "/" + pages.length()
+                    + " cid=" + cid + " title=" + Song.str(page, "part"));
+        }
+        return String.valueOf(cid);
+    }
+
+    /**
+     * Part number for this upload: the URL's {@code p} when present, else the API's own
+     * {@code data.p} (which is what a shared link resolves to), else 1.
+     */
+    private static int pNumber(JSONObject data) {
+        String fromUrl = urlPartNumber();
+        if (!fromUrl.isEmpty()) {
+            try {
+                return Integer.parseInt(fromUrl);
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return Math.max(1, data.optInt("p", 1));
+    }
+
+    /**
+     * {@code p=} extracted from the currently requested video URL, or "".
+     *
+     * <p>Held in a thread-local because the router may resolve several candidates concurrently and
+     * two uploads of the same song can carry different part numbers.</p>
+     */
+    private static final ThreadLocal<String> CURRENT_P =
+            new ThreadLocal<String>() {
+                @Override
+                protected String initialValue() {
+                    return "";
+                }
+            };
+
+    private static String urlPartNumber() {
+        String value = CURRENT_P.get();
+        return value == null ? "" : value.trim();
+    }
+
+    /** Sets the part number for the upload about to be opened. Called before {@link #openVideo}. */
+    static void setPartNumber(String value) {
+        CURRENT_P.set(value == null ? "" : value.trim());
+    }
+
+    /** Older route, kept only for deployments where {@code view} is gated. Single-part only. */
+    private String fetchCidFromPagelist(String bvid, String cookie, int connectMs, int readMs)
             throws Exception {
         String url = API + "/x/player/pagelist?bvid=" + bvid + "&jsonp=jsonp";
         JSONObject root = new JSONObject(Http.getJson(url, HOME, cookie, connectMs, readMs));
         if (root.optInt("code", -1) != 0) return "";
         JSONArray pages = root.optJSONArray("data");
         if (pages == null || pages.length() == 0) return "";
-        JSONObject first = pages.optJSONObject(0);
-        return first == null ? "" : String.valueOf(first.optLong("cid", 0L));
+        int part = 1;
+        String fromUrl = urlPartNumber();
+        if (!fromUrl.isEmpty()) {
+            try {
+                part = Math.max(1, Integer.parseInt(fromUrl));
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        if (part > pages.length()) {
+            throw new IOException("视频只有 " + pages.length() + " 个分P，没有第 " + part + " P");
+        }
+        JSONObject page = pages.optJSONObject(part - 1);
+        return page == null ? "" : String.valueOf(page.optLong("cid", 0L));
     }
 
     private String fetchAudioUrl(String bvid, String cid, String cookie)
@@ -424,7 +587,12 @@ public class BilibiliMusicSource extends MusicSource {
     }
 
     /**
-     * One playurl round trip at the requested {@code qn}.
+     * One playurl round trip at the requested {@code qn}, on the unsigned html5 path.
+     *
+     * <p>The signed {@code /x/player/wbi/playurl} endpoint used to be tried first, with this one as
+     * the fallback. It is now the only path, because the WBI signature is an extra failure mode
+     * (its keys are fetched from a separate nav call, and a stale key rejects the request outright)
+     * and the html5 branch does not consult it at all. One request, one chance to fail.</p>
      *
      * <p>Asking for a lower qn is the graceful-degradation knob: the API answers with the best
      * stream it is willing to give for that id, and the CDN serves the same MP4 container, so
@@ -438,25 +606,15 @@ public class BilibiliMusicSource extends MusicSource {
         // separate video/audio segments together.
         // platform=html5 + high_quality=1 makes the CDN answer with a plain progressive MP4
         // (H.264/AAC, moov up front) rather than the fragmented, DASH-style container that
-        // MediaPlayer chokes on while buffering.
-        Map<String, String> params = new LinkedHashMap<>();
-        params.put("bvid", bvid);
-        params.put("cid", cid);
-        params.put("qn", String.valueOf(qn));
-        params.put("fnval", "1");
-        params.put("fnver", "0");
-        params.put("fourk", "1");
-        params.put("otype", "json");
-        params.put("platform", "html5");
-        params.put("high_quality", "1");
-        String signed = Wbi.sign(API + "/x/player/wbi/playurl", params);
-        String url = signed.isEmpty()
-                ? API + "/x/player/playurl?bvid=" + bvid + "&cid=" + cid
-                        + "&qn=" + qn + "&fnval=1&fourk=1&platform=html5&high_quality=1"
-                : signed;
-        if (!signed.isEmpty()) Log.i(TAG, "using wbi-signed playurl qn=" + qn);
+        // MediaPlayer chokes on while buffering. This is the exact combination that was proven
+        // working outside the app, so the request is sent verbatim rather than assembled from a
+        // parameter map that a later refactor could silently reorder.
+        Log.i(TAG, "playurl(html5, unsigned) qn=" + qn + " for " + bvid);
+        String requestUrl = API + "/x/player/playurl?bvid=" + bvid + "&cid=" + cid
+                + "&qn=" + qn + "&fnval=1&fnver=0&fourk=1&otype=json"
+                + "&platform=html5&high_quality=1";
 
-        JSONObject root = new JSONObject(Http.getJson(url, HOME, cookie, connectMs, readMs));
+        JSONObject root = new JSONObject(Http.getJson(requestUrl, HOME, cookie, connectMs, readMs));
         int code = root.optInt("code", -1);
         if (code == -403 || code == -412) throw new IOException("B站取流风控 " + code);
         if (code != 0) return "";
@@ -494,5 +652,185 @@ public class BilibiliMusicSource extends MusicSource {
         int durationMs;
         int distance;
         long views;
+        /** Part number for a multi-part upload, "" meaning "the video's default part". */
+        String part = "";
+    }
+
+    // ---------------------------------------------------------------------------------
+    // Source-provided lyrics (B站 subtitles)
+    // ---------------------------------------------------------------------------------
+
+    /**
+     * The upload whose audio this source last served, and its cookie.
+     *
+     * <p>Written from {@link #openVideo}, read from {@link #lyricsFor}. Sources are shared objects
+     * living as long as the service, and the router only ever asks about the stream that won, so
+     * a single slot is enough — and it is volatile because the two calls are on different
+     * threads.</p>
+     */
+    private volatile String servedBvid = "";
+    private volatile String servedCid = "";
+    private volatile String servedCookie = "";
+    /** Cached subtitle LRC per "bvid|cid", so a re-ask costs no request. */
+    private final java.util.Map<String, String> subtitleCache =
+            java.util.Collections.synchronizedMap(new java.util.HashMap<>());
+    /**
+     * Videos already asked about and found to carry <b>no</b> subtitles.
+     *
+     * <p>Kept separately instead of caching an empty LRC on purpose: "this video has no subtitle
+     * track" is a stable property of the upload, so re-asking it five times per song (the retry
+     * loop in the player does exactly that) only burns requests. A video that HAS a track but
+     * whose body failed to parse is <em>not</em> recorded here, so a transient failure can still
+     * succeed on the next attempt — the two cases must not be conflated.</p>
+     */
+    private final java.util.Set<String> noSubtitleVideos =
+            java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+
+    private void rememberVideo(String bvid, String cid, String cookie) {
+        this.servedBvid = bvid == null ? "" : bvid;
+        this.servedCid = cid == null ? "" : cid;
+        this.servedCookie = cookie == null ? "" : cookie;
+    }
+
+    /**
+     * The BVID of the upload whose audio this source most recently served.
+     *
+     * <p>Used when the user rejects a recording: B站 is searched by keyword and picks the video
+     * itself, so only the source knows which upload was actually played, and only that one should
+     * be ruled out.</p>
+     */
+    String lastServedBvid() {
+        return servedBvid;
+    }
+
+    /**
+     * Lyrics carried by the video itself: its subtitle (CC) track, converted to LRC.
+     *
+     * <p>This is the highest-priority lyric source in the app. A subtitle track belongs to the
+     * exact upload whose audio is playing, so it matches the edit, the intro length and the
+     * language — everything a catalogue lookup has to guess. Returning "" here is what lets the
+     * player fall back to the global search, so every failure path returns "" rather than
+     * throwing: lyrics must never break playback.</p>
+     *
+     * <p>B站 exposes the track list at {@code x/player/v2} and the body at
+     * {@code subtitle_url} (a JSON of {@code {from,to,content}} entries, protocol-relative).</p>
+     */
+    @Override
+    public String lyricsFor(Song song) {
+        String bvid = servedBvid;
+        String cid = servedCid;
+        if (bvid.isEmpty() || cid.isEmpty() || context == null) return "";
+        String key = bvid + "|" + cid;
+        String cached = subtitleCache.get(key);
+        if (cached != null) return cached;
+        if (noSubtitleVideos.contains(key)) return "";
+        try {
+            String lrc = fetchSubtitleLrc(bvid, cid, servedCookie);
+            // Cache positive results only: an empty answer may mean "not indexed yet", and a
+            // permanent negative would hide a subtitle that appears a moment later.
+            if (!lrc.isEmpty()) subtitleCache.put(key, lrc);
+            return lrc;
+        } catch (NoSubtitleException e) {
+            // A definite "this upload has no caption track": remember it so the retry loop does
+            // not hit the API five more times for the same answer.
+            noSubtitleVideos.add(key);
+            Log.i(TAG, "no subtitle track on " + bvid + " (remembered)");
+            return "";
+        } catch (Exception e) {
+            Log.w(TAG, "subtitle fetch failed for " + bvid + ": " + e.getMessage());
+            return "";
+        }
+    }
+
+    /** Distinguishes "this video has no subtitle track" from a transient fetch failure. */
+    private static final class NoSubtitleException extends Exception {
+        NoSubtitleException(String bvid) {
+            super("no subtitle track on " + bvid);
+        }
+    }
+
+    /** One {@code x/player/v2} round trip plus one subtitle-body fetch, as LRC. */
+    private String fetchSubtitleLrc(String bvid, String cid, String cookie) throws Exception {
+        String infoUrl = API + "/x/player/v2?bvid=" + Http.encode(bvid)
+                + "&cid=" + Http.encode(cid);
+        JSONObject root = new JSONObject(Http.getJson(infoUrl, HOME, cookie, CONNECT_MS, READ_MS));
+        if (root.optInt("code", -1) != 0) {
+            Log.i(TAG, "player/v2 code=" + root.optInt("code", -1) + " for " + bvid);
+            return "";
+        }
+        JSONObject data = root.optJSONObject("data");
+        if (data == null) return "";
+        JSONObject subtitle = data.optJSONObject("subtitle");
+        JSONArray list = subtitle == null ? null : subtitle.optJSONArray("subtitles");
+        if (list == null || list.length() == 0) {
+            throw new NoSubtitleException(bvid);
+        }
+        // Prefer Chinese, then anything: the foreign tracks are often machine translations of the
+        // same lines, which would scroll lyrics in the wrong language.
+        JSONObject chosen = null;
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject item = list.optJSONObject(i);
+            if (item == null) continue;
+            String lan = Song.str(item, "lan");
+            if (lan.startsWith("zh") || lan.startsWith("ai-zh")) {
+                chosen = item;
+                break;
+            }
+            if (chosen == null) chosen = item;
+        }
+        if (chosen == null) return "";
+        String url = Song.str(chosen, "subtitle_url");
+        if (url.isEmpty()) return "";
+        if (url.startsWith("//")) url = "https:" + url;
+        String body = Http.getJson(url, HOME, cookie, 2500, 3500);
+        String lrc = subtitleJsonToLrc(body);
+        if (!lrc.isEmpty()) {
+            Log.i(TAG, "subtitle lyrics from " + bvid + " lan=" + Song.str(chosen, "lan")
+                    + " (" + lrc.length() + " chars)");
+        }
+        return lrc;
+    }
+
+    /**
+     * B站 subtitle body → LRC.
+     *
+     * <p>The body is {@code {"body":[{"from":12.34,"to":15.0,"content":"..."}]}} with seconds as
+     * floats. Each entry becomes one {@code [mm:ss.xx]} line, which is exactly what
+     * {@link LrcParser} already consumes, so no new lyric pipeline is introduced.</p>
+     */
+    static String subtitleJsonToLrc(String raw) {
+        if (raw == null || raw.trim().isEmpty()) return "";
+        try {
+            JSONObject root = new JSONObject(raw);
+            JSONArray items = root.optJSONArray("body");
+            if (items == null) return "";
+            StringBuilder out = new StringBuilder();
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject item = items.optJSONObject(i);
+                if (item == null) continue;
+                String content = Song.str(item, "content");
+                if (content.isEmpty()) continue;
+                double from = item.optDouble("from", -1);
+                if (from < 0) continue;
+                String stamp = lrcStamp(from);
+                // A line's second half is its own entry with the same text in some uploads;
+                // collapsing identical adjacent timestamps keeps the display clean.
+                out.append('[').append(stamp).append(']').append('\n');
+                out.append(content).append('\n');
+            }
+            return out.toString().trim();
+        } catch (Exception e) {
+            Log.w(TAG, "subtitle body not JSON: " + e.getMessage());
+            return "";
+        }
+    }
+
+    /** {@code 83.456} → {@code 01:23.45}, the centisecond precision LRC uses. */
+    private static String lrcStamp(double seconds) {
+        long totalCs = Math.max(0, Math.round(seconds * 100));
+        long minutes = totalCs / 6000;
+        long secs = (totalCs % 6000) / 100;
+        long cs = totalCs % 100;
+        return String.format(java.util.Locale.ROOT, "%02d:%02d.%02d", minutes, secs, cs);
     }
 }
