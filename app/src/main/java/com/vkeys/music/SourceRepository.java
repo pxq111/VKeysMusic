@@ -62,6 +62,15 @@ public class SourceRepository {
             sources.add(new CustomApiSource(custom,
                     CustomApiSource.storedPresetDialect(context)));
         }
+        // Video platform, promoted above the aggregators.
+        //
+        // Bilibili is the only source here that carries uploads the catalogue simply does not have
+        // (live takes, foreign b-sides, covers), and its search now ranks by real engagement. It
+        // used to sit second-to-last, which meant a song with no Kugou link fell through three
+        // faster sources first and often ended in failure; the product call is that "has the song"
+        // beats "answers quickly with the wrong version". Its own 6-second duration tolerance and
+        // the heat-search preferred-bvid path keep it from hijacking songs the catalogue knows.
+        sources.add(new BilibiliMusicSource(context));
         // Cross-platform NetEase single-track match; first fallback from 3.3.0 on.
         sources.add(new GdStudioMatchSource());
         // Kugou: broadest catalogue. Its search is unsigned and fast; the link step falls
@@ -71,8 +80,6 @@ public class SourceRepository {
         sources.add(new MetingSource(context));
         // Short-video / MV class, 2-second rule enforced before any URL is returned.
         sources.add(new ShortVideoMusicSource(context));
-        // Video platform. Own reported duration filters first, then the real media duration.
-        sources.add(new BilibiliMusicSource(context));
         // Exact QQ mid; may only yield a trial clip for paid tracks.
         sources.add(new VKeysMusicSource());
         return sources;

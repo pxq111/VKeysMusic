@@ -61,6 +61,14 @@ public class AboutActivity extends Activity {
     private static final List<Release> RELEASES = new ArrayList<>();
 
     static {
+        RELEASES.add(new Release("2.5.1  (PATCH · B 站权重)",
+                "B 站音源提到聚合源之前，并放宽门槛让它真的能被选中",
+                "音源池顺序改为：酷我 → 自定义 API → B 站 → GDStudio → 酷狗 → Meting → 短视频 → VKeys",
+                "B 站时长容忍从 2 秒放宽到 6 秒：带口白开场/片尾卡的上传不再在搜索阶段就被筛掉",
+                "热度搜索每个关键词翻两页（40 条候选），给评分更多可比样本",
+                "无资源判定从 1 万播放降到 3 千，冷门歌也有机会兜底成功",
+                "搜索请求做了节流（1.2 秒一次），遇到风控 412 自动冷却 3 分钟，不再硬撞",
+                "歌词仍按人声起点对齐，开场白造成的偏移会被自动补偿"));
         RELEASES.add(new Release("2.5.0  (MINOR · B 站热度兜底)",
                 "曲库搜不到或版本明显不对时，自动去 B 站按热度挑最优视频",
                 "新增 B 站热度搜索：WBI 签名接口，签名不可用时自动退回未签名接口",

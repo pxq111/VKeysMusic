@@ -127,6 +127,21 @@ public class BilibiliMusicSource extends MusicSource {
         return true;
     }
 
+    /**
+     * Looser than the catalogue sources on purpose.
+     *
+     * <p>A Bilibili upload routinely carries a spoken intro or an outro card, and trimming it is
+     * not an option. With the 2-second tolerance the source used to inherit, those uploads were
+     * rejected at the search stage and the pool fell through to Kugou — which is exactly why
+     * Bilibili "almost never won". Six seconds still rejects a different edit or a medley, and the
+     * player aligns lyrics to the real first vocal onset for every mismatched stream, so a short
+     * intro does not shift the words.</p>
+     */
+    @Override
+    public int durationToleranceMs() {
+        return 6000;
+    }
+
     @Override
     public String playbackLabel() {
         return "B站 音轨";

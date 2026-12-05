@@ -35,7 +35,21 @@ final class BilibiliHeatSearch {
     private static final int MAX_DURATION_MS = 15 * 60_000;
 
     /** Below this the platform has nothing usable for the song, so we fail loudly instead. */
-    private static final long MIN_PLAY = 10_000L;
+    private static final long MIN_PLAY = 3_000L;
+
+    /** Pages merged per keyword: 20 videos each, doubling the pool the heat ranking sees. */
+    private static final int SEARCH_PAGES = 2;
+
+    /**
+     * Bilibili answers -412 (risk control) after a burst of searches, and a 200-with-nothing
+     * payload is the softer form of the same thing. Requests are paced and the whole feature
+     * backs off for a few minutes once that happens; hammering it only deepens the block.
+     */
+    private static final Object GATE = new Object();
+    private static final long MIN_INTERVAL_MS = 1200L;
+    private static final long RISK_COOLDOWN_MS = 3L * 60L * 1000L;
+    private static long lastRequestAt = 0L;
+    private static volatile long riskCooldownUntil = 0L;
 
     /**
      * Words that mark a result as "about the song" rather than "the song". Deliberately short:
@@ -88,6 +102,11 @@ final class BilibiliHeatSearch {
      */
     static Hit find(Context context, Song song) {
         if (song == null || song.title == null || song.title.trim().isEmpty()) return null;
+        long cooling = riskCooldownUntil - System.currentTimeMillis();
+        if (cooling > 0) {
+            Log.i(TAG, "B站热度：风控冷却中，还有 " + (cooling / 1000) + "s，本轮跳过");
+            return null;
+        }
         String cookie = context == null ? "" : BiliCookieStore.cookieHeader(context);
         Hit best = null;
         List<String> tried = new ArrayList<>();
@@ -122,6 +141,10 @@ final class BilibiliHeatSearch {
             }
             Log.i(TAG, "B站热度：关键词「" + keyword + "」原始 " + results.length()
                     + " 条，过滤后 " + kept + " 条");
+            // The first keyword that yields an acceptable video wins the round: the remaining
+            // variants exist for "nothing found", and each extra query only adds risk-control
+            // pressure and latency.
+            if (best != null && kept > 0) break;
         }
 
         if (best == null) {
@@ -213,32 +236,62 @@ final class BilibiliHeatSearch {
         return false;
     }
 
-    /** WBI-signed search, with one unsigned retry; null when the platform refuses. */
+    /**
+     * WBI-signed search over the first pages, merged; null when the platform refuses.
+     *
+     * <p>One page is twenty videos, and after the duration/title filters only a handful survive —
+     * too few to rank by heat. Two pages double the candidate set for one extra request, and the
+     * second page is skipped as soon as the first comes back short.</p>
+     */
     private static JSONArray search(String keyword, String cookie) {
+        JSONArray merged = new JSONArray();
+        for (int page = 1; page <= SEARCH_PAGES; page++) {
+            JSONArray one = searchPage(keyword, cookie, page);
+            if (one == null) {
+                if (page == 1) return null;
+                break;
+            }
+            for (int i = 0; i < one.length(); i++) {
+                JSONObject item = one.optJSONObject(i);
+                if (item != null) merged.put(item);
+            }
+            if (one.length() < 20) break;
+        }
+        return merged.length() == 0 ? null : merged;
+    }
+
+    private static JSONArray searchPage(String keyword, String cookie, int page) {
         try {
             java.util.Map<String, String> params = new java.util.LinkedHashMap<>();
             params.put("search_type", "video");
             params.put("keyword", keyword);
-            params.put("page", "1");
+            params.put("page", String.valueOf(page));
             String signed = Wbi.sign(API + "/x/web-interface/wbi/search/type", params);
             if (!signed.isEmpty()) {
                 JSONArray results = query(signed, cookie);
                 if (results != null) return results;
                 Log.i(TAG, "B站热度：WBI 接口失败，改用未签名接口");
             }
-            String plain = API + "/x/web-interface/search/type?search_type=video&page=1&keyword="
-                    + Http.encode(keyword);
+            String plain = API + "/x/web-interface/search/type?search_type=video&page=" + page
+                    + "&keyword=" + Http.encode(keyword);
             return query(plain, cookie);
         } catch (Exception e) {
-            Log.w(TAG, "B站热度搜索失败「" + keyword + "」: " + e.getMessage());
+            Log.w(TAG, "B站热度搜索失败「" + keyword + "」p" + page + ": " + e.getMessage());
             return null;
         }
     }
 
     private static JSONArray query(String url, String cookie) {
+        pace();
         try {
             JSONObject root = new JSONObject(Http.getJson(url, HOME, cookie, 3000, 4500));
             int code = root.optInt("code", -1);
+            if (code == -412) {
+                // Risk control: everything from this device is refused for a while. Stop asking.
+                riskCooldownUntil = System.currentTimeMillis() + RISK_COOLDOWN_MS;
+                Log.i(TAG, "B站热度：触发风控 412，暂停 " + (RISK_COOLDOWN_MS / 1000) + "s");
+                return null;
+            }
             if (code != 0) {
                 Log.i(TAG, "B站热度：code=" + code + " url=" + url);
                 return null;
@@ -249,6 +302,21 @@ final class BilibiliHeatSearch {
         } catch (Exception e) {
             Log.w(TAG, "B站热度请求失败: " + e.getMessage());
             return null;
+        }
+    }
+
+    /** Keeps consecutive searches at least {@link #MIN_INTERVAL_MS} apart. */
+    private static void pace() {
+        synchronized (GATE) {
+            long wait = MIN_INTERVAL_MS - (System.currentTimeMillis() - lastRequestAt);
+            if (wait > 0) {
+                try {
+                    Thread.sleep(wait);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            lastRequestAt = System.currentTimeMillis();
         }
     }
 }

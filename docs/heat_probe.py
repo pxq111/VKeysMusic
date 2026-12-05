@@ -85,15 +85,32 @@ def keywords(title, artist):
     return uniq
 
 
+def search_page(kw, page, mixin):
+    """WBI first; when it answers 200-with-no-items (which happens under rate limiting),
+    fall back to the unsigned route the app also uses."""
+    try:
+        q = sign({"search_type": "video", "keyword": kw, "page": str(page)}, mixin)
+        data = get(API + "/x/web-interface/wbi/search/type?" + q)
+        one = ((data.get("data") or {}).get("result")) or []
+        if one:
+            return one
+    except Exception as e:
+        print(f"  [{kw}] wbi p{page} err: {e}")
+    plain = (API + "/x/web-interface/search/type?search_type=video&page=" + str(page)
+             + "&keyword=" + urllib.parse.quote(kw))
+    data = get(plain)
+    return ((data.get("data") or {}).get("result")) or []
+
+
 def find(title, artist, mixin):
     best = None
     for kw in keywords(title, artist):
-        q = sign({"search_type": "video", "keyword": kw, "page": "1"}, mixin)
-        data = get(API + "/x/web-interface/wbi/search/type?" + q)
-        if data.get("code") != 0:
-            print(f"  [{kw}] code={data.get('code')}")
-            continue
-        results = (data.get("data") or {}).get("result") or []
+        results = []
+        for page in (1, 2):
+            one = search_page(kw, page, mixin)
+            results.extend(one)
+            if len(one) < 20:
+                break
         kept = 0
         for item in results:
             if item.get("type") != "video":
@@ -129,7 +146,7 @@ def main():
     if not hit:
         print(f"✗ 用 B 站兜底搜《{title}》没有可用结果")
         return 1
-    if hit["play"] < 10_000:
+    if hit["play"] < 3_000:
         print(f"✗ 播放量仅 {hit['play']}，判定无有效资源：{hit['bvid']}")
         return 1
     print(f"✓ 用 B 站兜底搜《{title}》，选中播放量最高的视频 {hit['bvid']}"

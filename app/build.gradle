@@ -56,8 +56,10 @@ android {
         //         cross-fade, continuous lyric emphasis with snap, mini-player swipe gestures.
         //   2.5.0 source: Bilibili heat search (WBI-signed, 60s–15min, junk-title filter,
         //         play + danmaku*5 + like*10 ranking) as the resolver's last-resort fallback.
-        versionCode 31
-        versionName "2.5.0"
+        //   2.5.1 tuning: Bilibili promoted above the aggregators, 6s duration tolerance,
+        //         two search pages per keyword, heat floor lowered to 3000 plays.
+        versionCode 32
+        versionName "2.5.1"
         resConfigs "zh", "en"
     }
 
