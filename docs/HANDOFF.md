@@ -174,13 +174,16 @@ activity_player.xml
 
 ### 2.5 字体方案
 
-- 文件：`app/src/main/assets/fonts/wenkai.ttf` → **1,818,356 字节（1.73 MB）**
-- 来源：LXGW WenKai Lite（经 `ghproxy.net` 镜像下载原始 13.3 MB）
-- 裁剪：**fonttools `pyftsubset`**，字集 = ASCII + GB2312 一级字库（3755 字）+ 中文标点 = 3876 字形
-- 加载：`Typeface.createFromAsset()`，静态缓存，缺失时降级系统字体
-- 应用：`LyricsView.setLyricTypeface()`，在 `PlayerActivity.buildPager()` 中应用到两个歌词视图
-- 切换入口：我的页 → 歌词字体
-- 许可：SIL Open Font License 1.1
+- 目录：`app/src/main/assets/fonts/`，**6 款**开源字体，合计 **7.9 MB**（2.3.0 起）：
+  霞鹜文楷 / 朱雀仿宋 / 思源宋体 / 思源黑体 / 得意黑 / 方舟像素
+- 裁剪：**fonttools `pyftsubset`**，统一字符集 = ASCII + GB2312 一级（3755 字）+ 中文标点 + 全角 =
+  **3970 字形**；单个体积 0.68–2.28 MB（原始 2.5–13.3 MB）
+- 来源仓库、许可（全部 SIL OFL 1.1）、字符集生成脚本与子集命令：见 **`docs/FONTS.md`**
+- 注册表：`FontManager.ALL`（`Face(id,label,asset,note)`），`faces()` 按实际 asset 过滤，
+  缺文件自动从选择器消失；`Typeface` 按 id 缓存，asset 目录只列举一次
+- 应用：`LyricsView.setLyricTypeface()`（实时生效）+ `LyricsOverlay` 创建时读取
+- 切换入口：播放页歌词 chip / 我的页「歌词字体」，两边共用 `LyricFontPicker`（深色卡片 + 字体预览）
+- 许可：SIL Open Font License 1.1（可商用，需随附许可文本；仓库内 `docs/FONTS.md` 即记录）
 
 ---
 
