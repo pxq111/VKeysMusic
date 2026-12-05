@@ -137,6 +137,18 @@ final class SongResolver {
     }
 
     /**
+     * Catalogue lookup by name only, no duration comparison.
+     *
+     * <p>Used when a Bilibili pick turns out to carry no lyric track: finished audio plus a real
+     * LRC beats a prettier upload with a blank lyric screen, which is the priority rule the
+     * product asked for. Returns {@code null} when the catalogue has nothing either.</p>
+     */
+    static Song resolveCatalogue(String title, String artist) {
+        if (title == null || title.trim().isEmpty()) return null;
+        return search(new Song("", "", title, artist == null ? "" : artist, "", "", "", 0));
+    }
+
+    /**
      * Fallback: rank Bilibili by engagement and adopt the winning video.
      *
      * <p>This is deliberately the <b>only</b> place a song gets a {@code bili:} identity. Such an

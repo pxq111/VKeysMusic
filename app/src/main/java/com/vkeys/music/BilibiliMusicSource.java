@@ -893,6 +893,34 @@ public class BilibiliMusicSource extends MusicSource {
         }
     }
 
+    /**
+     * True when this upload carries a caption track (AI captions included).
+     *
+     * <p>Used by the resolver's priority rule: a Bilibili pick outranks the catalogue only when it
+     * can also supply lyrics. The check is one cid lookup plus the subtitle fetch, both of which
+     * the player would request moments later anyway, and both are cached.</p>
+     */
+    boolean hasLyrics(String bvid) {
+        if (context == null || bvid == null || bvid.isEmpty()) return false;
+        try {
+            String cookie = BiliCookieStore.cookieHeader(context);
+            String cid = fetchCid(bvid, cookie);
+            if (cid.isEmpty()) return false;
+            if (subtitleCache.get(bvid + "|" + cid) != null) return true;
+            return !fetchSubtitleLrc(bvid, cid, cookie).isEmpty();
+        } catch (NoSubtitleException e) {
+            return false;
+        } catch (Exception e) {
+            Log.w(TAG, "lyric probe failed for " + bvid + ": " + e.getMessage());
+            return false;
+        }
+    }
+
+    /** Static form for the resolver, which has no source instance at hand. */
+    static boolean videoHasLyrics(Context context, String bvid) {
+        return new BilibiliMusicSource(context).hasLyrics(bvid);
+    }
+
     /** Distinguishes "this video has no subtitle track" from a transient fetch failure. */
     private static final class NoSubtitleException extends Exception {
         NoSubtitleException(String bvid) {

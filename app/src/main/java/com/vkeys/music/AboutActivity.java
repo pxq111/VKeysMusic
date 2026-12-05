@@ -61,6 +61,13 @@ public class AboutActivity extends Activity {
     private static final List<Release> RELEASES = new ArrayList<>();
 
     static {
+        RELEASES.add(new Release("2.6.2  (PATCH · 有歌词才用 B 站)",
+                "B 站只在那个视频确实带歌词时才优先，否则交给曲库版本",
+                "点开 B 站搜索结果时先确认该视频有没有字幕轨（含 AI 字幕），有才用 B 站",
+                "没有字幕就用「歌名 + 歌手」回曲库取版本：录音室版 + 真歌词，比无声无词的上传更值",
+                "曲库也找不到时才回到 B 站那条视频，不会白点",
+                "解析阶段自己选中的 B 站兜底、以及助眠/ASMR 内容不受此规则影响，仍以 B 站为准",
+                "字幕判定需要 B 站登录态；未登录时 B 站不返回字幕列表，等同「无歌词」，会回落到曲库"));
         RELEASES.add(new Release("2.6.1  (PATCH · 搜索只收歌曲)",
                 "B 站搜索结果只保留音乐分区/音乐标签的视频，助眠类改为 B 站独占",
                 "舞台、幕后、花絮、采访、解说、综艺、混剪、reaction 等非歌曲视频直接剔除",

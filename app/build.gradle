@@ -62,8 +62,10 @@ android {
         //         the video's own cover, duration and playable bili:<bvid> identity.
         //   2.6.1 fixes: only music-partition/tagged uploads pass (no stage/backstage/explainer
         //         clips); ASMR/sleep queries search Bilibili alone, up to 3 hours long.
-        versionCode 34
-        versionName "2.6.1"
+        //   2.6.2 fixes: a Bilibili pick outranks the catalogue only when that upload carries a
+        //         lyric track; otherwise the catalogue version is played instead.
+        versionCode 35
+        versionName "2.6.2"
         resConfigs "zh", "en"
     }
 
