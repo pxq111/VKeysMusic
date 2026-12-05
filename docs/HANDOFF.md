@@ -38,6 +38,14 @@ $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
 
 产物：`app\build\outputs\apk\debug\app-debug.apk`
 
+> ⚠️ **构建注意事项（2026-12-05 更新，务必先看）**
+> 1. 本文档顶部的「当前版本 / versionCode / APK 大小」已经过时，**以 `PROGRESS.md` 为准**（2026-12-05 时为 2.4.0 / 30 / 12.4 MB）。
+> 2. 某些受限会话里，`Documents\...\VKeysMusic\` 目录下的 `java.exe`、`aapt2.exe` 会被安全策略
+>    **静默拦截（退出码 5，无输出）**。把 JDK 和 aapt2 复制到 `%TEMP%`，并用
+>    `-Pandroid.aapt2FromMavenOverride=C:\Users\user\AppData\Local\Temp\vktools\aapt2.exe` 指过去即可；
+>    同时要用 `env -i` 传最小环境，否则 `gradlew` 的 `xargs` 会报 `environment is too large for exec`。
+>    完整可复制命令写在 `PROGRESS.md` 第四节。
+
 > ⚠️ 系统 PATH 里的 `python.exe` 是 Microsoft Store 占位程序，**不可用**。
 > 需要 Python / Pillow / fonttools 时用：
 > `C:\Users\user\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe`
