@@ -61,6 +61,13 @@ public class AboutActivity extends Activity {
     private static final List<Release> RELEASES = new ArrayList<>();
 
     static {
+        RELEASES.add(new Release("2.6.1  (PATCH · 搜索只收歌曲)",
+                "B 站搜索结果只保留音乐分区/音乐标签的视频，助眠类改为 B 站独占",
+                "舞台、幕后、花絮、采访、解说、综艺、混剪、reaction 等非歌曲视频直接剔除",
+                "判定依据是视频自己的分区（typename）与标签（tag），标题带歌名也不再放行",
+                "助眠/ASMR/白噪音/男性向等关键词只在 B 站搜，不再去曲库拿不相干的同名歌",
+                "这类内容时长上限放宽到 3 小时（助眠视频本就动辄一小时），最多返回 20 条",
+                "排序仍是 播放 + 弹幕×5 + 点赞×10 的热度公式"));
         RELEASES.add(new Release("2.6.0  (MINOR · 搜索接入 B 站)",
                 "顶部搜索框同时搜 B 站，B 站结果排在最前，并且点开就能播",
                 "搜索结果 = B 站（最多 10 首）+ 曲库，B 站行带视频封面、UP 主与时长",

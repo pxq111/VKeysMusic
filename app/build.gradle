@@ -60,8 +60,10 @@ android {
         //         two search pages per keyword, heat floor lowered to 3000 plays.
         //   2.6.0 search: the top search box now asks Bilibili too; its rows lead the list with
         //         the video's own cover, duration and playable bili:<bvid> identity.
-        versionCode 33
-        versionName "2.6.0"
+        //   2.6.1 fixes: only music-partition/tagged uploads pass (no stage/backstage/explainer
+        //         clips); ASMR/sleep queries search Bilibili alone, up to 3 hours long.
+        versionCode 34
+        versionName "2.6.1"
         resConfigs "zh", "en"
     }
 

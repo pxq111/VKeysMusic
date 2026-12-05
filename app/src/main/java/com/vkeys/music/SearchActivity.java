@@ -292,12 +292,17 @@ public class SearchActivity extends Activity {
             } catch (Exception e) {
                 android.util.Log.w("VKeysSearch", "bili search failed: " + e.getMessage());
             }
+            // Sleep/ASMR vocabulary does not exist in the catalogue: asking it only wastes a
+            // request and, worse, returns unrelated pop songs whose names happen to share a word.
+            final boolean audioOnly = BilibiliHeatSearch.isAudioIntent(query);
             List<Song> catalogue = new ArrayList<>();
             String error = "";
-            try {
-                catalogue = ApiClient.search(query);
-            } catch (Exception e) {
-                error = e.getMessage() == null ? "搜索失败" : e.getMessage();
+            if (!audioOnly) {
+                try {
+                    catalogue = ApiClient.search(query);
+                } catch (Exception e) {
+                    error = e.getMessage() == null ? "搜索失败" : e.getMessage();
+                }
             }
             final List<Song> songs = new ArrayList<>();
             songs.addAll(bili);
@@ -321,10 +326,14 @@ public class SearchActivity extends Activity {
                     emptyText.setVisibility(View.VISIBLE);
                     songList.setVisibility(View.GONE);
                 } else {
-                    status.setText(biliCount > 0
-                            ? "B站 " + biliCount + " 首 · 曲库 " + (songs.size() - biliCount)
-                            + " 首 · 点击卡片播放"
-                            : "找到 " + songs.size() + " 首 · 点击卡片播放");
+                    if (audioOnly) {
+                        status.setText("B站 " + biliCount + " 首 · 这类内容只在 B 站搜");
+                    } else {
+                        status.setText(biliCount > 0
+                                ? "B站 " + biliCount + " 首 · 曲库 " + (songs.size() - biliCount)
+                                + " 首 · 点击卡片播放"
+                                : "找到 " + songs.size() + " 首 · 点击卡片播放");
+                    }
                     songList.setVisibility(View.VISIBLE);
                     emptyText.setVisibility(View.GONE);
                 }

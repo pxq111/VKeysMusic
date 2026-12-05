@@ -34,6 +34,12 @@ final class BilibiliHeatSearch {
     private static final int MIN_DURATION_MS = 60_000;
     private static final int MAX_DURATION_MS = 15 * 60_000;
 
+    /**
+     * Sleep/ASMR uploads run for an hour or more by design, so the song-length ceiling does not
+     * apply to them. Three hours still excludes all-night streams and 8-hour rain loops.
+     */
+    private static final int MAX_AUDIO_MS = 3 * 60 * 60_000;
+
     /** Below this the platform has nothing usable for the song, so we fail loudly instead. */
     private static final long MIN_PLAY = 3_000L;
 
@@ -61,6 +67,33 @@ final class BilibiliHeatSearch {
     private static final String[] JUNK_WORDS = {
             "教程", "教学", "吉他谱", "钢琴谱", "曲谱", "指弹谱", "简谱", "扒谱",
             "谱例", "如何弹", "怎么弹", "翻弹教学", "演奏教学", "乐理",
+            // Not the song at all: variety clips, backstage, talk-throughs, edits.
+            "舞台", "幕后", "花絮", "采访", "解说", "讲解", "解析", "纪录片", "综艺",
+            "直播回放", "彩排", "预告", "混剪", "名场面", "reaction",
+    };
+
+    /**
+     * What makes a search hit "a song" rather than "a video about a song".
+     *
+     * <p>Bilibili's search happily returns stage cuts, behind-the-scenes clips and explainer
+     * videos, and none of them belong in a music player. A hit is accepted only when its partition
+     * or tags say music; the ones without any evidence are dropped rather than guessed at.</p>
+     */
+    private static final String[] MUSIC_TAGS = {
+            "音乐", "歌曲", "翻唱", "原创", "纯音乐", "轻音乐", "演奏", "弹唱", "合唱",
+            "MV", "live", "LIVE", "音源", "无损", "Hi-Res", "Hi-Res", "4K", "电台",
+    };
+
+    /** Sleep/ASMR content: the catalogue has none of this, and Bilibili tags it its own way. */
+    private static final String[] SLEEP_TAGS = {
+            "ASMR", "asmr", "助眠", "白噪音", "睡眠", "哄睡", "冥想", "放松", "环境音",
+            "轻音乐", "纯音乐", "沉浸", "男性向", "耳舐", "触发音", "雨声", "颂钵",
+    };
+
+    /** Query words that mean "this is sleep/ASMR content", so Bilibili leads alone. */
+    private static final String[] AUDIO_INTENT_WORDS = {
+            "asmr", "ASMR", "助眠", "白噪音", "哄睡", "冥想", "轻音乐", "纯音乐", "环境音",
+            "男性向", "女性向", "雨声", "颂钵", "放松",
     };
 
     private BilibiliHeatSearch() {
@@ -121,6 +154,8 @@ final class BilibiliHeatSearch {
             return out;
         }
 
+        boolean audioIntent = isAudioIntent(keyword);
+        int limit = audioIntent ? MAX_SONGS * 2 : MAX_SONGS;
         List<Ranked> ranked = new ArrayList<>();
         Set<String> seen = new LinkedHashSet<>();
         for (int i = 0; i < results.length(); i++) {
@@ -130,8 +165,10 @@ final class BilibiliHeatSearch {
             if (bvid.isEmpty() || !seen.add(bvid)) continue;
             String title = SongMatch.stripMarkup(Song.str(item, "title"));
             if (title.isEmpty() || isJunkTitle(title)) continue;
+            if (!isSongItem(item, audioIntent)) continue;
             int durationMs = SongMatch.parseDurationToMs(Song.str(item, "duration"));
-            if (durationMs < MIN_DURATION_MS || durationMs > MAX_DURATION_MS) continue;
+            int ceiling = audioIntent ? MAX_AUDIO_MS : MAX_DURATION_MS;
+            if (durationMs < MIN_DURATION_MS || durationMs > ceiling) continue;
             String cover = Song.str(item, "pic");
             if (cover.startsWith("//")) cover = "https:" + cover;
             String mid = "bili:" + bvid;
@@ -144,7 +181,7 @@ final class BilibiliHeatSearch {
         // Hottest first, the same formula the fallback uses, so both surfaces agree on "best".
         java.util.Collections.sort(ranked, (a, b) -> Long.compare(b.score, a.score));
         List<Song> songs = new ArrayList<>();
-        for (int i = 0; i < ranked.size() && i < MAX_SONGS; i++) songs.add(ranked.get(i).song);
+        for (int i = 0; i < ranked.size() && i < limit; i++) songs.add(ranked.get(i).song);
         Log.i(TAG, "B站搜索「" + keyword + "」→ 原始 " + results.length()
                 + " 条，可播 " + songs.size());
         return songs;
@@ -196,6 +233,7 @@ final class BilibiliHeatSearch {
                 int durationMs = SongMatch.parseDurationToMs(Song.str(item, "duration"));
                 if (durationMs < MIN_DURATION_MS || durationMs > MAX_DURATION_MS) continue;
                 if (isJunkTitle(title)) continue;
+                if (!isSongItem(item, false)) continue;
                 if (!matchesSong(song, title, keyword)) continue;
                 kept++;
                 Hit hit = new Hit(bvid, title, durationMs,
@@ -292,6 +330,39 @@ final class BilibiliHeatSearch {
         }
         String artistNorm = SongMatch.norm(artist);
         return !artistNorm.isEmpty() && normalized.contains(artistNorm);
+    }
+
+    /** True when the user is looking for sleep/ASMR audio rather than a song. */
+    static boolean isAudioIntent(String keyword) {
+        if (keyword == null) return false;
+        for (String word : AUDIO_INTENT_WORDS) {
+            if (keyword.contains(word)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Music gate for one search hit.
+     *
+     * <p>Uses the hit's own metadata — subcategory ({@code typename}) first, then its tags — so a
+     * "stage" or "explainer" upload is rejected even when its title carries the song name. With
+     * a sleep/ASMR query the ASMR vocabulary counts as music, because that is what the user asked
+     * for and the catalogue cannot serve it at all.</p>
+     */
+    private static boolean isSongItem(JSONObject item, boolean audioIntent) {
+        String type = Song.str(item, "typename") + " " + Song.str(item, "parent_area_name");
+        if (type.contains("音乐") || type.contains("MV")) return true;
+        String tags = Song.str(item, "tag") + "," + Song.str(item, "tags") + ","
+                + Song.str(item, "rec_tags");
+        for (String word : MUSIC_TAGS) {
+            if (tags.contains(word)) return true;
+        }
+        if (audioIntent) {
+            for (String word : SLEEP_TAGS) {
+                if (tags.contains(word)) return true;
+            }
+        }
+        return false;
     }
 
     private static boolean isJunkTitle(String title) {
