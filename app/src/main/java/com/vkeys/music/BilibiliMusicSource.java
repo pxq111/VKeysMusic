@@ -1098,10 +1098,13 @@ public class BilibiliMusicSource extends MusicSource {
                 double from = item.optDouble("from", -1);
                 if (from < 0) continue;
                 String stamp = lrcStamp(from);
-                // A line's second half is its own entry with the same text in some uploads;
-                // collapsing identical adjacent timestamps keeps the display clean.
-                out.append('[').append(stamp).append(']').append('\n');
-                out.append(content).append('\n');
+                // Timestamp and text MUST share one line. Writing them on separate lines looked
+                // fine in the log ("解析成功 … chars") but LrcParser strips the tag and then needs
+                // text on the same line, so every entry was skipped and the lyric page stayed
+                // empty — the exact "解析成功但没有显示" symptom.
+                String text = content.replace('\n', ' ').replace('\r', ' ').trim();
+                if (text.isEmpty()) continue;
+                out.append('[').append(stamp).append(']').append(text).append('\n');
             }
             return out.toString().trim();
         } catch (Exception e) {

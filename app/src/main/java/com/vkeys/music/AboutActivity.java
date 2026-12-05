@@ -61,6 +61,13 @@ public class AboutActivity extends Activity {
     private static final List<Release> RELEASES = new ArrayList<>();
 
     static {
+        RELEASES.add(new Release("2.6.3  (PATCH · 歌词显示与搜索排序)",
+                "修好 B 站字幕「解析成功却不显示」，搜索结果改为曲库在前、B 站按热度在后",
+                "根因：字幕转 LRC 时把时间戳和歌词写成了两行，解析器按行取文本，整段被判定为空",
+                "现在时间戳与歌词在同一行；LRC 解析器也兼容「单独时间戳 + 下一行文本」的旧写法",
+                "B 站字幕带的多行文本会压成一行，避免一行歌词被拆断",
+                "搜索列表顺序改为：曲库（原版）在前，B 站按播放/弹幕/点赞热度排在后面",
+                "状态栏改为「曲库 M 首 · B站 N 首」"));
         RELEASES.add(new Release("2.6.2  (PATCH · 有歌词才用 B 站)",
                 "B 站只在那个视频确实带歌词时才优先，否则交给曲库版本",
                 "点开 B 站搜索结果时先确认该视频有没有字幕轨（含 AI 字幕），有才用 B 站",

@@ -36,6 +36,10 @@ public final class LrcParser {
         }
 
         String[] lines = raw.split("\n");
+        // A bare "[00:12.34]" line followed by its own text line is a shape some subtitle
+        // converters emit. Recognising it here means such input can never silently parse to
+        // zero lines again; the Bilibili subtitle writer now puts both on one line.
+        List<Integer> pending = new ArrayList<>();
         for (String line : lines) {
             if (line == null) continue;
             Matcher m = TIME_TAG.matcher(line);
@@ -60,9 +64,23 @@ public final class LrcParser {
                     // Ignore one malformed tag but keep other valid tags on the line.
                 }
             }
-            if (times.isEmpty()) continue;
+            if (times.isEmpty()) {
+                String text = line.trim();
+                if (!pending.isEmpty() && !text.isEmpty()) {
+                    for (int time : pending) {
+                        out.add(new LrcLine(Math.max(0, time + offset), text));
+                    }
+                    pending.clear();
+                }
+                continue;
+            }
             String text = TIME_TAG.matcher(line).replaceAll("").trim();
-            if (text.isEmpty()) continue;
+            if (text.isEmpty()) {
+                pending.clear();
+                pending.addAll(times);
+                continue;
+            }
+            pending.clear();
             for (int time : times) {
                 int adjusted = Math.max(0, time + offset);
                 out.add(new LrcLine(adjusted, text));

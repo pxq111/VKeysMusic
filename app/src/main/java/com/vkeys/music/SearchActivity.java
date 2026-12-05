@@ -305,8 +305,10 @@ public class SearchActivity extends Activity {
                 }
             }
             final List<Song> songs = new ArrayList<>();
-            songs.addAll(bili);
+            // Catalogue first: the studio version is the better listen. Bilibili rows follow,
+            // still ordered by their own heat, as the "the catalogue does not have this" section.
             songs.addAll(catalogue);
+            songs.addAll(bili);
             final int biliCount = bili.size();
             final String failure = error;
             mainHandler.post(() -> {
@@ -330,8 +332,8 @@ public class SearchActivity extends Activity {
                         status.setText("B站 " + biliCount + " 首 · 这类内容只在 B 站搜");
                     } else {
                         status.setText(biliCount > 0
-                                ? "B站 " + biliCount + " 首 · 曲库 " + (songs.size() - biliCount)
-                                + " 首 · 点击卡片播放"
+                                ? "曲库 " + (songs.size() - biliCount) + " 首 · B站 "
+                                + biliCount + " 首 · 点击卡片播放"
                                 : "找到 " + songs.size() + " 首 · 点击卡片播放");
                     }
                     songList.setVisibility(View.VISIBLE);
