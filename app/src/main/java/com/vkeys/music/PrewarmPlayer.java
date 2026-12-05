@@ -251,12 +251,21 @@ final class PrewarmPlayer {
     static final class Handover {
         final MediaPlayer player;
         final String sourceHint;
+        /**
+         * The stream URL the warm player was opened with.
+         *
+         * <p>Carried out because the caller needs the player's identity, not just its sound:
+         * sources that carry their own lyrics (B站 subtitles) resolve the subtitle track from this
+         * URL, and a handover without it left those streams with no lyrics at all.</p>
+         */
+        final String url;
         final int durationMs;
         final long ageMs;
 
-        Handover(MediaPlayer player, String sourceHint, int durationMs, long ageMs) {
+        Handover(MediaPlayer player, String sourceHint, String url, int durationMs, long ageMs) {
             this.player = player;
             this.sourceHint = sourceHint;
+            this.url = url == null ? "" : url;
             this.durationMs = durationMs;
             this.ageMs = ageMs;
         }
@@ -278,7 +287,7 @@ final class PrewarmPlayer {
             }
             return null;
         }
-        Handover handover = new Handover(player, sourceId, durationMs,
+        Handover handover = new Handover(player, sourceId, url, durationMs,
                 System.currentTimeMillis() - readyAt);
         Log.i(TAG, "预热命中，交出播放器 key=" + key + " duration=" + durationMs + "ms"
                 + " 年龄=" + handover.ageMs + "ms source=" + sourceId);

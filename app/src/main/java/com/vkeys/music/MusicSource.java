@@ -116,6 +116,19 @@ public abstract class MusicSource {
     }
 
     /**
+     * Same as {@link #lyricsFor(Song)} but told which stream URL is playing.
+     *
+     * <p>A source cannot see the player's state, so when a stream was resolved earlier (cache and
+     * preload paths) the only way to know <em>which</em> upload is being heard is the URL itself.
+     * Sources that resolve by catalogue lookup arrive here with an empty {@code streamUrl} and fall
+     * back to song metadata; sources whose URL identifies the upload (a video id, a track id) can
+     * use it.</p>
+     */
+    public String lyricsFor(Song song, String streamUrl) {
+        return lyricsFor(song);
+    }
+
+    /**
      * Extra HTTP headers MediaPlayer must send when streaming this source's URL. Bilibili's CDN
      * answers 403 without a bilibili Referer, for example.
      */

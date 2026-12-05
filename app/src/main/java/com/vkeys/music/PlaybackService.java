@@ -976,11 +976,16 @@ public class PlaybackService extends Service {
         }
         scheduleTicker();
         sourceStatus = "预热秒播 · " + source.playbackLabel();
-        activeStreamUrl = "";
+        // Carry the URL the warm player was opened with. It used to be blanked here, which made
+        // every subtitle lookup for a warm-adopted stream read an empty URL and give up — so a
+        // B站 song that started "instantly" never showed its own subtitles.
+        activeStreamUrl = handover.url == null ? "" : handover.url;
         activeStreamSource = source;
         activeStreamIsFallback = false;
         broadcastState(false);
         updateNotification();
+        // Now that the identity is set, ask the source for its own lyrics (subtitles on B站).
+        retryLyricsIfEmpty(source, gen);
         Log.i("Prewarm", "预热秒播生效: '" + song.title + "' duration=" + warmDuration
                 + "ms source=" + source.name);
         return true;
@@ -1081,19 +1086,41 @@ public class PlaybackService extends Service {
                 if (gen != generation) return;
                 if (source != null) {
                     try {
-                        String text = source.lyricsFor(song);
+                        Log.d(TAG, "lyrics: 询问音源 " + source.name + " 是否自带歌词");
+                        String text = source.lyricsFor(song, activeStreamUrl);
                         if (text != null && !text.trim().isEmpty()) {
                             fromSource = text;
                             Log.i(TAG, "lyrics from source " + source.name
                                     + " (" + text.length() + " chars)");
+                        } else {
+                            Log.d(TAG, "lyrics: " + source.name
+                                    + " 未提供歌词，稍后再问一次再决定");
                         }
                     } catch (Exception e) {
                         Log.w(TAG, "source lyric failed: " + e.getMessage());
                     }
+                } else {
+                    Log.d(TAG, "lyrics: 无音源上下文（超时未就绪），稍后重试");
                 }
                 if (gen != generation) return;
+                // The stream may still not have a source at this moment. Schedule the deferred
+                // re-ask unconditionally in that case too, otherwise the catalogue result locks
+                // in and the source's own lyrics never get a second chance.
+                if (source == null || fromSource.isEmpty()) {
+                    deferSourceLyricsRetry(song, gen);
+                }
                 // The source's own lyrics are unconditional: the catalogue is never consulted
                 // when they exist, because it describes a different recording.
+                //
+                // BUT the source may simply not be ready yet. On B站 the subtitle list only exists
+                // once the stream is OPEN, and the race can take longer than the ~3s wait above.
+                // Jumping straight to the catalogue there produced exactly the reported symptom:
+                // catalogue lyrics appear, and the source's subtitles never get another chance
+                // because every later pass sees non-empty lyrics and returns early. So an empty
+                // source answer schedules a deferred re-ask that can OVERWRITE the catalogue text.
+                if (fromSource.isEmpty()) {
+                    deferSourceLyricsRetry(song, gen);
+                }
                 final String rawLrc = !fromSource.isEmpty()
                         ? fromSource : ApiClient.getLyrics(song.mid, song.id);
                 mainHandler.post(new Runnable() {
@@ -1826,6 +1853,64 @@ public class PlaybackService extends Service {
     }
 
     /**
+     * Re-asks the winning source for its own lyrics after the stream has had time to open.
+     *
+     * <p>This is the fix for "音源自带歌词优先看起来没生效". The first enquiry happens while the
+     * stream is still being prepared; for B站 the subtitle list does not exist until the player
+     * data is fetched, so that first call legitimately answers "nothing". The catalogue result is
+     * then shown — and because every later pass started with {@code if (!lyrics.isEmpty()) return},
+     * the source was never asked again. The user saw catalogue lyrics for a video that had its own
+     * subtitle track all along.</p>
+     *
+     * <p>So this pass may <b>replace</b> text that is already on screen. It only replaces, never
+     * clears: a later failure leaves whatever the user is already reading untouched.</p>
+     */
+    private void deferSourceLyricsRetry(final Song song, final int gen) {
+        if (networkExecutor == null) return;
+        networkExecutor.execute(new Runnable() {
+            @Override
+            public void run() {
+                // The player needs time to reach onPrepared; 700ms x 20 gives it ~14s, which
+                // covers a slow race plus the B站 player/v2 round trip that follows the stream.
+                for (int attempt = 0; attempt < 20; attempt++) {
+                    try {
+                        Thread.sleep(700L);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                    if (gen != generation) return;
+                    // Do not ask before the stream is actually open: on B站 the source only learns
+                    // which video it is serving once the URL is set, and a question asked earlier
+                    // is guaranteed to answer "nothing" while burning a retry.
+                    MusicSource source = activeStreamSource;
+                    if (source == null || activeStreamUrl.isEmpty()) continue;
+                    String text;
+                    try {
+                        text = source.lyricsFor(song, activeStreamUrl);
+                    } catch (Exception e) {
+                        Log.w(TAG, "deferred lyric ask failed: " + e.getMessage());
+                        continue;
+                    }
+                    if (text == null || text.trim().isEmpty()) continue;
+                    final String lrc = text;
+                    Log.i(TAG, "deferred source lyrics from " + source.name
+                            + " (" + lrc.length() + " chars), replacing catalogue lyrics");
+                    mainHandler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (gen != generation) return;
+                            applyLyrics(lrc);
+                        }
+                    });
+                    return;
+                }
+                Log.d(TAG, "deferred lyric ask: source never produced lyrics, keeping current text");
+            }
+        });
+    }
+
+    /**
      * The current source is out of candidates: hand over to the next source, and start the
      * relaxed pass for it now rather than after the whole pool has been walked. Waiting would
      * mean a user staring at a spinner for tens of seconds before the first audible stream is
@@ -2315,7 +2400,6 @@ public class PlaybackService extends Service {
                             + (durationMismatch ? " delta=" + degradedDeltaMs + "ms" : ""));
                     broadcastState(false);
                     updateNotification();
-                    retryLyricsIfEmpty(source, gen);
                     // A non-original stream (video upload, cover, live take) usually carries an
                     // intro the studio LRC knows nothing about, so the first vocal line is
                     // measured and the timeline shifted by that amount.
@@ -2323,6 +2407,14 @@ public class PlaybackService extends Service {
                     activeStreamSource = source;
                     // Publish the download bridge at the same instant the stream becomes real.
                     nowPlaying = new NowPlaying(url, playbackHeaders(source), currentSong);
+                    // Asked AFTER the fields above are set: sources that identify the upload from
+                    // the stream URL (B站) can only answer once activeStreamUrl points at this
+                    // stream, and calling it earlier made every subtitle lookup see an empty URL.
+                    retryLyricsIfEmpty(source, gen);
+                    // Belt and braces: a deferred pass may already have given up while the race
+                    // was still running, so make sure one more ask is scheduled from the exact
+                    // moment the stream became real.
+                    deferSourceLyricsRetry(currentSong, gen);
                     activeStreamIsFallback = durationMismatch || lastResort;
                     if (activeStreamIsFallback) {
                         alignLyricsToAudio(source, url, gen);
@@ -2490,7 +2582,7 @@ public class PlaybackService extends Service {
                     for (int i = 0; i < 6; i++) {
                         if (gen != generation) return;
                         try {
-                            String text = streamSource.lyricsFor(song);
+                            String text = streamSource.lyricsFor(song, activeStreamUrl);
                             if (text != null && !text.trim().isEmpty()) {
                                 Log.i(TAG, "late source lyrics from " + streamSource.name
                                         + " (" + text.length() + " chars)");

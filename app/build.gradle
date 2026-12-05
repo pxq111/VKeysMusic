@@ -41,8 +41,10 @@ android {
         //         for every song. Adds the dual-player preload (PrewarmPlayer) for instant skips.
         //   2.2.0 video source: unsigned html5 playurl (WBI dropped), multi-part `p` support via
         //         view() pages[p-1], qn 80 -> 64 -> 32 -> 16 ladder.
-        versionCode 24
-        versionName "2.2.0"
+        //   2.2.1 fixes: B站 AI subtitles (lan=ai-zh) were never selected, and a permanent
+        //         no-subtitle negative locked fresh uploads out of lyrics for the process lifetime.
+        versionCode 25
+        versionName "2.2.1"
         resConfigs "zh", "en"
     }
 

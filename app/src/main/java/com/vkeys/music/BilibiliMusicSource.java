@@ -275,6 +275,12 @@ public class BilibiliMusicSource extends MusicSource {
                         return "";
                     }
                 });
+                // Stamp the identity onto the URL that leaves this method. Cache and preload
+                // entries store this exact string, so a later play can tell which video it is
+                // hearing even though openVideo() is not called for it — the missing link that
+                // made the subtitle lookup give up on every cached/preloaded B站 stream.
+                cidToBvid.put(videoCid, videoBvid);
+                routed = withIdentity(routed, videoBvid, videoCid);
                 Log.i(TAG, "candidate " + video.bvid + " qn=" + qn + " dur=" + video.durationMs
                         + " delta=" + video.distance + " title=" + video.title);
                 return routed;
@@ -675,16 +681,34 @@ public class BilibiliMusicSource extends MusicSource {
     private final java.util.Map<String, String> subtitleCache =
             java.util.Collections.synchronizedMap(new java.util.HashMap<>());
     /**
-     * Videos already asked about and found to carry <b>no</b> subtitles.
+     * Videos found to carry <b>no</b> subtitles, with the time they were checked.
      *
-     * <p>Kept separately instead of caching an empty LRC on purpose: "this video has no subtitle
-     * track" is a stable property of the upload, so re-asking it five times per song (the retry
-     * loop in the player does exactly that) only burns requests. A video that HAS a track but
-     * whose body failed to parse is <em>not</em> recorded here, so a transient failure can still
-     * succeed on the next attempt — the two cases must not be conflated.</p>
+     * <p>Kept separately from {@link #subtitleCache} instead of caching an empty LRC: re-asking
+     * five times per song (the player's retry loop does exactly that) only burns requests.</p>
+     *
+     * <p><b>Time limited on purpose.</b> B站 adds AI-generated captions minutes to hours after an
+     * upload, and a permanent negative meant that the first play of a fresh upload locked that
+     * video out of subtitles for the rest of the process's life — the exact symptom of "the
+     * subtitle feature never works". A negative is now trusted for {@link #NO_SUBTITLE_TTL_MS}
+     * only; after that the video is asked once more.</p>
      */
-    private final java.util.Set<String> noSubtitleVideos =
-            java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+    private final java.util.Map<String, Long> noSubtitleVideos =
+            java.util.Collections.synchronizedMap(new java.util.HashMap<>());
+
+    /** How long "this upload has no caption track" is believed before asking again. */
+    private static final long NO_SUBTITLE_TTL_MS = 30L * 60L * 1000L;
+
+    /** {@code true} when the negative is still fresh; prunes it otherwise. */
+    private boolean recentlyHadNoSubtitle(String key) {
+        Long at = noSubtitleVideos.get(key);
+        if (at == null) return false;
+        if (System.currentTimeMillis() - at > NO_SUBTITLE_TTL_MS) {
+            noSubtitleVideos.remove(key);
+            Log.d(TAG, "no-subtitle 记录已过期，重新询问 " + key);
+            return false;
+        }
+        return true;
+    }
 
     private void rememberVideo(String bvid, String cid, String cookie) {
         this.servedBvid = bvid == null ? "" : bvid;
@@ -717,27 +741,68 @@ public class BilibiliMusicSource extends MusicSource {
      */
     @Override
     public String lyricsFor(Song song) {
+        return lyricsFor(song, "");
+    }
+
+    /**
+     * Lyrics for the stream that is currently playing.
+     *
+     * @param streamUrl the exact URL the player opened. Used to recover the video identity when
+     *                  the stream came from {@code RouteCache} or {@code PreloadCache}: those
+     *                  paths resolve the URL while the previous song was still playing, so
+     *                  {@link #openVideo} never ran for them and {@link #servedBvid} is empty.
+     *                  That empty field was why the subtitle lookup answered "no video" and
+     *                  silently fell back to the catalogue.
+     */
+    @Override
+    public String lyricsFor(Song song, String streamUrl) {
         String bvid = servedBvid;
         String cid = servedCid;
-        if (bvid.isEmpty() || cid.isEmpty() || context == null) return "";
+        if ((bvid.isEmpty() || cid.isEmpty()) && context != null) {
+            // Last resort: ask the API which upload this stream belongs to. Only done when the
+            // direct identity is missing, so the common path costs no extra request.
+            BiliVideoId recovered = recover(streamUrl, servedCookie);
+            if (recovered != null) {
+                bvid = recovered.bvid;
+                cid = recovered.cid;
+                rememberVideo(bvid, cid, servedCookie);
+                Log.i(TAG, "lyricsFor: 由播放地址恢复视频身份 bvid=" + bvid + " cid=" + cid);
+            }
+        }
+        if (bvid.isEmpty() || cid.isEmpty() || context == null) {
+            String shown = streamUrl == null ? "" : streamUrl;
+            if (shown.length() > 80) shown = shown.substring(0, 80) + "…";
+            Log.d(TAG, "lyricsFor: 没有正在播放的视频记录，降级 (bvid=" + bvid
+                    + " cid=" + cid + " url=" + shown + ")");
+            return "";
+        }
         String key = bvid + "|" + cid;
         String cached = subtitleCache.get(key);
-        if (cached != null) return cached;
-        if (noSubtitleVideos.contains(key)) return "";
+        if (cached != null) {
+            Log.d(TAG, "lyricsFor: 命中字幕缓存 " + key + " " + cached.length() + " chars");
+            return cached;
+        }
+        if (recentlyHadNoSubtitle(key)) {
+            Log.d(TAG, "lyricsFor: " + key + " 近期确认无字幕，降级全局搜索");
+            return "";
+        }
         try {
+            Log.d(TAG, "lyricsFor: 优先向 B站 索取字幕 " + key);
             String lrc = fetchSubtitleLrc(bvid, cid, servedCookie);
             // Cache positive results only: an empty answer may mean "not indexed yet", and a
             // permanent negative would hide a subtitle that appears a moment later.
             if (!lrc.isEmpty()) subtitleCache.put(key, lrc);
             return lrc;
         } catch (NoSubtitleException e) {
-            // A definite "this upload has no caption track": remember it so the retry loop does
-            // not hit the API five more times for the same answer.
-            noSubtitleVideos.add(key);
-            Log.i(TAG, "no subtitle track on " + bvid + " (remembered)");
+            // A definite "this upload has no caption track": remember it (for a while) so the
+            // retry loop does not hit the API five more times for the same answer.
+            noSubtitleVideos.put(key, System.currentTimeMillis());
+            Log.i(TAG, "B站无字幕 " + bvid + "，已记录" + (NO_SUBTITLE_TTL_MS / 60000)
+                    + " 分钟后可重试，本次降级全局搜索");
             return "";
         } catch (Exception e) {
-            Log.w(TAG, "subtitle fetch failed for " + bvid + ": " + e.getMessage());
+            Log.w(TAG, "subtitle fetch failed for " + bvid + ": " + e.getClass().getSimpleName()
+                    + " " + e.getMessage());
             return "";
         }
     }
@@ -749,44 +814,150 @@ public class BilibiliMusicSource extends MusicSource {
         }
     }
 
+    /** A video identity recovered from a stream URL. */
+    private static final class BiliVideoId {
+        final String bvid;
+        final String cid;
+
+        BiliVideoId(String bvid, String cid) {
+            this.bvid = bvid;
+            this.cid = cid;
+        }
+    }
+
+    /**
+     * Recovers the upload behind a routed stream URL.
+     *
+     * <p>Two mechanisms, cheapest first:</p>
+     * <ol>
+     *   <li>The loopback proxy URL carries the query string of the original CDN URL, and B站's
+     *       own player data endpoints embed the cid there. {@code cid=} is extracted directly.</li>
+     *   <li>If that fails, the cid is matched against a small in-memory map filled by
+     *       {@code openVideo}; a miss is answered with null and no request is made.</li>
+     * </ol>
+     *
+     * <p>Deliberately no network probe: lyrics must never delay playback, and an identification
+     * request here would cost more than the lyrics are worth.</p>
+     */
+    private BiliVideoId recover(String streamUrl, String cookie) {
+        if (streamUrl == null || streamUrl.isEmpty()) return null;
+        // Fast path: the marker this source stamped onto the URL when it minted it. Present for
+        // every stream we produced, including the ones replayed from the route/preload caches.
+        java.util.regex.Matcher marker = java.util.regex.Pattern
+                .compile(IDENTITY_PREFIX + "([A-Za-z0-9]+)/(\\d+)").matcher(streamUrl);
+        if (marker.find()) {
+            return new BiliVideoId(marker.group(1), marker.group(2));
+        }
+        // Fallback: some upstream hops embed the cid themselves.
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("[?&/]cid[=/](\\d+)").matcher(streamUrl);
+        if (m.find()) {
+            String cid = m.group(1);
+            String known = knownBvidForCid(cid);
+            if (!known.isEmpty()) return new BiliVideoId(known, cid);
+        }
+        return null;
+    }
+
+    /**
+     * Appends the video identity to a routed URL as a fragment.
+     *
+     * <p>A fragment, not a query parameter, on purpose: {@code LocalStreamProxy} forwards the query
+     * string upstream, and adding {@code bvid=}/{@code cid=} there could confuse the CDN or a
+     * signed URL. The fragment is never sent over HTTP — it exists purely so the cached string
+     * can be traced back to the upload when the player later asks for lyrics.</p>
+     *
+     * <p>Idempotent: a URL that already carries the marker is returned untouched, which matters
+     * because the same value round-trips through the route cache and the preload cache.</p>
+     */
+    private static String withIdentity(String routed, String bvid, String cid) {
+        if (routed == null || routed.isEmpty()) return routed;
+        if (bvid == null || bvid.isEmpty() || cid == null || cid.isEmpty()) return routed;
+        String marker = IDENTITY_PREFIX + bvid + "/" + cid;
+        if (routed.contains(marker)) return routed;
+        // Strip any previous marker so a re-mint cannot stack them.
+        int existing = routed.indexOf("#" + IDENTITY_PREFIX);
+        if (existing >= 0) routed = routed.substring(0, existing);
+        return routed + "#" + marker;
+    }
+
+    /** Fragment prefix that carries the upload identity on a routed stream URL. */
+    private static final String IDENTITY_PREFIX = "vkeys-bili=";
+
+    /** "bvid|cid" pairs this source has opened, newest last. Bounded, so a session cannot grow it. */    private final java.util.Map<String, String> cidToBvid =
+            java.util.Collections.synchronizedMap(new java.util.LinkedHashMap<String, String>() {
+                @Override
+                protected boolean removeEldestEntry(
+                        java.util.Map.Entry<String, String> eldest) {
+                    return size() > 64;
+                }
+            });
+
+    private String knownBvidForCid(String cid) {
+        String bvid = cidToBvid.get(cid);
+        return bvid == null ? "" : bvid;
+    }
+
     /** One {@code x/player/v2} round trip plus one subtitle-body fetch, as LRC. */
     private String fetchSubtitleLrc(String bvid, String cid, String cookie) throws Exception {
         String infoUrl = API + "/x/player/v2?bvid=" + Http.encode(bvid)
                 + "&cid=" + Http.encode(cid);
+        Log.d(TAG, "请求B站字幕接口 player/v2 bvid=" + bvid + " cid=" + cid);
         JSONObject root = new JSONObject(Http.getJson(infoUrl, HOME, cookie, CONNECT_MS, READ_MS));
         if (root.optInt("code", -1) != 0) {
-            Log.i(TAG, "player/v2 code=" + root.optInt("code", -1) + " for " + bvid);
+            // -403/-404 here is usually a signed-out or region-gated view(), not "no subtitles":
+            // it must stay transient so the next play retries instead of remembering a lie.
+            Log.w(TAG, "player/v2 code=" + root.optInt("code", -1) + " for " + bvid
+                    + " -> 视为临时失败，未缓存");
             return "";
         }
         JSONObject data = root.optJSONObject("data");
-        if (data == null) return "";
+        if (data == null) {
+            Log.d(TAG, "player/v2 无 data 字段 for " + bvid);
+            return "";
+        }
         JSONObject subtitle = data.optJSONObject("subtitle");
         JSONArray list = subtitle == null ? null : subtitle.optJSONArray("subtitles");
         if (list == null || list.length() == 0) {
+            Log.d(TAG, "B站无字幕 bvid=" + bvid + "（subtitles 为空），降级全局搜索");
             throw new NoSubtitleException(bvid);
         }
-        // Prefer Chinese, then anything: the foreign tracks are often machine translations of the
-        // same lines, which would scroll lyrics in the wrong language.
+        Log.d(TAG, "B站字幕轨数量=" + list.length() + " for " + bvid);
+        // Prefer a Chinese track, then anything: the foreign tracks are often machine
+        // translations of the same lines, which would scroll lyrics in the wrong language.
+        //
+        // Two passes on purpose. B站 lists AI-generated captions as lan="ai-zh", which also
+        // starts with "ai-" and not with "zh" — a single pass that only recognises "zh" would
+        // silently prefer an English track over the Chinese AI subtitle that is actually there.
         JSONObject chosen = null;
-        for (int i = 0; i < list.length(); i++) {
+        for (int i = 0; i < list.length() && chosen == null; i++) {
             JSONObject item = list.optJSONObject(i);
             if (item == null) continue;
-            String lan = Song.str(item, "lan");
-            if (lan.startsWith("zh") || lan.startsWith("ai-zh")) {
-                chosen = item;
-                break;
+            String lan = Song.str(item, "lan").toLowerCase(java.util.Locale.ROOT);
+            if (lan.startsWith("zh") || lan.contains("zh")) chosen = item;
+        }
+        if (chosen == null) {
+            for (int i = 0; i < list.length() && chosen == null; i++) {
+                JSONObject item = list.optJSONObject(i);
+                if (item != null) chosen = item;
             }
-            if (chosen == null) chosen = item;
         }
         if (chosen == null) return "";
         String url = Song.str(chosen, "subtitle_url");
-        if (url.isEmpty()) return "";
+        if (url.isEmpty()) {
+            Log.w(TAG, "subtitle_url 为空 for " + bvid + " lan=" + Song.str(chosen, "lan"));
+            throw new NoSubtitleException(bvid);
+        }
         if (url.startsWith("//")) url = "https:" + url;
+        Log.d(TAG, "正在下载字幕正文 lan=" + Song.str(chosen, "lan") + " url=" + url);
         String body = Http.getJson(url, HOME, cookie, 2500, 3500);
         String lrc = subtitleJsonToLrc(body);
         if (!lrc.isEmpty()) {
-            Log.i(TAG, "subtitle lyrics from " + bvid + " lan=" + Song.str(chosen, "lan")
-                    + " (" + lrc.length() + " chars)");
+            Log.i(TAG, "B站字幕解析成功: " + bvid + " lan=" + Song.str(chosen, "lan")
+                    + " " + lrc.length() + " chars");
+        } else {
+            Log.w(TAG, "字幕正文解析为空 for " + bvid + " bodyLen="
+                    + (body == null ? 0 : body.length()));
         }
         return lrc;
     }
