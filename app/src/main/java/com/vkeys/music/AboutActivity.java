@@ -61,6 +61,13 @@ public class AboutActivity extends Activity {
     private static final List<Release> RELEASES = new ArrayList<>();
 
     static {
+        RELEASES.add(new Release("2.2.2  (PATCH · 本地音乐可播放)",
+                "本地音乐真正直接播放磁盘上的文件，并显示歌曲自带的专辑封面",
+                "修复点本地歌曲却去走网络解析：播放前的地址校验只放行 http，本地文件被当成空地址丢弃",
+                "本地文件统一改用媒体库 content URI 打开，绕开 Android 10+ 对 Download 目录裸路径的封锁",
+                "没有同名 jpg 时读取音频内嵌封面（ID3/FLAC），列表与播放页显示真实专辑图",
+                "通知栏与锁屏封面支持本地图片，不再因只认 http 而空白",
+                "下载重名产生「(1)」后缀时，封面仍能按原名配对"));
         RELEASES.add(new Release("2.0.0  (MINOR · 音源架构升级)",
                 "酷我音源加固、支持自建 API 兜底，音源池策略统一",
                 "酷我音源只请求标准与高品质，永不请求无损，避免拿到无法播放的加密文件",

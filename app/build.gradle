@@ -43,8 +43,11 @@ android {
         //         view() pages[p-1], qn 80 -> 64 -> 32 -> 16 ladder.
         //   2.2.1 fixes: B站 AI subtitles (lan=ai-zh) were never selected, and a permanent
         //         no-subtitle negative locked fresh uploads out of lyrics for the process lifetime.
-        versionCode 25
-        versionName "2.2.1"
+        //   2.2.2 fixes: local playback was dead — preparePlayer() accepted http(s) only, so a
+        //         downloaded song was rejected as "empty address"; Downloads are now opened by
+        //         content URI and carry their embedded artwork.
+        versionCode 26
+        versionName "2.2.2"
         resConfigs "zh", "en"
     }
 

@@ -2208,13 +2208,30 @@ public class PlaybackService extends Service {
      *                   gate is skipped instead of rejecting the one stream that can produce
      *                   sound -- the bug that used to leave the player silent.
      */
+    /**
+     * Addresses this service is allowed to hand to MediaPlayer.
+     *
+     * <p>HTTP(S) is what a network source produces. A downloaded song arrives instead as a
+     * {@code content://} row of the Downloads collection (or, on older devices, a {@code file://}
+     * URI or a bare path). The old form of this guard accepted HTTP only, so every local song was
+     * rejected as "音源地址为空" before its player was ever created and the tap ended in the source
+     * pool instead of playing the bytes already on disk.</p>
+     */
+    private static boolean isPlayableAddress(String url) {
+        if (url == null) return false;
+        String value = url.trim();
+        if (value.isEmpty()) return false;
+        return value.startsWith("http://") || value.startsWith("https://")
+                || value.startsWith("file://") || value.startsWith("content://")
+                || value.startsWith("/");
+    }
+
     private void preparePlayer(final String url, final MusicSource source, final int gen,
                                final int sourceIndex, final boolean lastResort) {
         // Last line of defence: a source may hand back an empty or malformed URL (a playlist
         // entry with no songmid, an API that answered 200 with no url). setDataSource("") would
         // throw on a background callback, so it is rejected here as an ordinary attempt failure.
-        if (url == null || url.trim().isEmpty()
-                || !(url.startsWith("http://") || url.startsWith("https://"))) {
+        if (!isPlayableAddress(url)) {
             Log.w(TAG, "rejecting unusable url from "
                     + (source == null ? "?" : source.name) + ": \"" + url + "\"");
             onAttemptFailed(source, gen, sourceIndex, sourceUrlIndex, "音源地址为空", lastResort);
@@ -3427,21 +3444,38 @@ public class PlaybackService extends Service {
         coverLoading.add(url);
         new Thread(() -> {
             android.graphics.Bitmap bitmap = null;
-            java.net.HttpURLConnection conn = null;
-            try {
-                conn = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
-                conn.setConnectTimeout(6000);
-                conn.setReadTimeout(8000);
-                conn.setRequestProperty("User-Agent", Http.UA);
-                conn.setRequestProperty("Referer", Http.QQ_REFERER);
-                try (java.io.InputStream in = conn.getInputStream()) {
-                    bitmap = android.graphics.BitmapFactory.decodeStream(in);
+            if (url.startsWith("file://") || url.startsWith("content://") || url.startsWith("/")) {
+                // A downloaded song's artwork is a file on this device. java.net.URL cannot open a
+                // content:// URI at all, and casting a file:// connection to HttpURLConnection threw
+                // — which is why the notification and the lock screen stayed blank for every local
+                // file even when its list row showed the right picture.
+                android.net.Uri source = url.startsWith("/")
+                        ? android.net.Uri.fromFile(new java.io.File(url))
+                        : android.net.Uri.parse(url);
+                try (java.io.InputStream in = getContentResolver().openInputStream(source)) {
+                    if (in != null) bitmap = android.graphics.BitmapFactory.decodeStream(in);
+                } catch (Exception e) {
+                    Log.i(TAG, "local artwork unreadable for " + url + ": " + e.getMessage());
+                } finally {
+                    coverLoading.remove(url);
                 }
-            } catch (Exception ignored) {
-                // No cover is acceptable: the card simply shows its default artwork.
-            } finally {
-                if (conn != null) conn.disconnect();
-                coverLoading.remove(url);
+            } else {
+                java.net.HttpURLConnection conn = null;
+                try {
+                    conn = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+                    conn.setConnectTimeout(6000);
+                    conn.setReadTimeout(8000);
+                    conn.setRequestProperty("User-Agent", Http.UA);
+                    conn.setRequestProperty("Referer", Http.QQ_REFERER);
+                    try (java.io.InputStream in = conn.getInputStream()) {
+                        bitmap = android.graphics.BitmapFactory.decodeStream(in);
+                    }
+                } catch (Exception ignored) {
+                    // No cover is acceptable: the card simply shows its default artwork.
+                } finally {
+                    if (conn != null) conn.disconnect();
+                    coverLoading.remove(url);
+                }
             }
             final android.graphics.Bitmap art = bitmap;
             if (art == null) return;

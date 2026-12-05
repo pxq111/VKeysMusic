@@ -69,7 +69,7 @@ public final class LocalLibrary {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             entries = scanMediaStore(context);
         } else {
-            entries = scanDirectory();
+            entries = scanDirectory(context);
         }
         Collections.sort(entries, (a, b) -> Long.compare(b.modifiedAt, a.modifiedAt));
         Log.i(TAG, "local library: " + entries.size() + " file(s) in Download/" + SUBDIR);
@@ -109,18 +109,14 @@ public final class LocalLibrary {
                 long modified = cursor.getLong(
                         cursor.getColumnIndexOrThrow(MediaStore.Downloads.DATE_MODIFIED));
                 Uri uri = android.content.ContentUris.withAppendedId(collection, id);
-                // Prefer the real absolute path: MediaPlayer.setDataSource(path) is the fastest,
-                // most reliable source type it has, and it is what the user expects ("it is
-                // already a file, just open it"). The content URI is only a fallback for rows whose
-                // data column is unavailable (some scoped-storage configurations).
-                String dataPath = absolutePath(context, uri);
+                // Always the content URI. The absolute path in `_data` looks tempting (MediaPlayer
+                // can open a path directly), but under scoped storage an app cannot read
+                // Download/ by path at all: on the test device even `ls` of that folder returns
+                // "Permission denied" for the app's own uid, while the media store row is owned by
+                // the app and opens fine. Handing MediaPlayer the path therefore failed with a
+                // player error for every downloaded song; the content URI is the supported route.
                 String cover = findSidecarCover(context, name);
-                if (dataPath != null && new File(dataPath).canRead()) {
-                    result.add(build(context, Uri.fromFile(new File(dataPath)).toString(), name,
-                            size, modified * 1000L, cover));
-                } else {
-                    result.add(build(context, uri.toString(), name, size, modified * 1000L, cover));
-                }
+                result.add(build(context, uri.toString(), name, size, modified * 1000L, cover));
             }
         } catch (Exception e) {
             Log.w(TAG, "media store query failed: " + e.getMessage());
@@ -141,6 +137,21 @@ public final class LocalLibrary {
         if (audioDisplayName == null || audioDisplayName.isEmpty()) return "";
         String coverName = AudioDownloader.coverFileName(audioDisplayName);
         if (coverName.isEmpty()) return "";
+        String found = queryCover(context, coverName);
+        if (!found.isEmpty()) return found;
+        // A duplicate download is stored by DownloadManager as "歌名 - 歌手 (1).mp3" while its
+        // cover kept the original name. Retry without the collision suffix so the pair still
+        // matches instead of showing a placeholder.
+        String plain = audioDisplayName.replaceFirst(" \\(\\d+\\)(\\.[^.]+)$", "$1");
+        if (!plain.equals(audioDisplayName)) {
+            return queryCover(context, AudioDownloader.coverFileName(plain));
+        }
+        return "";
+    }
+
+    /** One lookup for an exact sidecar file name inside our own Downloads subfolder. */
+    private static String queryCover(Context context, String coverName) {
+        if (coverName == null || coverName.isEmpty()) return "";
         try (Cursor cursor = context.getContentResolver().query(
                 MediaStore.Downloads.EXTERNAL_CONTENT_URI,
                 new String[]{MediaStore.Downloads._ID, MediaStore.Downloads.DISPLAY_NAME,
@@ -161,30 +172,8 @@ public final class LocalLibrary {
         return "";
     }
 
-    /**
-     * Resolves the on-disk path of a Downloads row, or {@code null} when it cannot be read.
-     *
-     * <p>{@code _data} is the canonical column for this; on Android 10+ it is populated read-only
-     * for files the app can already see. It is queried defensively because some ROMs gate it.</p>
-     */
-    private static String absolutePath(Context context, Uri uri) {
-        try (Cursor cursor = context.getContentResolver().query(uri,
-                new String[]{MediaStore.MediaColumns.DATA}, null, null, null)) {
-            if (cursor != null && cursor.moveToFirst()) {
-                int index = cursor.getColumnIndex(MediaStore.MediaColumns.DATA);
-                if (index >= 0) {
-                    String path = cursor.getString(index);
-                    if (path != null && !path.trim().isEmpty()) return path;
-                }
-            }
-        } catch (Exception e) {
-            Log.i(TAG, "no absolute path for " + uri + ": " + e.getMessage());
-        }
-        return null;
-    }
-
     /** Pre-Q: the public Downloads directory is an ordinary readable path. */
-    private static List<Entry> scanDirectory() {
+    private static List<Entry> scanDirectory(Context context) {
         List<Entry> result = new ArrayList<>();
         File dir = new File(Environment.getExternalStoragePublicDirectory(
                 Environment.DIRECTORY_DOWNLOADS), SUBDIR);
@@ -197,7 +186,7 @@ public final class LocalLibrary {
             File coverFile = new File(dir, AudioDownloader.coverFileName(file.getName()));
             String cover = coverFile.isFile()
                     ? Uri.fromFile(coverFile).toString() : "";
-            result.add(build(null, Uri.fromFile(file).toString(), file.getName(),
+            result.add(build(context, Uri.fromFile(file).toString(), file.getName(),
                     file.length(), file.lastModified(), cover));
         }
         return result;
@@ -226,6 +215,7 @@ public final class LocalLibrary {
         String title = stripExtension(fileName);
         String artist = "";
         int durationSec = 0;
+        String cover = coverUri == null ? "" : coverUri;
         MediaMetadataRetriever retriever = new MediaMetadataRetriever();
         try {
             retriever.setDataSource(uri.startsWith("content://") && context != null
@@ -244,6 +234,12 @@ public final class LocalLibrary {
                 } catch (NumberFormatException ignored) {
                 }
             }
+            // No sidecar JPEG: fall back to the artwork inside the container. Files brought from
+            // elsewhere keep their album cover in the tags, never beside the audio, so without
+            // this every such song showed a generated placeholder instead of its real cover.
+            if (cover.isEmpty()) {
+                cover = embeddedCover(context, retriever, fileName + "|" + size);
+            }
         } catch (Exception e) {
             Log.w(TAG, "metadata unavailable for " + fileName + ": " + e.getMessage());
         } finally {
@@ -260,11 +256,43 @@ public final class LocalLibrary {
                 title = title.substring(0, dash).trim();
             }
         }
-        // The sidecar artwork travels as the song's cover, so the row, the player and the mini
-        // player all show the real album image instead of a generated placeholder.
+        // The artwork travels as the song's cover, so the row, the player and the mini player all
+        // show the real album image instead of a generated placeholder.
         Song song = Song.fromLocalFile(uri, title,
-                artist.isEmpty() ? "本地文件" : artist, durationSec, coverUri);
+                artist.isEmpty() ? "本地文件" : artist, durationSec, cover);
         return new Entry(song, uri, size, modifiedAt);
+    }
+
+    /**
+     * Extracts the picture embedded in the audio container (ID3 APIC, FLAC picture).
+     *
+     * <p>The bytes are written once into the app cache and handed back as a {@code file://} URI,
+     * because that is what {@link ImageLoader} and the media session already know how to read. The
+     * cache name is derived from the file name and size, so a re-downloaded song refreshes its art
+     * instead of showing the previous file's cover.</p>
+     *
+     * @return a {@code file://} URI, or "" when the file carries no artwork
+     */
+    private static String embeddedCover(Context context, MediaMetadataRetriever retriever,
+                                        String key) {
+        if (context == null || retriever == null) return "";
+        try {
+            byte[] picture = retriever.getEmbeddedPicture();
+            if (picture == null || picture.length == 0) return "";
+            File dir = new File(context.getCacheDir(), "local-art");
+            if (!dir.isDirectory() && !dir.mkdirs()) return "";
+            File out = new File(dir, Integer.toHexString((key == null ? "" : key).hashCode())
+                    + ".img");
+            if (out.isFile() && out.length() > 0) return Uri.fromFile(out).toString();
+            try (java.io.FileOutputStream output = new java.io.FileOutputStream(out)) {
+                output.write(picture);
+            }
+            Log.i(TAG, "embedded cover extracted: " + key + " (" + picture.length + " bytes)");
+            return Uri.fromFile(out).toString();
+        } catch (Throwable e) {
+            Log.i(TAG, "no embedded cover for " + key + ": " + e.getMessage());
+            return "";
+        }
     }
 
     private static String value(Cursor cursor, String column) {
