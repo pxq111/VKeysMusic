@@ -39,6 +39,16 @@ final class SongResolver {
     private SongResolver() {
     }
 
+    /**
+     * Application context for the Bilibili cookie store; set once by the playback service or the
+     * activity that starts resolving. Without it the heat search still runs, just anonymously.
+     */
+    private static volatile android.content.Context appContext;
+
+    static void attach(android.content.Context context) {
+        if (context != null) appContext = context.getApplicationContext();
+    }
+
     /** True when this song has no catalogue id and must be looked up before it can play. */
     static boolean needsResolve(Song song) {
         return song != null && !song.hasMid();
@@ -63,6 +73,13 @@ final class SongResolver {
             if (MISSES.contains(key)) return song;
         }
         Song found = search(song);
+        if (found != null && durationOff(song, found)) {
+            Log.i(TAG, "「" + key + "」QQ 命中但时长差 "
+                    + Math.abs(found.durationSec - song.durationSec)
+                    + "s，判定为变调/剪辑版，改用 B 站热度搜索");
+            found = null;
+        }
+        if (found == null) found = heatResolve(song, key);
         synchronized (CACHE) {
             if (found == null) {
                 MISSES.add(key);
@@ -120,6 +137,44 @@ final class SongResolver {
     }
 
     /**
+     * Fallback: rank Bilibili by engagement and adopt the winning video.
+     *
+     * <p>This is deliberately the <b>only</b> place a song gets a {@code bili:} identity. Such an
+     * id is not a catalogue id, so nothing else in the pool can accidentally "match" it; the
+     * Bilibili source is put in front for exactly these songs (see SourceRepository) and opens the
+     * chosen upload directly instead of searching again.</p>
+     *
+     * <p>The song's duration is replaced by the video's own: that is what makes the strict
+     * duration gate accept an upload that is 40 seconds longer than the studio cut, which is the
+     * whole point of trusting a user-generated source here.</p>
+     *
+     * @return the resolved song, or {@code null} when Bilibili has nothing convincing either
+     */
+    private static Song heatResolve(Song song, String key) {
+        BilibiliHeatSearch.Hit hit = BilibiliHeatSearch.find(appContext, song);
+        if (hit == null) {
+            Log.i(TAG, "「" + key + "」B 站兜底同样没有可用结果");
+            return null;
+        }
+        int seconds = Math.max(1, hit.durationMs / 1000);
+        String mid = "bili:" + hit.bvid;
+        Song resolved = new Song(mid, mid, song.title, song.artist, song.album, "",
+                song.cover, "", seconds);
+        BilibiliMusicSource.notePreferred(resolved, hit.bvid);
+        Log.i(TAG, "B站兜底《" + song.title + (song.artist.isEmpty() ? "" : " - " + song.artist)
+                + "》→ 选中播放量最高的视频 " + hit.bvid
+                + "（播放 " + hit.play + "，弹幕 " + hit.danmaku + "，点赞 " + hit.like
+                + "，时长 " + seconds + "s）");
+        return resolved;
+    }
+
+    /** A catalogue hit whose length differs by more than half a minute is the wrong recording. */
+    private static boolean durationOff(Song requested, Song found) {
+        if (requested.durationSec <= 0 || found.durationSec <= 0) return false;
+        return Math.abs(requested.durationSec - found.durationSec) > 30;
+    }
+
+    /**
      * Extracts the best entry from a QQ search payload.
      *
      * <p>Preference order: first result whose title normalises equal to the requested one (this
@@ -163,7 +218,9 @@ final class SongResolver {
         // a random placeholder instead of the real album art.
         String albumMid = found.albumMid;
         String cover = found.cover;
-        int duration = original.durationSec > 0 ? original.durationSec : found.durationSec;
+        int duration = found.mid.startsWith("bili:")
+                ? found.durationSec
+                : (original.durationSec > 0 ? original.durationSec : found.durationSec);
         return new Song(found.id, found.mid, title, artist, album, albumMid, cover,
                 found.pay, duration);
     }

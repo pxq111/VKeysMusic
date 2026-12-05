@@ -79,6 +79,8 @@ final class ResolvingPlayback {
     static void play(Context context, List<Song> queue, int index) {
         if (context == null || queue == null || queue.isEmpty()) return;
         if (index < 0 || index >= queue.size()) return;
+        // The heat-search fallback needs a context for Bilibili's cookie store.
+        SongResolver.attach(context);
         int missing = SongResolver.countNeedingResolve(queue);
         final Context appContext = context.getApplicationContext();
         if (missing == 0) {
@@ -106,6 +108,7 @@ final class ResolvingPlayback {
     static void playResilient(Context context, List<Song> queue, int index) {
         if (context == null || queue == null || queue.isEmpty()) return;
         if (index < 0 || index >= queue.size()) return;
+        SongResolver.attach(context);
         Song tapped = queue.get(index);
         if (tapped.hasMid()) {
             PlaybackLauncher.play(context, queue, index);

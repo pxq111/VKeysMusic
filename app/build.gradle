@@ -54,8 +54,10 @@ android {
         //         Sans/Ark Pixel, all subset to 3970 glyphs) and a real picker card with previews.
         //   2.4.0 visual: player entrance transform, cover press bounce, seek thumb lift, track
         //         cross-fade, continuous lyric emphasis with snap, mini-player swipe gestures.
-        versionCode 30
-        versionName "2.4.0"
+        //   2.5.0 source: Bilibili heat search (WBI-signed, 60s–15min, junk-title filter,
+        //         play + danmaku*5 + like*10 ranking) as the resolver's last-resort fallback.
+        versionCode 31
+        versionName "2.5.0"
         resConfigs "zh", "en"
     }
 

@@ -96,6 +96,30 @@ public class SourceRepository {
         return sources;
     }
 
+    /**
+     * Pool for one song.
+     *
+     * <p>A song carrying a heat-search winner leads with Bilibili. The resolver only records such a
+     * winner after deciding that the catalogue's answer was missing or clearly the wrong version,
+     * so letting 酷我 answer first would simply replay the problem the fallback just solved.</p>
+     */
+    public List<MusicSource> playbackSources(Song song) {
+        List<MusicSource> sources = playbackSources();
+        if (song == null || !BilibiliMusicSource.hasPreferred(song)) return sources;
+        MusicSource bili = null;
+        for (MusicSource source : sources) {
+            if (source instanceof BilibiliMusicSource) {
+                bili = source;
+                break;
+            }
+        }
+        if (bili != null) {
+            sources.remove(bili);
+            sources.add(0, bili);
+        }
+        return sources;
+    }
+
     public boolean isEnabled(String id) {
         String disabled = prefs().getString(KEY_DISABLED, "");
         return disabled.isEmpty() || !("," + disabled + ",").contains("," + id + ",");

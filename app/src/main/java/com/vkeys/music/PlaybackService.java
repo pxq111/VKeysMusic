@@ -749,7 +749,7 @@ public class PlaybackService extends Service {
         lastPositionMs = 0;
         durationMs = song.durationSec * 1000;
         sourceStatus = "准备音源…";
-        activeSources = sourceRepository.playbackSources();
+        activeSources = sourceRepository.playbackSources(song);
         // Sources the user has reported as "wrong version" for THIS song are skipped entirely.
         java.util.Set<String> blocked = SourceBlacklist.blockedSources(this, song);
         if (!blocked.isEmpty()) {

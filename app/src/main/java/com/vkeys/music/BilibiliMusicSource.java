@@ -49,6 +49,40 @@ public class BilibiliMusicSource extends MusicSource {
     private static final String API = "https://api.bilibili.com";
     private static final String HOME = "https://www.bilibili.com/";
     private static final int MAX_CANDIDATES = 1;
+
+    /**
+     * Videos chosen by {@link BilibiliHeatSearch}, keyed by normalised title|artist.
+     *
+     * <p>When the catalogue has nothing (or only a 变调/剪辑版), the resolver runs the heat search
+     * once and records the winner here. This source then opens that exact video instead of running
+     * its own title/duration search — which would have to guess all over again, and would very
+     * likely land on a different upload than the one the ranking picked.</p>
+     */
+    private static final java.util.Map<String, String> PREFERRED =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** Records the heat-search winner for this song. */
+    static void notePreferred(Song song, String bvid) {
+        if (song == null || bvid == null || bvid.isEmpty()) return;
+        if (PREFERRED.size() > 128) PREFERRED.clear();
+        PREFERRED.put(preferredKey(song), bvid);
+    }
+
+    static String preferredBvid(Song song) {
+        if (song == null) return "";
+        String bvid = PREFERRED.get(preferredKey(song));
+        return bvid == null ? "" : bvid;
+    }
+
+    /** True when this song already has a heat-search winner, so B站 should lead the pool. */
+    static boolean hasPreferred(Song song) {
+        return !preferredBvid(song).isEmpty();
+    }
+
+    private static String preferredKey(Song song) {
+        return SongMatch.norm(song.title) + "|"
+                + SongMatch.norm(SongMatch.mainArtist(song.artist));
+    }
     /** Soft budget for stream lookups; the router kills the call at the first-attempt deadline. */
     private static final long BUDGET_MS = 2600L;
     /** Marker returned as the primary link so the fallback pass knows not to probe it. */
@@ -128,6 +162,13 @@ public class BilibiliMusicSource extends MusicSource {
         if (context == null) throw new IOException("缺少 Context，跳过 B 站");
 
         String cookie = BiliCookieStore.cookieHeader(context);
+        // Heat-search winner: open exactly that upload. A second search here would have to guess
+        // again and could easily land on a different video than the one the ranking chose.
+        String preferred = preferredBvid(song);
+        if (!preferred.isEmpty()) {
+            return candidatesForPreferred(song, preferred, cookie);
+        }
+
         String keyword = (song.title + " " + SongMatch.mainArtist(song.artist)).trim();
         String searchUrl = API + "/x/web-interface/search/type?search_type=video&page=1&keyword="
                 + Http.encode(keyword);
@@ -174,6 +215,29 @@ public class BilibiliMusicSource extends MusicSource {
             throw new IOException(lastError.isEmpty() ? "B站音轨获取失败" : lastError);
         }
         return urls;
+    }
+
+    /**
+     * Opens one already-chosen video (a heat-search winner) without searching again.
+     *
+     * <p>The duration on the song is the video's own, set by the resolver, so the strict duration
+     * gate downstream compares like with like instead of rejecting the very video the ranking
+     * picked because it happens to be 40 seconds longer than the studio cut.</p>
+     */
+    private List<String> candidatesForPreferred(Song song, String bvid, String cookie)
+            throws Exception {
+        Video video = new Video();
+        video.bvid = bvid;
+        video.title = song.title;
+        video.durationMs = song.durationSec * 1000;
+        setPartNumber(video.part);
+        String routed = openVideo(video, cookie, QUALITY_LADDER, CONNECT_MS, READ_MS);
+        if (routed.isEmpty()) {
+            throw new IOException(lastError.isEmpty()
+                    ? "B站热度视频取流失败 " + bvid : lastError);
+        }
+        Log.i(TAG, "heat-preferred " + bvid + " for 「" + song.title + "」");
+        return java.util.Collections.singletonList(routed);
     }
 
     /**
