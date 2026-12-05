@@ -13,12 +13,17 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.text.InputFilter;
 import android.text.InputType;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
+import android.view.animation.DecelerateInterpolator;
+import android.view.animation.OvershootInterpolator;
 import android.widget.EditText;
 import android.widget.ImageButton;
 import android.widget.ImageView;
@@ -676,6 +681,19 @@ public class MainActivity extends Activity {
             }
             PlaybackLauncher.sendAction(this, PlaybackService.ACTION_TOGGLE);
         });
+        // The transport key dips under the finger and springs back; the listener returns false so
+        // the click above still fires normally.
+        miniPlay.setOnTouchListener((v, event) -> {
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                v.animate().scaleX(0.9f).scaleY(0.9f).setDuration(90L)
+                        .setInterpolator(new DecelerateInterpolator()).start();
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                v.animate().scaleX(1f).scaleY(1f).setDuration(200L)
+                        .setInterpolator(new OvershootInterpolator(1.8f)).start();
+            }
+            return false;
+        });
         miniFavorite.setOnClickListener(v -> {
             if (currentSong == null) {
                 toast("当前没有歌曲");
@@ -692,6 +710,84 @@ public class MainActivity extends Activity {
         if (createPlaylistButton != null) {
             createPlaylistButton.setOnClickListener(v -> showCreatePlaylistDialog());
         }
+        setupMiniPlayerGestures(findViewById(R.id.miniPlayer));
+    }
+
+    /**
+     * Swipe the mini player: left for the next song, right for the previous one, with a spring
+     * back when the throw was not decisive. The card is the drag surface, so the buttons inside it
+     * keep their own taps; a press that never moved is replayed as a click.
+     */
+    private void setupMiniPlayerGestures(final View card) {
+        if (card == null) return;
+        final int slop = ViewConfiguration.get(this).getScaledTouchSlop();
+        card.setOnTouchListener(new View.OnTouchListener() {
+            private float downX;
+            private float downY;
+            private boolean dragging;
+            private long downAt;
+
+            @Override
+            public boolean onTouch(View v, MotionEvent event) {
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        downX = event.getRawX();
+                        downY = event.getRawY();
+                        dragging = false;
+                        downAt = SystemClock.uptimeMillis();
+                        v.animate().cancel();
+                        return true;
+                    case MotionEvent.ACTION_MOVE: {
+                        float dx = event.getRawX() - downX;
+                        float dy = event.getRawY() - downY;
+                        if (!dragging && Math.abs(dx) > slop && Math.abs(dx) > Math.abs(dy)) {
+                            dragging = true;
+                            if (v.getParent() != null) {
+                                v.getParent().requestDisallowInterceptTouchEvent(true);
+                            }
+                        }
+                        if (dragging) {
+                            v.setTranslationX(dx * 0.55f);
+                            float width = Math.max(1f, v.getWidth());
+                            v.setAlpha(1f - Math.min(0.45f, Math.abs(dx) / width));
+                        }
+                        return true;
+                    }
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL: {
+                        float dx = event.getRawX() - downX;
+                        float width = Math.max(1f, v.getWidth());
+                        boolean thrown = dragging && Math.abs(dx) > width * 0.24f;
+                        if (thrown) {
+                            final boolean next = dx < 0;
+                            v.animate().translationX(next ? -width * 0.9f : width * 0.9f)
+                                    .alpha(0f).setDuration(130L)
+                                    .withEndAction(() -> {
+                                        PlaybackLauncher.sendAction(MainActivity.this,
+                                                next ? PlaybackService.ACTION_NEXT
+                                                        : PlaybackService.ACTION_PREV);
+                                        // The replacement card slides in from the side the throw
+                                        // came from, so the list feels continuous.
+                                        v.setTranslationX(next ? width * 0.4f : -width * 0.4f);
+                                        v.animate().translationX(0f).alpha(1f)
+                                                .setDuration(240L)
+                                                .setInterpolator(new DecelerateInterpolator())
+                                                .start();
+                                    }).start();
+                        } else if (dragging) {
+                            v.animate().translationX(0f).alpha(1f).setDuration(220L)
+                                    .setInterpolator(new OvershootInterpolator(1.2f)).start();
+                        } else if (SystemClock.uptimeMillis() - downAt < 600L) {
+                            v.performClick();
+                        }
+                        dragging = false;
+                        return true;
+                    }
+                    default:
+                        return true;
+                }
+            }
+        });
     }
 
     private void wireBottomNav() {

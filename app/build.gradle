@@ -52,8 +52,10 @@ android {
         //         assets and the preference already existed, only the entry was a placeholder.
         //   2.3.0 feature: five more OFL faces (Zhuque/Source Han Serif/Source Han Sans/Smiley
         //         Sans/Ark Pixel, all subset to 3970 glyphs) and a real picker card with previews.
-        versionCode 29
-        versionName "2.3.0"
+        //   2.4.0 visual: player entrance transform, cover press bounce, seek thumb lift, track
+        //         cross-fade, continuous lyric emphasis with snap, mini-player swipe gestures.
+        versionCode 30
+        versionName "2.4.0"
         resConfigs "zh", "en"
     }
 

@@ -13,6 +13,7 @@ import android.view.VelocityTracker;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.animation.DecelerateInterpolator;
+import android.view.animation.OvershootInterpolator;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -165,8 +166,10 @@ public class LyricsView extends View {
         }
         if (animator != null) animator.cancel();
         animator = ValueAnimator.ofFloat(linePosition, target);
-        animator.setDuration(360L);
-        animator.setInterpolator(new DecelerateInterpolator(1.7f));
+        // A trace of overshoot gives the line the "snap" of a hand-followed lyric sheet; the old
+        // pure-decelerate curve read as a slide that simply stopped.
+        animator.setDuration(430L);
+        animator.setInterpolator(new OvershootInterpolator(0.45f));
         animator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
             @Override
             public void onAnimationUpdate(ValueAnimator animation) {
@@ -214,20 +217,30 @@ public class LyricsView extends View {
             // Manual mode shows a flat, neutral text: no active line, no accent highlight.
             boolean active = !manualScroll && i == currentIndex;
             float distance = Math.abs(i - position);
-            // Inactive lines must stay legible against the dark canvas: the previous 150/46
-            // ramp faded them into a watermark. This ramp bottoms out at a readable level.
-            int alpha = active ? 255 : (int) Math.max(140, 205 - distance * 32);
-            // A compact preview keeps neighbours quiet so the active line leads.
-            if (compact && !active) alpha = Math.min(alpha, 170);
+            // Continuous emphasis instead of two hard states: focus is 1 on the line being sung and
+            // reaches 0 one line away, so size, colour and opacity all travel together.
+            float focus = Math.max(0f, 1f - Math.min(1f, distance));
+            float eased = focus * focus * (3f - 2f * focus); // smoothstep: soft at both ends
 
-            paint.setTypeface(typefaceFor(active));
+            int alpha;
+            if (manualScroll) {
+                alpha = 205;
+            } else {
+                // Farther lines fade further out, but the neighbour stays legible rather than
+                // turning into a watermark (the old ramp bottomed out at 140 for all of them).
+                int floor = compact ? 150 : 105;
+                alpha = Math.round(floor + (255 - floor) * eased);
+            }
+            if (compact && !active) alpha = Math.min(alpha, 185);
 
-            paint.setTextSize(sp(compact ? (active ? 15 : 12) : (active ? 21 : 15)));
+            paint.setTypeface(typefaceFor(!manualScroll && eased > 0.62f));
+            paint.setTextSize(sp(compact ? 12f + 3f * eased : 15f + 6f * eased));
             if (manualScroll) {
                 paint.setColor(0xFFD9D4CE);
             } else {
-                // Active: accent; inactive: a warm light grey that still reads at arm's length.
-                paint.setColor(active ? 0xFFFF6B35 : 0xFFBDB6AE);
+                // Warm grey → accent, interpolated: the line turns orange as it takes focus rather
+                // than being repainted orange in a single frame.
+                paint.setColor(blendColor(0xFFBDB6AE, 0xFFFF6B35, eased));
             }
             paint.setAlpha(alpha);
 
@@ -344,6 +357,17 @@ public class LyricsView extends View {
             tracker = null;
         }
         super.onDetachedFromWindow();
+    }
+
+    /** Linear RGB interpolation, so the accent colour arrives gradually instead of switching. */
+    private static int blendColor(int from, int to, float t) {
+        float k = Math.max(0f, Math.min(1f, t));
+        int r = Math.round(((from >> 16) & 0xFF)
+                + (((to >> 16) & 0xFF) - ((from >> 16) & 0xFF)) * k);
+        int g = Math.round(((from >> 8) & 0xFF)
+                + (((to >> 8) & 0xFF) - ((from >> 8) & 0xFF)) * k);
+        int b = Math.round((from & 0xFF) + ((to & 0xFF) - (from & 0xFF)) * k);
+        return 0xFF000000 | (r << 16) | (g << 8) | b;
     }
 
     private float dp(float value) {

@@ -21,6 +21,8 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
+import android.view.animation.DecelerateInterpolator;
+import android.view.animation.OvershootInterpolator;
 import android.widget.BaseAdapter;
 import android.widget.ImageButton;
 import android.widget.ListView;
@@ -116,6 +118,8 @@ public class PlayerActivity extends Activity {
     private boolean pendingOverlayPermission = false;
     private int durationMs = 0;
     private String lastCover = "";
+    /** Previous title|artist, so a track change can be told apart from a mere progress update. */
+    private String lastTrackKey = "";
     /**
      * Last queue the player handed to the service. Kept so a failed resolution can be retried
      * through {@link PlaybackLauncher#onPlaybackFailed} without touching the service's own queue.
@@ -233,6 +237,8 @@ public class PlayerActivity extends Activity {
             backgroundKey = key;
             applyImmersiveBackground(bitmap);
         });
+
+        playEntranceAnimation();
     }
 
     private void registerReceiver() {
@@ -281,8 +287,12 @@ public class PlayerActivity extends Activity {
         // entry used to be the last "next version" placeholder left in the player.
         fontLabel.setOnClickListener(v -> chooseLyricFont());
 
-        // Tapping the artwork slides to the lyrics page.
-        cover.setOnClickListener(v -> pager.setCurrentItem(PAGE_LYRICS, true));
+        // Tapping the artwork both gives a small press feedback and slides to the lyrics page.
+        // The page turn waits for the spring-back's first half, so the two motions read as one.
+        cover.setOnClickListener(v -> {
+            bounce(cover);
+            pager.postDelayed(() -> pager.setCurrentItem(PAGE_LYRICS, true), 110L);
+        });
 
         seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
@@ -293,11 +303,17 @@ public class PlayerActivity extends Activity {
             @Override
             public void onStartTrackingTouch(SeekBar bar) {
                 seeking = true;
+                // The thumb grows a little under the finger: the bar is 2dp, so a 1.6x vertical
+                // scale reads as "the handle is picked up" without making the track look fat.
+                bar.animate().scaleX(1.02f).scaleY(1.6f).setDuration(140)
+                        .setInterpolator(new DecelerateInterpolator()).start();
             }
 
             @Override
             public void onStopTrackingTouch(SeekBar bar) {
                 seeking = false;
+                bar.animate().scaleX(1f).scaleY(1f).setDuration(220)
+                        .setInterpolator(new DecelerateInterpolator()).start();
                 Intent intent = new Intent(PlayerActivity.this, PlaybackService.class)
                         .setAction(PlaybackService.ACTION_SEEK)
                         .putExtra(PlaybackService.EXTRA_SEEK_MS, bar.getProgress());
@@ -728,10 +744,19 @@ public class PlayerActivity extends Activity {
             String artist = value(state.getStringExtra(PlaybackService.EXTRA_ARTIST));
             artistView.setText(artist);
             lyricsSongLabel.setText(artist.isEmpty() ? title : title + " · " + artist);
+            // A new track fades its chrome in. Without this the cover, title and artist swapped
+            // in one frame and the page looked like it had blinked.
+            String trackKey = title + "|" + artist;
+            boolean newTrack = !trackKey.equals(lastTrackKey);
+            if (newTrack) {
+                lastTrackKey = trackKey;
+                crossfadeTrackChrome();
+            }
             String coverUrl = value(state.getStringExtra(PlaybackService.EXTRA_COVER));
             if (!coverUrl.equals(lastCover)) {
                 lastCover = coverUrl;
                 ImageLoader.load(coverUrl, cover);
+                cover.animate().alpha(1f).setDuration(300).start();
             }
             // The favourite heart must reflect the song that is playing, not the previous one.
             Song song = songFromState(state);
@@ -966,6 +991,70 @@ public class PlayerActivity extends Activity {
 
     private int dp(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    // ---------------------------------------------------------------------------------
+    // Motion
+    // ---------------------------------------------------------------------------------
+
+    /** Press feedback: dip to 96%, then spring back a hair past 100%. */
+    private void bounce(View view) {
+        view.animate().cancel();
+        view.animate().scaleX(0.96f).scaleY(0.96f)
+                .setDuration(90L)
+                .setInterpolator(new DecelerateInterpolator())
+                .withEndAction(() -> view.animate()
+                        .scaleX(1f).scaleY(1f)
+                        .setDuration(240L)
+                        .setInterpolator(new OvershootInterpolator(1.8f))
+                        .start())
+                .start();
+    }
+
+    /**
+     * Entry transform: the page settles from 96% with a short rise while the artwork zooms the last
+     * few percent. The default activity slide read as "another screen"; this reads as the same song
+     * growing into place.
+     */
+    private void playEntranceAnimation() {
+        View page = playerPage;
+        if (page == null) return;
+        page.setAlpha(0f);
+        page.setScaleX(0.96f);
+        page.setScaleY(0.96f);
+        page.setTranslationY(dp(14));
+        page.animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0f)
+                .setDuration(340L)
+                .setInterpolator(new DecelerateInterpolator(1.8f))
+                .start();
+
+        cover.setAlpha(0f);
+        cover.setScaleX(0.86f);
+        cover.setScaleY(0.86f);
+        cover.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                .setDuration(400L)
+                .setInterpolator(new DecelerateInterpolator(1.4f))
+                .start();
+    }
+
+    /** New song: cover and text fade in instead of blinking to different pixels. */
+    private void crossfadeTrackChrome() {
+        fadeChromeIn(cover, 0.94f, 0);
+        fadeChromeIn(titleView, 1f, dp(6));
+        fadeChromeIn(artistView, 1f, dp(6));
+    }
+
+    private void fadeChromeIn(View view, float fromScale, int risePx) {
+        if (view == null) return;
+        view.animate().cancel();
+        view.setAlpha(0f);
+        view.setScaleX(fromScale);
+        view.setScaleY(fromScale);
+        view.setTranslationY(risePx);
+        view.animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0f)
+                .setDuration(300L)
+                .setInterpolator(new DecelerateInterpolator(1.6f))
+                .start();
     }
 
     private void toast(String text) {
