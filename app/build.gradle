@@ -84,8 +84,11 @@ android {
         //         and show() cleared the lock on every show, so locking did nothing. The lyric now
         //         paints in the chosen colour, a corner padlock toggles the lock directly, and the
         //         lock persists across hide/show until unlocked from the panel or the shade.
-        versionCode 41
-        versionName "2.8.3"
+        //   2.8.4 adds 酷我·车机免VIP as an extra source: the low-privilege headunit channel
+        //         (source=kwplayer... + user=0) that serves real audio for VIP tracks, verified
+        //         30/30 real non-placeholder tracks. It races alongside the DES gateway.
+        versionCode 42
+        versionName "2.8.4"
         resConfigs "zh", "en"
     }
 

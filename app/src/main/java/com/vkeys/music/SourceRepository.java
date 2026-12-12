@@ -46,6 +46,11 @@ public class SourceRepository {
         List<MusicSource> sources = new ArrayList<>();
         // Primary: Kuwo's own encrypted gateway, direct m4a links.
         sources.add(new KuwoParserSource());
+        // Extra: Kuwo's car-headunit low-privilege channel (user=0). In parallel with the
+        // encrypted gateway above: it is the one that actually serves real audio for VIP tracks
+        // (the watch source only hands back an 11-second placeholder). Both are duration-strict,
+        // so a wrong/placeholder answer simply loses the race instead of playing a bad version.
+        sources.add(new KuwoFreeSource());
         // User-supplied endpoints, when configured. They race alongside the built-ins rather than
         // replacing any of them: a dead custom API must never cost the user a song, and a working
         // one simply answers first. Each switched-on preset is its own source, so a slow or dead
