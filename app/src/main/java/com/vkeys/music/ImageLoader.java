@@ -42,9 +42,8 @@ public final class ImageLoader {
             view.setImageBitmap(cached);
             return;
         }
-        // Show the placeholder (never a blank square) while the bytes are on the way; if the
-        // request fails the placeholder simply stays.
-        view.setImageDrawable(null);
+        // Keep showing whatever the row already has instead of blanking it: a repaint on scroll
+        // used to clear a perfectly good cover and then fail to fetch a replacement.
         final String key = url;
         POOL.execute(new Runnable() {
             @Override
@@ -150,6 +149,13 @@ public final class ImageLoader {
                 || key.startsWith("/")) {
             return decodeLocal(key);
         }
+        // Disk layer first: a cover that was decoded once is still there after a restart or when
+        // the CDN is unreachable, which is what used to leave rows blank.
+        Bitmap fromDisk = readDisk(key);
+        if (fromDisk != null) {
+            CACHE.put(key, fromDisk);
+            return fromDisk;
+        }
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL(key).openConnection();
@@ -163,15 +169,154 @@ public final class ImageLoader {
             conn.setRequestProperty("Accept-Encoding", "identity");
             int code = conn.getResponseCode();
             if (code < 200 || code >= 300) return null;
-            try (InputStream input = conn.getInputStream()) {
-                Bitmap bitmap = BitmapFactory.decodeStream(input);
-                if (bitmap != null) CACHE.put(key, bitmap);
-                return bitmap;
+            // Read the bytes once, then decode twice: once scaled down for the cache and once for
+            // this request. Streaming straight into decodeStream cannot be sampled, and an
+            // oversized bitmap was both slow and memory-hungry.
+            byte[] bytes = readAll(conn.getInputStream());
+            if (bytes == null || bytes.length == 0) return null;
+            Bitmap bitmap = decodeScaled(bytes, MAX_CACHE_DIMEN);
+            if (bitmap != null) {
+                CACHE.put(key, bitmap);
+                writeDisk(key, bytes);
             }
+            return bitmap;
         } catch (Exception ignored) {
             return null;
         } finally {
             if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static byte[] readAll(InputStream input) {
+        try (InputStream in = input) {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(64 * 1024);
+            byte[] buffer = new byte[16 * 1024];
+            int read;
+            while ((read = in.read(buffer)) > 0) {
+                out.write(buffer, 0, read);
+            }
+            return out.toByteArray();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * Decodes {@code bytes} so that neither side exceeds {@code maxDimen}.
+     *
+     * <p>Downscaling is deliberate: a cover is drawn a few hundred dp wide, so caching it at
+     * poster resolution wastes RAM and evicts other covers. A slightly softer image that is
+     * always there beats a sharp one that is missing.</p>
+     */
+    private static Bitmap decodeScaled(byte[] bytes, int maxDimen) {
+        try {
+            BitmapFactory.Options probe = new BitmapFactory.Options();
+            probe.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.length, probe);
+            int sample = 1;
+            int longest = Math.max(probe.outWidth, probe.outHeight);
+            while (longest / sample > maxDimen * 2) {
+                sample *= 2;
+            }
+            BitmapFactory.Options options = new BitmapFactory.Options();
+            options.inSampleSize = sample;
+            options.inPreferredConfig = Bitmap.Config.RGB_565;
+            Bitmap decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
+            if (decoded == null) return null;
+            int longSide = Math.max(decoded.getWidth(), decoded.getHeight());
+            if (longSide <= maxDimen) return decoded;
+            float scale = maxDimen / (float) longSide;
+            Bitmap scaled = Bitmap.createScaledBitmap(decoded,
+                    Math.max(1, Math.round(decoded.getWidth() * scale)),
+                    Math.max(1, Math.round(decoded.getHeight() * scale)), true);
+            if (scaled != decoded) decoded.recycle();
+            return scaled;
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    // ------------------------------------------------------------------------------------
+    // Disk cache
+    // ------------------------------------------------------------------------------------
+
+    /** Longest side kept on disk. 512px covers a full-width artwork on any phone. */
+    private static final int MAX_CACHE_DIMEN = 512;
+    /** Bytes the cache may occupy before the oldest files are dropped. */
+    private static final long DISK_BUDGET = 48L * 1024 * 1024;
+    private static volatile java.io.File diskDir;
+
+    private static java.io.File diskDir() {
+        if (diskDir != null) return diskDir;
+        android.content.Context context = APP_CONTEXT;
+        if (context == null) return null;
+        java.io.File dir = new java.io.File(context.getCacheDir(), "covers");
+        if (!dir.exists() && !dir.mkdirs()) return null;
+        diskDir = dir;
+        return dir;
+    }
+
+    /** Stable file name for a URL: hashing keeps paths short and filesystem-safe. */
+    private static String diskName(String key) {
+        long hash = 1125899906842597L;
+        for (int i = 0; i < key.length(); i++) {
+            hash = 31 * hash + key.charAt(i);
+        }
+        return Long.toHexString(hash) + "-" + Math.abs(key.hashCode()) + ".img";
+    }
+
+    private static Bitmap readDisk(String key) {
+        java.io.File dir = diskDir();
+        if (dir == null) return null;
+        java.io.File file = new java.io.File(dir, diskName(key));
+        if (!file.exists() || file.length() == 0) return null;
+        try (java.io.FileInputStream in = new java.io.FileInputStream(file)) {
+            byte[] bytes = readAll(in);
+            if (bytes == null) return null;
+            android.graphics.Bitmap bitmap = decodeScaled(bytes, MAX_CACHE_DIMEN);
+            // Touch the file so pruning keeps what is actually being used.
+            file.setLastModified(System.currentTimeMillis());
+            return bitmap;
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    private static void writeDisk(String key, byte[] bytes) {
+        java.io.File dir = diskDir();
+        if (dir == null || bytes == null || bytes.length == 0) return;
+        java.io.File target = new java.io.File(dir, diskName(key));
+        java.io.File tmp = new java.io.File(dir, diskName(key) + ".tmp");
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream(tmp)) {
+            out.write(bytes);
+        } catch (Throwable e) {
+            //noinspection ResultOfMethodCallIgnored
+            tmp.delete();
+            return;
+        }
+        if (!tmp.renameTo(target)) {
+            //noinspection ResultOfMethodCallIgnored
+            tmp.delete();
+            return;
+        }
+        pruneDisk(dir);
+    }
+
+    /** Drops the least recently used files once the cache passes its budget. */
+    private static void pruneDisk(java.io.File dir) {
+        java.io.File[] files = dir.listFiles();
+        if (files == null) return;
+        long total = 0;
+        for (java.io.File f : files) {
+            total += f.length();
+        }
+        if (total <= DISK_BUDGET) return;
+        java.util.Arrays.sort(files, (a, b) ->
+                Long.compare(a.lastModified(), b.lastModified()));
+        for (java.io.File f : files) {
+            if (total <= DISK_BUDGET) break;
+            long length = f.length();
+            if (f.delete()) total -= length;
         }
     }
 }

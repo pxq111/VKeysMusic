@@ -102,32 +102,30 @@
 
     <!-- ── Artwork ────────────────────────────────────────────────────────── -->
 
+    <!-- Vinyl record replaces the artwork. The CoverImageView above stays in the tree with zero
+         alpha: it still decodes the bitmap and drives the immersive background tint, but it must
+         not paint over the record. It also carried elevation 8dp, which in a ConstraintLayout
+         draws ABOVE any sibling without elevation - that is exactly what hid the record. -->
     <com.vkeys.music.CoverImageView
         android:id="@+id/playerCover"
+        android:layout_width="1dp"
+        android:layout_height="1dp"
+        android:alpha="0"
+        android:contentDescription="专辑封面"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/backButton" />
+
+    <com.vkeys.music.VinylDiscView
+        android:id="@+id/playerVinyl"
         android:layout_width="0dp"
         android:layout_height="0dp"
         android:layout_marginTop="16dp"
-        android:contentDescription="专辑封面"
-        android:elevation="8dp"
         app:layout_constraintDimensionRatio="W,1:1"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintHeight_max="300dp"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@id/backButton"
         app:layout_constraintWidth_max="300dp"
-        app:layout_constraintWidth_percent="0.72" />
-
-    <!-- Vinyl record layered over the cover. The cover underneath keeps decoding the artwork and
-         tinting the background; this view only paints the record and rotates it. -->
-    <com.vkeys.music.VinylDiscView
-        android:id="@+id/playerVinyl"
-        android:layout_width="0dp"
-        android:layout_height="0dp"
-        android:visibility="gone"
-        app:layout_constraintDimensionRatio="W,1:1"
-        app:layout_constraintEnd_toEndOf="@id/playerCover"
-        app:layout_constraintStart_toStartOf="@id/playerCover"
-        app:layout_constraintTop_toTopOf="@id/playerCover"
         app:layout_constraintWidth_percent="0.72" />
 
     <!-- ── Metadata (left aligned, like a modern player) ──────────────────── -->
@@ -148,7 +146,7 @@
         android:textStyle="bold"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/playerCover" />
+        app:layout_constraintTop_toBottomOf="@id/playerVinyl" />
 
     <TextView
         android:id="@+id/playerArtist"

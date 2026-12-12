@@ -194,10 +194,10 @@ public class PlayerActivity extends Activity {
         mismatchBanner = playerPage.findViewById(R.id.lyricsMismatchBanner);
         cover = playerPage.findViewById(R.id.playerCover);
         cover.setCornerRadiusDp(18);
-        // Vinyl overlays the cover. It stays clickable so tapping the record still opens lyrics.
+        // The cover is now an invisible 1dp decoder: it still loads the bitmap and drives the
+        // immersive background tint, while the vinyl is what the user actually sees and taps.
         vinyl = playerPage.findViewById(R.id.playerVinyl);
         if (vinyl != null) {
-            vinyl.setVisibility(View.VISIBLE);
             vinyl.setOnClickListener(v -> {
                 bounce(vinyl);
                 pager.postDelayed(() -> pager.setCurrentItem(PAGE_LYRICS, true), 110L);
@@ -299,12 +299,9 @@ public class PlayerActivity extends Activity {
         // entry used to be the last "next version" placeholder left in the player.
         fontLabel.setOnClickListener(v -> chooseLyricFont());
 
-        // Tapping the artwork both gives a small press feedback and slides to the lyrics page.
-        // The page turn waits for the spring-back's first half, so the two motions read as one.
-        cover.setOnClickListener(v -> {
-            bounce(cover);
-            pager.postDelayed(() -> pager.setCurrentItem(PAGE_LYRICS, true), 110L);
-        });
+        // The visible artwork is the vinyl (it carries its own click listener, bound above), so a
+        // second listener on the now-invisible cover would only double-fire the page turn.
+        cover.setClickable(false);
 
         seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
@@ -768,7 +765,9 @@ public class PlayerActivity extends Activity {
             if (!coverUrl.equals(lastCover)) {
                 lastCover = coverUrl;
                 ImageLoader.load(coverUrl, cover);
-                cover.animate().alpha(1f).setDuration(300).start();
+                // The cover no longer fades in visibly: it is an invisible decoder behind the
+                // vinyl, so the fade belongs to the record.
+                if (vinyl != null) vinyl.animate().alpha(1f).setDuration(300).start();
             }
             // The favourite heart must reflect the song that is playing, not the previous one.
             Song song = songFromState(state);
@@ -1041,18 +1040,20 @@ public class PlayerActivity extends Activity {
                 .setInterpolator(new DecelerateInterpolator(1.8f))
                 .start();
 
-        cover.setAlpha(0f);
-        cover.setScaleX(0.86f);
-        cover.setScaleY(0.86f);
-        cover.animate().alpha(1f).scaleX(1f).scaleY(1f)
+        // The vinyl is the visible artwork; the cover underneath stays fully transparent.
+        View artwork = vinyl != null ? vinyl : cover;
+        artwork.setAlpha(0f);
+        artwork.setScaleX(0.86f);
+        artwork.setScaleY(0.86f);
+        artwork.animate().alpha(1f).scaleX(1f).scaleY(1f)
                 .setDuration(400L)
                 .setInterpolator(new DecelerateInterpolator(1.4f))
                 .start();
     }
 
-    /** New song: cover and text fade in instead of blinking to different pixels. */
+    /** New song: artwork and text fade in instead of blinking to different pixels. */
     private void crossfadeTrackChrome() {
-        fadeChromeIn(cover, 0.94f, 0);
+        fadeChromeIn(vinyl != null ? vinyl : cover, 0.94f, 0);
         fadeChromeIn(titleView, 1f, dp(6));
         fadeChromeIn(artistView, 1f, dp(6));
     }
