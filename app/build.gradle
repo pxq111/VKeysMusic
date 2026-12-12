@@ -67,8 +67,11 @@ android {
         //   2.6.3 fixes: Bilibili subtitles were written as "timestamp line + text line", which
         //         LrcParser skipped entirely (lyrics fetched, screen empty). Search order is now
         //         catalogue first, Bilibili after.
-        versionCode 36
-        versionName "2.6.3"
+        //   2.7.0 MINOR: QQ Music UI reconstruction measured on a real device via Craft Anything.
+        //         VinylDiscView (canvas record + tonearm), QR-style lyric metrics (15/22sp, 46dp),
+        //         20dp feature cards, and a user-selectable accent colour (ThemeColors).
+        versionCode 37
+        versionName "2.7.0"
         resConfigs "zh", "en"
     }
 

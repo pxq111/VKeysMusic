@@ -83,6 +83,8 @@ public class PlayerActivity extends Activity {
     private TextView sourceStatus;
     private TextView mismatchBanner;
     private CoverImageView cover;
+    /** QQ-Music-style vinyl layered over the cover; the cover still loads/tints the background. */
+    private VinylDiscView vinyl;
     private LyricsView inlineLyrics;
 
     // ── Page 1 ──
@@ -192,6 +194,15 @@ public class PlayerActivity extends Activity {
         mismatchBanner = playerPage.findViewById(R.id.lyricsMismatchBanner);
         cover = playerPage.findViewById(R.id.playerCover);
         cover.setCornerRadiusDp(18);
+        // Vinyl overlays the cover. It stays clickable so tapping the record still opens lyrics.
+        vinyl = playerPage.findViewById(R.id.playerVinyl);
+        if (vinyl != null) {
+            vinyl.setVisibility(View.VISIBLE);
+            vinyl.setOnClickListener(v -> {
+                bounce(vinyl);
+                pager.postDelayed(() -> pager.setCurrentItem(PAGE_LYRICS, true), 110L);
+            });
+        }
         // Compact lyric window on the player page: current line plus immediate context.
         inlineLyrics = playerPage.findViewById(R.id.inlineLyrics);
         inlineLyrics.setCompact(true);
@@ -232,6 +243,7 @@ public class PlayerActivity extends Activity {
 
         // Artwork → immersive background. The listener fires whenever a new bitmap lands.
         cover.setOnArtworkAvailable(bitmap -> {
+            if (vinyl != null && bitmap != null) vinyl.setBitmap(bitmap);
             String key = lastCover;
             if (key.equals(backgroundKey)) return;
             backgroundKey = key;
@@ -769,6 +781,7 @@ public class PlayerActivity extends Activity {
         }
 
         playing = state.getBooleanExtra(PlaybackService.EXTRA_PLAYING, false);
+        if (vinyl != null) vinyl.setPlaying(playing && prepared);
         prepared = state.getBooleanExtra(PlaybackService.EXTRA_PREPARED, false);
         loading = state.getBooleanExtra(PlaybackService.EXTRA_LOADING, false);
         boolean preview = state.getBooleanExtra(PlaybackService.EXTRA_PREVIEW, false);

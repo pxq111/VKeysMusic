@@ -473,7 +473,7 @@ final class HomeFeedAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
                 // Playlist / song tiles: bundled artwork for the two fixed collections, server
                 // artwork when it exists, else a stable photo.
                 cover.setVisibility(View.VISIBLE);
-                cover.setCornerRadiusDp(14);
+                cover.setCornerRadiusDp(16);
                 if (tile.coverRes != 0 && cover.showBundled(tile.coverRes)) {
                     // "我喜欢的音乐" and 最近播放 are fixed entries: painted instantly, no network.
                 } else {
@@ -527,8 +527,8 @@ final class HomeFeedAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
             title.setText(banner.title);
             subtitle.setText(banner.subtitle);
             subtitle.setVisibility(banner.subtitle.isEmpty() ? View.GONE : View.VISIBLE);
-            // Cards without server artwork get a packaged photograph: instant and offline-safe.
-            cover.setCornerRadiusDp(16);
+            // QQ Music's feature cards use a ~20dp corner; align the horizontal rail with it.
+            cover.setCornerRadiusDp(20);
             if (banner.coverRes != 0 && cover.showBundled(banner.coverRes)) {
                 // Painted on the first frame; nothing to wait for.
             } else {

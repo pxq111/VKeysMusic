@@ -99,6 +99,7 @@ public class LyricsView extends View {
      */
     public void setCompact(boolean compact) {
         this.compact = compact;
+        // QQ Music's sung line sits ~44-48dp from its neighbours; 46dp is inside that band.
         lineHeight = dp(compact ? 30 : 46);
         requestLayout();
         invalidate();
@@ -234,13 +235,17 @@ public class LyricsView extends View {
             if (compact && !active) alpha = Math.min(alpha, 185);
 
             paint.setTypeface(typefaceFor(!manualScroll && eased > 0.62f));
-            paint.setTextSize(sp(compact ? 12f + 3f * eased : 15f + 6f * eased));
+            // QQ Music metrics: 15sp for a normal line, 22sp for the active one (1.47x), measured
+            // from the real player. Compact inline preview keeps a tighter 12→15sp ramp.
+            paint.setTextSize(sp(compact ? 12f + 3f * eased : 15f + 7f * eased));
             if (manualScroll) {
-                paint.setColor(0xFFD9D4CE);
+                paint.setColor(0xFFA5A5A5);
             } else {
-                // Warm grey → accent, interpolated: the line turns orange as it takes focus rather
-                // than being repainted orange in a single frame.
-                paint.setColor(blendColor(0xFFBDB6AE, 0xFFFF6B35, eased));
+                // Inactive grey → white for the sung line (QQ uses #A5A5A5 / #FFFFFF), with a
+                // faint tint of the user's accent so the theme colour still reads on the lyric.
+                int inactive = 0xFFA5A5A5;
+                int focused = blendColor(0xFFFFFFFF, ThemeColors.accent(getContext()), 0.22f);
+                paint.setColor(blendColor(inactive, focused, eased));
             }
             paint.setAlpha(alpha);
 

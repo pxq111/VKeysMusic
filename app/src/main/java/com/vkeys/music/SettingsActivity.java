@@ -37,6 +37,8 @@ public class SettingsActivity extends Activity {
         setContentView(R.layout.activity_settings);
         repository = new SourceRepository(this);
         findViewById(R.id.backButton).setOnClickListener(v -> finish());
+        findViewById(R.id.themeColorButton).setOnClickListener(v -> showThemeColorDialog());
+        renderThemeColor();
         buildSourceList();
         findViewById(R.id.jsPluginButton).setOnClickListener(v -> showJsDialog());
         findViewById(R.id.sessDataButton).setOnClickListener(v -> showSessDataDialog());
@@ -58,6 +60,31 @@ public class SettingsActivity extends Activity {
                     Toast.LENGTH_SHORT).show();
         });
         renderDoubaoHint();
+    }
+
+    /** Shows the current accent choice; called on create and after a pick. */
+    private void renderThemeColor() {
+        TextView value = findViewById(R.id.themeColorValue);
+        if (value == null) return;
+        int index = ThemeColors.selectedIndex(this);
+        value.setText(ThemeColors.NAMES[index]);
+        value.setTextColor(ThemeColors.accent(this));
+    }
+
+    /** Single-choice accent picker. Views read the persisted colour on their next refresh. */
+    private void showThemeColorDialog() {
+        final int current = ThemeColors.selectedIndex(this);
+        new AlertDialog.Builder(this)
+                .setTitle("主题色")
+                .setSingleChoiceItems(ThemeColors.NAMES, current, (dialog, which) -> {
+                    ThemeColors.select(this, which);
+                    renderThemeColor();
+                    dialog.dismiss();
+                    Toast.makeText(this, "已切换为 " + ThemeColors.NAMES[which]
+                            + "，部分页面返回后生效", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     /** One line that tells the user whether the background flow already has a session. */

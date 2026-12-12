@@ -61,6 +61,16 @@ public class AboutActivity extends Activity {
     private static final List<Release> RELEASES = new ArrayList<>();
 
     static {
+        RELEASES.add(new Release("2.7.0  (MINOR · QQ 音乐 UI 复刻)",
+                "利用 Craft Anything 逆向 QQ 音乐真机界面，1:1 复刻播放页/歌词的视觉与交互规范",
+                "真机 adb 采样 QQ 音乐 21.0.5.8：底色 #181818、抬升面 #202020、活动歌词 #FFFFFF、",
+                "  非活动歌词 #A5A5A5；歌词 15sp→22sp（1.47 倍）、行距 46dp，均来自像素实测而非猜测",
+                "播放页新增黑胶唱片 VinylDiscView：径向纹路 +  rotating sheen + 唱臂落下/抬起动画，",
+                "  参考 GitHub 开源黑胶实现（Smartisan Music Revived / Flick）用纯 Java Canvas 重写，无 Compose 依赖",
+                "歌词活动行改为白色 + 主题色微染，字号对比与行距对齐 QQ 音乐",
+                "首页横滑大卡圆角 20dp、歌单卡 16dp，对齐 QQ 音乐的卡片层级",
+                "新增「主题色」设置：橙/绿/蓝/紫/粉/青六色可选，用户自己决定强调色，默认保留 VKeys 橙",
+                "完整设计规范见 docs/QQMUSIC-DESIGN-TOKENS.md"));
         RELEASES.add(new Release("2.6.3  (PATCH · 歌词显示与搜索排序)",
                 "修好 B 站字幕「解析成功却不显示」，搜索结果改为曲库在前、B 站按热度在后",
                 "根因：字幕转 LRC 时把时间戳和歌词写成了两行，解析器按行取文本，整段被判定为空",

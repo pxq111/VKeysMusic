@@ -117,6 +117,19 @@
         app:layout_constraintWidth_max="300dp"
         app:layout_constraintWidth_percent="0.72" />
 
+    <!-- Vinyl record layered over the cover. The cover underneath keeps decoding the artwork and
+         tinting the background; this view only paints the record and rotates it. -->
+    <com.vkeys.music.VinylDiscView
+        android:id="@+id/playerVinyl"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:visibility="gone"
+        app:layout_constraintDimensionRatio="W,1:1"
+        app:layout_constraintEnd_toEndOf="@id/playerCover"
+        app:layout_constraintStart_toStartOf="@id/playerCover"
+        app:layout_constraintTop_toTopOf="@id/playerCover"
+        app:layout_constraintWidth_percent="0.72" />
+
     <!-- ── Metadata (left aligned, like a modern player) ──────────────────── -->
 
     <TextView
