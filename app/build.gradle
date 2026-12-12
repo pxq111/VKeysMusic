@@ -76,8 +76,12 @@ android {
         //   2.8.1 fixes: the overlay never invalidated on a position tick (the lyric only moved
         //         when the overlay was toggled off and on); adds the tap panel, the shade lock
         //         switch, light/dark/follow-system themes and a user-chosen player backdrop.
-        versionCode 39
-        versionName "2.8.1"
+        //   2.8.2 fixes: the panel's colour swatches were ImageViews with no listener (taps were
+        //         ignored) and the panel swallowed the taps itself; adds a real lock button inside
+        //         the panel; removes the karaoke wipe, which stuttered on every tick and never
+        //         matched real singing anyway.
+        versionCode 40
+        versionName "2.8.2"
         resConfigs "zh", "en"
     }
 

@@ -5,7 +5,6 @@ import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
@@ -14,30 +13,36 @@ import android.widget.TextView;
  * The panel that appears when an unlocked desktop lyric is tapped.
  *
  * <p>It lives inside the overlay window itself, so it moves with the lyric and never steals focus
- * from whatever is underneath. Contents mirror what the person wants to change at that moment:
- * the lyric colour, both font sizes, and the lock switch.</p>
+ * from whatever is underneath. Contents: the lyric colour, both font sizes and the lock switch -
+ * locking from here is the whole point, because a locked overlay cannot be tapped to unlock.</p>
  */
 final class OverlayPanel {
 
     private final Context context;
     private final LinearLayout root;
     private final Runnable onChanged;
+    private final Runnable onLockToggle;
 
     private LinearLayout colourRow;
     private SeekBar activeBar;
     private SeekBar nextBar;
-    private TextView lockLabel;
+    private TextView lockButton;
     private TextView activeValue;
     private TextView nextValue;
 
-    OverlayPanel(Context context, Runnable onChanged) {
+    OverlayPanel(Context context, Runnable onChanged, Runnable onLockToggle) {
         this.context = context;
         this.onChanged = onChanged;
+        this.onLockToggle = onLockToggle;
         root = new LinearLayout(context);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(12), dp(10), dp(12), dp(10));
         root.setBackground(panelBackground());
         root.setVisibility(View.GONE);
+        // The panel must not claim gestures: it hosts its own children, and a clickable parent
+        // would swallow the taps meant for the swatches and the seek bars.
+        root.setClickable(false);
+        root.setFocusable(false);
         build();
     }
 
@@ -64,27 +69,33 @@ final class OverlayPanel {
     }
 
     private void build() {
-        // ---- Colour ----
+        // ---- Colour swatches ----
         colourRow = new LinearLayout(context);
         colourRow.setOrientation(LinearLayout.HORIZONTAL);
         colourRow.setGravity(Gravity.CENTER_VERTICAL);
+        colourRow.setClickable(false);
         colourRow.addView(label("颜色"));
         for (int i = 0; i < ThemeColors.COLORS.length; i++) {
             final int index = i;
-            ImageView dot = new ImageView(context);
+            TextView swatch = new TextView(context);
+            // A TextView, not an ImageView: the background carries the colour, and a TextView is
+            // reliably clickable here where an ImageView without a listener was not.
+            swatch.setText("");
+            swatch.setClickable(true);
+            swatch.setFocusable(true);
             GradientDrawable bg = new GradientDrawable();
             bg.setShape(GradientDrawable.OVAL);
             bg.setColor(ThemeColors.COLORS[i]);
-            dot.setBackground(bg);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(22), dp(22));
-            lp.rightMargin = dp(8);
-            dot.setLayoutParams(lp);
-            dot.setOnClickListener(v -> {
+            swatch.setBackground(bg);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(26), dp(26));
+            lp.rightMargin = dp(9);
+            swatch.setLayoutParams(lp);
+            swatch.setOnClickListener(v -> {
                 ThemeColors.select(context, index);
-                refresh();
+                paintSwatchRing(index);
                 notifyChanged();
             });
-            colourRow.addView(dot);
+            colourRow.addView(swatch);
         }
         root.addView(colourRow);
 
@@ -96,32 +107,47 @@ final class OverlayPanel {
         root.addView(sizeRow("次行", false));
 
         // ---- Lock ----
-        LinearLayout lockRow = new LinearLayout(context);
-        lockRow.setOrientation(LinearLayout.HORIZONTAL);
-        lockRow.setGravity(Gravity.CENTER_VERTICAL);
-        lockRow.setPadding(0, dp(8), 0, 0);
+        lockButton = new TextView(context);
+        lockButton.setGravity(Gravity.CENTER);
+        lockButton.setClickable(true);
+        lockButton.setFocusable(true);
+        lockButton.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12);
+        LinearLayout.LayoutParams lockLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(34));
+        lockLp.topMargin = dp(8);
+        lockButton.setLayoutParams(lockLp);
+        lockButton.setOnClickListener(v -> {
+            if (onLockToggle != null) onLockToggle.run();
+        });
+        root.addView(lockButton);
+    }
 
-        lockLabel = label("锁定");
-        lockLabel.setLayoutParams(new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        lockRow.addView(lockLabel);
-
-        TextView hint = new TextView(context);
-        hint.setText("锁定后点击穿透");
-        hint.setTextColor(0xFF9A9A9F);
-        hint.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 10);
-        lockRow.addView(hint);
-        root.addView(lockRow);
+    /** Rings the selected swatch so the choice is visible without relying on the lyric text. */
+    private void paintSwatchRing(int selected) {
+        if (colourRow == null) return;
+        // Skip index 0: it is the "颜色" caption.
+        for (int i = 1; i < colourRow.getChildCount(); i++) {
+            View child = colourRow.getChildAt(i);
+            int index = i - 1;
+            GradientDrawable bg = new GradientDrawable();
+            bg.setShape(GradientDrawable.OVAL);
+            bg.setColor(ThemeColors.COLORS[index]);
+            bg.setStroke(dp(index == selected ? 2.5f : 0f),
+                    index == selected ? 0xFFFFFFFF : 0x00000000);
+            child.setBackground(bg);
+        }
     }
 
     private View sizeRow(String title, boolean active) {
         LinearLayout block = new LinearLayout(context);
         block.setOrientation(LinearLayout.VERTICAL);
-        block.setPadding(0, dp(6), 0, 0);
+        block.setPadding(0, dp(4), 0, 0);
+        block.setClickable(false);
 
         LinearLayout head = new LinearLayout(context);
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setClickable(false);
         head.addView(label(title));
 
         TextView value = new TextView(context);
@@ -190,12 +216,18 @@ final class OverlayPanel {
             nextBar.setProgress(Math.round(next - 9f));
             nextValue.setText(String.format(java.util.Locale.US, "%.0f", next));
         }
+        paintSwatchRing(ThemeColors.selectedIndex(context));
     }
 
+    /** Reflects the lock state on the button, so the action reads as a toggle. */
     void setLocked(boolean locked) {
-        if (lockLabel == null) return;
-        lockLabel.setText(locked ? "已锁定" : "锁定");
-        lockLabel.setTextColor(locked ? 0xFFFF6B35 : 0xFFF2F3F5);
+        if (lockButton == null) return;
+        lockButton.setText(locked ? "已锁定 · 点击解锁" : "锁定歌词");
+        lockButton.setTextColor(locked ? 0xFF121214 : 0xFFF2F3F5);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(17));
+        bg.setColor(locked ? ThemeColors.accent(context) : 0x33FFFFFF);
+        lockButton.setBackground(bg);
     }
 
     private TextView label(String text) {

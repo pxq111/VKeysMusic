@@ -45,14 +45,8 @@ final class OverlayLyricsView extends View {
 
     private String currentText = "";
     private String nextText = "";
-    /** 0..1 progress inside the active line, driving the karaoke wipe. */
-    private float lineProgress;
-    /** Karaoke mode draws the sung part in a different colour; off draws one solid colour. */
-    private boolean karaoke = true;
-    /** Draw the following line under the active one. */
+    /** Whether the following line is drawn under the active one. */
     private boolean showNext = true;
-    /** Draw the thin progress rail. */
-    private boolean showRail = true;
     /** Fade the lock / drag handles while the finger is down. */
     private boolean fadeControls = true;
     private boolean locked;
@@ -122,10 +116,9 @@ final class OverlayLyricsView extends View {
         invalidate();
     }
 
+    /** Retained for the settings toggle; the wipe it used to control is gone. */
     void setKaraoke(boolean value) {
-        if (karaoke == value) return;
-        karaoke = value;
-        invalidate();
+        // Intentionally empty: see setLineProgress.
     }
 
     /** Whether the following line is drawn under the active one. */
@@ -135,11 +128,9 @@ final class OverlayLyricsView extends View {
         invalidate();
     }
 
-    /** Whether the thin progress rail is drawn. */
+    /** Retained for the settings toggle; the rail it used to draw is gone. */
     void setShowRail(boolean value) {
-        if (showRail == value) return;
-        showRail = value;
-        invalidate();
+        // Intentionally empty: the progress rail was removed with the karaoke wipe.
     }
 
     /** Whether holding the lyric fades the lock / drag handles out of the way. */
@@ -182,12 +173,15 @@ final class OverlayLyricsView extends View {
         invalidate();
     }
 
-    /** Progress inside the current line; only the wipe colour changes, so no relayout. */
+    /**
+     * Kept as a no-op entry point.
+     *
+     * <p>The karaoke wipe this used to drive was removed: repainting a clipped split on every
+     * 400ms position tick made the overlay stutter, and real singing is not evenly paced so the
+     * wipe never lined up with the voice. The host still calls this, so the signature stays.</p>
+     */
     void setLineProgress(float progress) {
-        float clamped = Math.max(0f, Math.min(1f, progress));
-        if (Math.abs(clamped - lineProgress) < 0.004f) return;
-        lineProgress = clamped;
-        invalidate();
+        // Intentionally empty.
     }
 
     /**
@@ -225,14 +219,16 @@ final class OverlayLyricsView extends View {
 
         drawActiveLine(canvas, cx, activeCy, maxWidth);
         if (hasNext) drawNextLine(canvas, cx, nextCy, maxWidth);
-        if (showRail) drawProgressRail(canvas, cx, activeCy, maxWidth);
         drawControls(canvas, w, h);
     }
 
     /**
-     * The active line, with a karaoke wipe: the sung part is painted white and the rest dim, the
-     * split falling exactly at {@code lineProgress}. Two draws with a clip are what keeps the
-     * outline crisp at the seam.
+     * The active line.
+     *
+     * <p>A single solid colour with an outline and a soft shadow. The karaoke wipe was removed
+     * because the clipRect split had to be recomputed on every position tick (400ms), which made
+     * the overlay feel like it stuttered, and because singing is not evenly paced - the wipe
+     * therefore never matched the voice anyway.</p>
      */
     private void drawActiveLine(Canvas canvas, float cx, float activeCy, float maxWidth) {
         if (currentText.isEmpty()) {
@@ -244,32 +240,9 @@ final class OverlayLyricsView extends View {
         Paint.FontMetrics fm = activeFill.getFontMetrics();
         float baseline = activeCy - (fm.ascent + fm.descent) / 2f;
 
-        // Outline first, so every glyph keeps its edge regardless of the wipe.
         canvas.drawText(shown, cx, baseline, activeStroke);
-
-        if (!karaoke || lineProgress >= 0.999f) {
-            activeFill.setColor(0xFFFFFFFF);
-            canvas.drawText(shown, cx, baseline, activeFill);
-            return;
-        }
-
-        float textWidth = activeFill.measureText(shown);
-        float left = cx - textWidth / 2f;
-        float right = left + textWidth * lineProgress;
-
-        // Unsung remainder: a muted grey that still reads against a busy wallpaper.
-        canvas.save();
-        canvas.clipRect(right, 0f, left + textWidth + dp(4), getHeight());
-        activeFill.setColor(0x99FFFFFF);
-        canvas.drawText(shown, cx, baseline, activeFill);
-        canvas.restore();
-
-        // Sung part: bright with a faint accent glow.
-        canvas.save();
-        canvas.clipRect(left - dp(4), 0f, right, getHeight());
         activeFill.setColor(0xFFFFFFFF);
         canvas.drawText(shown, cx, baseline, activeFill);
-        canvas.restore();
     }
 
     private void drawNextLine(Canvas canvas, float cx, float nextCy, float maxWidth) {
@@ -278,24 +251,6 @@ final class OverlayLyricsView extends View {
         float baseline = nextCy - (fm.ascent + fm.descent) / 2f;
         canvas.drawText(shown, cx, baseline, nextStroke);
         canvas.drawText(shown, cx, baseline, nextFill);
-    }
-
-    /**
-     * A hairline rail with a dot travelling across it: QQ's faint cue for where inside the line the
-     * playback is. Kept very low contrast so it never competes with the words.
-     */
-    private void drawProgressRail(Canvas canvas, float cx, float activeCy, float maxWidth) {
-        Paint.FontMetrics fm = activeFill.getFontMetrics();
-        float y = activeCy + (fm.descent - fm.ascent) / 2f + dp(9);
-        if (y > getHeight() - dp(6)) return;
-        float half = maxWidth * 0.26f;
-        railPaint.setStrokeWidth(dp(1.2f));
-        railPaint.setColor(0x33FFFFFF);
-        canvas.drawLine(cx - half, y, cx + half, y, railPaint);
-        railPaint.setColor(0x66FFFFFF);
-        canvas.drawLine(cx - half, y, cx - half + half * 2f * lineProgress, y, railPaint);
-        dotPaint.setColor(0xCCFFFFFF);
-        canvas.drawCircle(cx - half + half * 2f * lineProgress, y, dp(2.2f), dotPaint);
     }
 
     /** Lock badge (bottom right) plus a small drag handle (bottom left). */

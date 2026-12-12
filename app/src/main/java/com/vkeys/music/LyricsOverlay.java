@@ -434,7 +434,7 @@ public class LyricsOverlay {
             surface = new OverlayLyricsView(context);
             addView(surface, new LayoutParams(LayoutParams.MATCH_PARENT, dp(HEIGHT_DP)));
 
-            panel = new OverlayPanel(context, this::onPanelChanged);
+            panel = new OverlayPanel(context, this::onPanelChanged, this::onPanelLockToggle);
             panelHost = new LinearLayout(context);
             panelHost.setOrientation(LinearLayout.VERTICAL);
             FrameLayout.LayoutParams hostLp = new FrameLayout.LayoutParams(
@@ -511,6 +511,23 @@ public class LyricsOverlay {
             applyAppearance();
             surface.invalidate();
             panel.setLocked(isLocked());
+        }
+
+        /**
+         * Lock switch inside the panel.
+         *
+         * <p>Locking from here is the only way back in: a locked overlay is not touchable, so the
+         * panel could never be reopened to unlock it. The notification carries the same switch.</p>
+         */
+        void onPanelLockToggle() {
+            boolean next = !isLocked();
+            setLocked(next);
+            panel.setLocked(next);
+            if (next) {
+                // Locking hides the panel, since it can no longer be dismissed by touch.
+                closePanel();
+            }
+            surface.invalidate();
         }
 
         void setPanelVisible(boolean visible) {
