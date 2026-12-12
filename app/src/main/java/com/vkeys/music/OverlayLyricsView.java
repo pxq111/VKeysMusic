@@ -69,6 +69,9 @@ final class OverlayLyricsView extends View {
     private DragListener dragListener;
     private float downX;
     private float downY;
+    /** Press point in view coordinates, used to tell a tap on the padlock from a tap elsewhere. */
+    private float downLocalX;
+    private float downLocalY;
     private boolean dragging;
 
     OverlayLyricsView(Context context) {
@@ -84,7 +87,6 @@ final class OverlayLyricsView extends View {
         activeStroke.setTextAlign(Paint.Align.CENTER);
         activeStroke.setColor(0xC8000000);
         activeFill.setTextAlign(Paint.Align.CENTER);
-        activeFill.setColor(0xFFFFFFFF);
         activeFill.setShadowLayer(dp(5), 0, dp(1.5f), 0xD9000000);
 
         nextStroke.setStyle(Paint.Style.STROKE);
@@ -92,7 +94,6 @@ final class OverlayLyricsView extends View {
         nextStroke.setTextAlign(Paint.Align.CENTER);
         nextStroke.setColor(0xB3000000);
         nextFill.setTextAlign(Paint.Align.CENTER);
-        nextFill.setColor(0xB3FFFFFF);
         nextFill.setShadowLayer(dp(4), 0, dp(1), 0xCC000000);
 
         railPaint.setStyle(Paint.Style.STROKE);
@@ -104,6 +105,38 @@ final class OverlayLyricsView extends View {
         clipboard.setStyle(Paint.Style.FILL);
 
         applySizes();
+        applyLyricColor();
+    }
+
+    /**
+     * Paints the lyrics in the user's accent colour.
+     *
+     * <p>This is what the colour picker in the tap panel actually changes: the active line takes
+     * the accent at full strength and the next line a dimmed version of the same hue, so the two
+     * are visibly the chosen colour rather than white. Text keeps an outline and shadow so a light
+     * accent (pink, yellow) still reads on a bright wallpaper.</p>
+     */
+    private void applyLyricColor() {
+        int accent = ThemeColors.accent(getContext());
+        activeFill.setColor(accent);
+        // The outline follows the accent too, but darker, so it frames the glyph instead of
+        // creating a white halo on a pale background.
+        activeStroke.setColor(darken(accent, 0.55f) | 0xC8000000);
+        nextFill.setColor(withAlpha(accent, 0xB8));
+        nextStroke.setColor(darken(accent, 0.55f) | 0xA6000000);
+        invalidate();
+    }
+
+    /** Scales RGB toward black; alpha is left for the caller to set. */
+    private static int darken(int color, float factor) {
+        int r = Math.round(((color >> 16) & 0xFF) * factor);
+        int g = Math.round(((color >> 8) & 0xFF) * factor);
+        int b = Math.round((color & 0xFF) * factor);
+        return 0xFF000000 | (r << 16) | (g << 8) | b;
+    }
+
+    private static int withAlpha(int color, int alpha) {
+        return (color & 0x00FFFFFF) | ((alpha & 0xFF) << 24);
     }
 
     void setDragListener(DragListener listener) {
@@ -146,6 +179,11 @@ final class OverlayLyricsView extends View {
         nextSizeSp = Math.max(9f, Math.min(22f, nextSp));
         applySizes();
         invalidate();
+    }
+
+    /** Re-reads the accent; called when the panel changes the colour. */
+    void refreshLyricColor() {
+        applyLyricColor();
     }
 
     private void applySizes() {
@@ -232,8 +270,9 @@ final class OverlayLyricsView extends View {
      */
     private void drawActiveLine(Canvas canvas, float cx, float activeCy, float maxWidth) {
         if (currentText.isEmpty()) {
-            activeFill.setColor(0xCCFFFFFF);
-            canvas.drawText("桌面歌词 · 等待播放", cx, centerBaseline(activeFill, activeCy), activeFill);
+            // Placeholder keeps the accent so the surface still looks themed while waiting.
+            canvas.drawText("桌面歌词 · 等待播放", cx,
+                    centerBaseline(activeFill, activeCy), activeFill);
             return;
         }
         String shown = ellipsize(currentText, activeFill, maxWidth, activeStroke, activeCy);
@@ -241,7 +280,7 @@ final class OverlayLyricsView extends View {
         float baseline = activeCy - (fm.ascent + fm.descent) / 2f;
 
         canvas.drawText(shown, cx, baseline, activeStroke);
-        activeFill.setColor(0xFFFFFFFF);
+        // Colour comes from applyLyricColor(); setting it here again would undo the theme.
         canvas.drawText(shown, cx, baseline, activeFill);
     }
 
@@ -317,6 +356,8 @@ final class OverlayLyricsView extends View {
             case MotionEvent.ACTION_DOWN:
                 downX = event.getRawX();
                 downY = event.getRawY();
+                downLocalX = event.getX();
+                downLocalY = event.getY();
                 dragging = false;
                 pressed = true;
                 invalidate();
@@ -337,6 +378,11 @@ final class OverlayLyricsView extends View {
                 if (dragging) {
                     dragging = false;
                     if (dragListener != null) dragListener.onDragEnd();
+                } else if (hitLockHandle()) {
+                    // The padlock in the corner is a direct lock toggle: the whole point of
+                    // locking is to stop touching the lyric, so it must not require opening the
+                    // panel first.
+                    if (lockToggleListener != null) lockToggleListener.onLockToggle();
                 } else if (dragListener != null) {
                     dragListener.onTap();
                 }
@@ -349,6 +395,31 @@ final class OverlayLyricsView extends View {
             default:
                 return super.onTouchEvent(event);
         }
+    }
+
+    /** True when the press started on the lock badge (bottom-right corner). */
+    private boolean hitLockHandle() {
+        int w = renderWidth > 0 ? renderWidth : getWidth();
+        int h = renderHeight > 0 ? renderHeight : getHeight();
+        if (w <= 0 || h <= 0) return false;
+        float lockCx = w - dp(15);
+        float lockCy = h - dp(15);
+        // A generous radius: the glyph itself is ~11dp, but the target should be thumb-sized.
+        float radius = dp(18);
+        float dx = downLocalX - lockCx;
+        float dy = downLocalY - lockCy;
+        return dx * dx + dy * dy <= radius * radius;
+    }
+
+    /** Callback for the corner padlock. */
+    interface LockToggleListener {
+        void onLockToggle();
+    }
+
+    private LockToggleListener lockToggleListener;
+
+    void setOnLockToggleListener(LockToggleListener listener) {
+        lockToggleListener = listener;
     }
 
     @Override

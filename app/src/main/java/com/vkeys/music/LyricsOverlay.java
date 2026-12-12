@@ -168,6 +168,8 @@ public class LyricsOverlay {
             }
             view.invalidate();
         }
+        android.util.Log.i("VKeysOverlay", "locked=" + locked
+                + " flags=" + (params == null ? "n/a" : String.valueOf(params.flags)));
     }
 
     public void toggleLocked() {
@@ -183,9 +185,9 @@ public class LyricsOverlay {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(service)) {
             return false;
         }
-        // Always start interactive. A lock persisted from a previous session would otherwise
-        // leave the overlay silently non-touchable, which looks exactly like "taps fall through".
-        setLocked(false);
+        // The lock is honoured across a hide/show cycle on purpose: locking is how the person
+        // stops touching the lyric by accident, so re-showing it must not silently undo that.
+        // getSharedPreferences state survives, and the panel/notification are the ways back.
         int width = Math.max(dp(220), screenWidth - dp(24));
         int height = dp(HEIGHT_DP);
 
@@ -447,6 +449,7 @@ public class LyricsOverlay {
             addView(panelHost);
 
             applyAppearance();
+            surface.setOnLockToggleListener(this::onPanelLockToggle);
             surface.setDragListener(new OverlayLyricsView.DragListener() {
                 @Override
                 public void onDrag(float dx, float dy) {
@@ -509,6 +512,8 @@ public class LyricsOverlay {
         /** The panel changed a setting: repaint with the new colour / metrics immediately. */
         void onPanelChanged() {
             applyAppearance();
+            // The accent drives the lyric text itself, so re-read it before repainting.
+            surface.refreshLyricColor();
             surface.invalidate();
             panel.setLocked(isLocked());
         }

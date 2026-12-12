@@ -80,8 +80,12 @@ android {
         //         ignored) and the panel swallowed the taps itself; adds a real lock button inside
         //         the panel; removes the karaoke wipe, which stuttered on every tick and never
         //         matched real singing anyway.
-        versionCode 40
-        versionName "2.8.2"
+        //   2.8.3 fixes: the accent never reached the lyric glyphs (they were hard-coded white),
+        //         and show() cleared the lock on every show, so locking did nothing. The lyric now
+        //         paints in the chosen colour, a corner padlock toggles the lock directly, and the
+        //         lock persists across hide/show until unlocked from the panel or the shade.
+        versionCode 41
+        versionName "2.8.3"
         resConfigs "zh", "en"
     }
 
