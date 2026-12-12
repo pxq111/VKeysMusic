@@ -193,11 +193,11 @@ public class PlayerActivity extends Activity {
         sourceStatus = playerPage.findViewById(R.id.sourceStatus);
         mismatchBanner = playerPage.findViewById(R.id.lyricsMismatchBanner);
         cover = playerPage.findViewById(R.id.playerCover);
-        cover.setCornerRadiusDp(18);
         // The cover is now an invisible 1dp decoder: it still loads the bitmap and drives the
         // immersive background tint, while the vinyl is what the user actually sees and taps.
         vinyl = playerPage.findViewById(R.id.playerVinyl);
         if (vinyl != null) {
+            vinyl.setSpinEnabled(Appearance.vinylSpin(this));
             vinyl.setOnClickListener(v -> {
                 bounce(vinyl);
                 pager.postDelayed(() -> pager.setCurrentItem(PAGE_LYRICS, true), 110L);
@@ -214,6 +214,13 @@ public class PlayerActivity extends Activity {
         overlayLockLabel = lyricsPage.findViewById(R.id.overlayLockLabel);
         fontLabel = lyricsPage.findViewById(R.id.fontLabel);
         lyricsSongLabel = lyricsPage.findViewById(R.id.lyricsSongLabel);
+        // Personalisation lives on the lyrics page as well as in settings, because that is where
+        // the user is looking when they want to change how the lyrics look.
+        View personalize = lyricsPage.findViewById(R.id.lyricsPersonalize);
+        if (personalize != null) {
+            personalize.setOnClickListener(v ->
+                    startActivity(new Intent(this, AppearanceActivity.class)));
+        }
 
         // The lyric font chosen in "我的" applies to both lyric surfaces. This must run after
         // both lyric views are bound, otherwise the full-page one is still null.
@@ -344,6 +351,18 @@ public class PlayerActivity extends Activity {
      */
     private void applyImmersiveBackground(Bitmap artwork) {
         final int accent = getColor(R.color.accent);
+        // A user-chosen backdrop wins over the artwork tint: that is the whole point of picking it.
+        if (CustomBackdrop.enabled(this)) {
+            final Bitmap custom = CustomBackdrop.load(this);
+            if (custom != null) {
+                backgroundExecutor.execute(() -> {
+                    final ImmersiveBackground.Result result =
+                            ImmersiveBackground.build(custom, accent);
+                    runOnUiThread(() -> setBackground(result));
+                });
+                return;
+            }
+        }
         if (artwork == null) {
             setBackground(ImmersiveBackground.fallback(accent));
             return;
@@ -945,9 +964,17 @@ public class PlayerActivity extends Activity {
         return (a == null ? "" : a).equals(b == null ? "" : b);
     }
 
+    /** Re-reads the 个性化 settings so a return from that screen applies immediately. */
+    private void applyAppearance() {
+        if (vinyl != null) vinyl.setSpinEnabled(Appearance.vinylSpin(this));
+        if (cover != null) cover.setCornerRadiusDp(Appearance.artCorner(this));
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
+        // Appearance may have changed while 个性化 was on top; re-apply without recreating.
+        applyAppearance();
         adoptQueueFromIntent(getIntent());
         if (pendingOverlayPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
                 && Settings.canDrawOverlays(this)) {

@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Light palette.
+
+  Same token names as values/colors.xml, so no layout or Java has to know which theme is active:
+  switching 深色 / 浅色 / 跟随系统 only changes which file the resource system picks. The values
+  here are the light-mode counterparts of the dark tokens, keeping the same relationships
+  (canvas < surface < surface_high, three text weights).
+-->
+<resources>
+    <color name="bg">#FFF7F7F9</color>
+    <color name="bg_deep">#FFEFEFF2</color>
+    <color name="surface">#FFFFFFFF</color>
+    <color name="surface_high">#FFF2F2F5</color>
+    <color name="stroke">#FFE2E2E8</color>
+    <!-- Hairline between light rows: a faint shadow line rather than a visible border. -->
+    <color name="stroke_hairline">#14000000</color>
+    <color name="text_primary">#FF14161A</color>
+    <color name="text_secondary">#FF5A6068</color>
+    <color name="text_muted">#FF8B9099</color>
+    <color name="accent">#FFFF6B35</color>
+    <color name="accent_deep">#FFE85A28</color>
+    <color name="accent_soft">#FFFFEFE8</color>
+    <color name="mint">#FF0FA97D</color>
+    <color name="mint_soft">#FFE7F6F1</color>
+    <color name="danger">#FFE5484D</color>
+    <color name="icon_bg">#FFF2F2F5</color>
+    <color name="white">#FFFFFFFF</color>
+    <color name="black">#FF000000</color>
+    <color name="immersive_fallback">#FFEDEEF2</color>
+    <!-- Inactive lyric line on a light canvas: readable, not a watermark. -->
+    <color name="lyric_inactive">#B3595F68</color>
+    <color name="nav_surface">#FFFFFFFF</color>
+</resources>

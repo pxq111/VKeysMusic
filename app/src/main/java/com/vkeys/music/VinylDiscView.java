@@ -92,7 +92,20 @@ final class VinylDiscView extends View {
         animateArm(playing ? 1f : 0f);
     }
 
+    /**
+     * Disables the spin while keeping the tonearm behaviour, for the 外观 toggle that lets the
+     * record sit still. A paused turntable still shows the arm down, so the arm is untouched.
+     */
+    void setSpinEnabled(boolean enabled) {
+        spinEnabled = enabled;
+        if (!enabled) stopSpin();
+        else if (playing) startSpin();
+    }
+
+    private boolean spinEnabled = true;
+
     private void startSpin() {
+        if (!spinEnabled) return;
         if (spin != null && spin.isRunning()) return;
         spin = ValueAnimator.ofFloat(0f, 360f);
         spin.setDuration(6000L);

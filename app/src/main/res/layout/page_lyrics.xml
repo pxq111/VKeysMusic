@@ -17,7 +17,7 @@
         android:layout_height="wrap_content"
         android:layout_marginLeft="28dp"
         android:layout_marginTop="20dp"
-        android:layout_marginRight="28dp"
+        android:layout_marginRight="92dp"
         android:ellipsize="end"
         android:fontFamily="sans-serif-medium"
         android:letterSpacing="0.04"
@@ -27,6 +27,28 @@
         android:textSize="12sp"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
+
+    <!-- Personalisation entry, top-right of the lyrics page (QQ puts its own here too). -->
+    <TextView
+        android:id="@+id/lyricsPersonalize"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:layout_marginRight="20dp"
+        android:background="@drawable/bg_chip_dark"
+        android:clickable="true"
+        android:drawablePadding="5dp"
+        android:focusable="true"
+        android:gravity="center_vertical"
+        android:paddingLeft="12dp"
+        android:paddingTop="7dp"
+        android:paddingRight="12dp"
+        android:paddingBottom="7dp"
+        android:text="个性化"
+        android:textColor="#E6FFFFFF"
+        android:textSize="11sp"
+        app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintTop_toTopOf="parent" />
 
     <!-- Song / artist on the lyrics page keeps orientation when the header is off-screen. -->

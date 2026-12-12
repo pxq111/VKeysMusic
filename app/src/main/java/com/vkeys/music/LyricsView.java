@@ -212,6 +212,12 @@ public class LyricsView extends View {
         int end = Math.min(lines.size() - 1, (int) Math.ceil(position) + window + 1);
         float maxWidth = width - dp(compact ? 24 : 48);
 
+        // Keep the outermost line inside the canvas: without this the line above the window is
+        // drawn partly outside the view and its glyphs bleed over the header, which read as the
+        // lyrics "overlapping the top bar".
+        float topGuard = dp(8);
+        float bottomGuard = height - dp(8);
+
         for (int i = start; i <= end; i++) {
             LrcLine line = lines.get(i);
             if (line.text == null || line.text.trim().isEmpty()) continue;
@@ -254,7 +260,15 @@ public class LyricsView extends View {
             float y = centerY + (i - position) * lineHeight;
             Paint.FontMetrics fm = paint.getFontMetrics();
             float baseline = y - (fm.ascent + fm.descent) / 2f;
+            // Skip the outer lines entirely once their glyph box would cross the canvas edge,
+            // and clip the rest so a tall resized line cannot bleed past it either.
+            float glyphTop = baseline + fm.ascent;
+            float glyphBottom = baseline + fm.descent;
+            if (glyphBottom < topGuard || glyphTop > bottomGuard) continue;
+            canvas.save();
+            canvas.clipRect(0f, topGuard, width, bottomGuard);
             canvas.drawText(text.toString(), width / 2f, baseline, paint);
+            canvas.restore();
         }
     }
 

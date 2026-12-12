@@ -57,6 +57,11 @@
             android:name=".SettingsActivity"
             android:exported="false" />
 
+        <!-- Appearance lives on its own screen so personalisation is not buried in audio settings. -->
+        <activity
+            android:name=".AppearanceActivity"
+            android:exported="false" />
+
         <activity
             android:name=".AuthActivity"
             android:configChanges="orientation|screenSize|keyboardHidden"

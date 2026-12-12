@@ -70,8 +70,14 @@ android {
         //   2.7.0 MINOR: QQ Music UI reconstruction measured on a real device via Craft Anything.
         //         VinylDiscView (canvas record + tonearm), QR-style lyric metrics (15/22sp, 46dp),
         //         20dp feature cards, and a user-selectable accent colour (ThemeColors).
-        versionCode 37
-        versionName "2.7.0"
+        //   2.8.0 MINOR: desktop lyrics rebuilt on a dedicated surface (karaoke wipe, next line,
+        //         progress rail, fades), a new vinyl-record launcher icon, and personalisation
+        //         split out of settings into its own 外观 screen with per-surface controls.
+        //   2.8.1 fixes: the overlay never invalidated on a position tick (the lyric only moved
+        //         when the overlay was toggled off and on); adds the tap panel, the shade lock
+        //         switch, light/dark/follow-system themes and a user-chosen player backdrop.
+        versionCode 39
+        versionName "2.8.1"
         resConfigs "zh", "en"
     }
 

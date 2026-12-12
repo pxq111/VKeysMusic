@@ -21,6 +21,8 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.WindowManager;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -57,9 +59,14 @@ public class LyricsOverlay {
     private static final String KEY_Y = "y";
     private static final String KEY_ENABLED = "enabled";
     private static final String KEY_LOCKED = "locked";
+    /** Karaoke wipe on/off, and the two font sizes, all edited from 外观 → 个性化. */
+    static final String KEY_KARAOKE = "karaoke";
+    static final String KEY_ACTIVE_SP = "active_sp";
+    static final String KEY_NEXT_SP = "next_sp";
 
     private static final int HEIGHT_DP = 82;
-    private static final int LOCK_SIZE_DP = 22;
+    /** Extra window height while the tap panel is open. */
+    private static final int PANEL_HEIGHT_DP = 132;
 
     private final Service service;
     private final WindowManager windowManager;
@@ -69,9 +76,42 @@ public class LyricsOverlay {
     private final int topInsetPx;
 
     private OverlayView view;
+    private OverlayPanel panel;
     private WindowManager.LayoutParams params;
     private List<LrcLine> lines = Collections.emptyList();
     private int positionMs = 0;
+
+    /** Grows/shrinks the overlay window so the control panel fits under the lyric. */
+    private void togglePanel() {
+        if (panel == null) return;
+        panel.toggle();
+        if (view != null) {
+            view.setPanelVisible(panel.isShowing());
+        }
+        applyPanelSize();
+    }
+
+    private void closePanel() {
+        if (panel == null || !panel.isShowing()) return;
+        panel.hide();
+        if (view != null) {
+            view.setPanelVisible(false);
+        }
+        applyPanelSize();
+    }
+
+    private void applyPanelSize() {
+        if (params == null || view == null) return;
+        int height = dp(HEIGHT_DP) + (panel != null && panel.isShowing() ? dp(PANEL_HEIGHT_DP) : 0);
+        if (params.height == height) return;
+        params.height = height;
+        int[] area = usableArea();
+        params.y = clamp(params.y, 0, Math.max(0, area[1] - height));
+        try {
+            windowManager.updateViewLayout(view, params);
+        } catch (Exception ignored) {
+        }
+    }
 
     /**
      * While the player owns the foreground, a tap on the card is simply left to the activity
@@ -259,7 +299,13 @@ public class LyricsOverlay {
 
     public void setPosition(int ms) {
         positionMs = Math.max(0, ms);
-        if (view != null) view.update(lines, positionMs);
+        if (view != null) {
+            // update() recomputes the active line; without invalidate() the surface would keep
+            // painting the old line until the window was recreated, which is exactly the "stuck
+            // lyric that only refreshes when the overlay is toggled off and on" symptom.
+            view.update(lines, positionMs);
+            view.invalidate();
+        }
     }
 
     private void openPlayer() {
@@ -347,231 +393,138 @@ public class LyricsOverlay {
         }
     }
 
-    private class OverlayView extends View {
-        private final TextPaint textPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-        private final TextPaint strokePaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-        private final TextPaint nextPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-        private final TextPaint nextStrokePaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint lockPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint badgePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final float density;
-        private final int touchSlop;
+    // -----------------------------------------------------------------------------------
+    // Appearance knobs, read from the Appearance store the 个性化 screen writes
+    // -----------------------------------------------------------------------------------
 
+    private float overlayActiveSp() {
+        return Appearance.activeSp(service);
+    }
+
+    private float overlayNextSp() {
+        return Appearance.nextSp(service);
+    }
+
+    /** Re-reads appearance settings; called when the settings page changed them. */
+    public void refreshAppearance() {
+        if (view == null) return;
+        view.applyAppearance();
+        view.invalidate();
+    }
+
+    /**
+     * Host for the overlay window: the lyric surface plus, when tapped, its control panel.
+     *
+     * <p>A FrameLayout rather than a bare custom View, because the panel is a real view group
+     * (swatches and seek bars) that has to sit under the lyric text inside the same window.</p>
+     */
+    private class OverlayView extends FrameLayout {
+        private final OverlayLyricsView surface;
+        private final LinearLayout panelHost;
         private List<LrcLine> localLines = Collections.emptyList();
         private int localIndex = -1;
-        private float downX;
-        private float downY;
-        /** Absolute press point; every drag delta is measured against it. */
-        private float rawDownX;
-        private float rawDownY;
-        private int startX;
-        private int startY;
-        private boolean dragged;
-        private boolean tracking;
+        private int dragStartX;
+        private int dragStartY;
 
         OverlayView(Context context) {
             super(context);
-            density = context.getResources().getDisplayMetrics().density;
-            touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
+            setBackgroundColor(Color.TRANSPARENT);
             setClickable(true);
             setFocusable(false);
+            surface = new OverlayLyricsView(context);
+            addView(surface, new LayoutParams(LayoutParams.MATCH_PARENT, dp(HEIGHT_DP)));
 
-            // Fully transparent: the desktop wallpaper shows straight through. No card, no
-            // scrim, no rounded rectangle - readability comes from the text stroke below.
-            setBackgroundColor(Color.TRANSPARENT);
-            setPadding(dp(16), 0, dp(16), 0);
+            panel = new OverlayPanel(context, this::onPanelChanged);
+            panelHost = new LinearLayout(context);
+            panelHost.setOrientation(LinearLayout.VERTICAL);
+            FrameLayout.LayoutParams hostLp = new FrameLayout.LayoutParams(
+                    LayoutParams.MATCH_PARENT, dp(PANEL_HEIGHT_DP));
+            hostLp.gravity = Gravity.BOTTOM;
+            panelHost.setLayoutParams(hostLp);
+            panelHost.setPadding(dp(4), dp(2), dp(4), dp(2));
+            panelHost.addView(panel.view());
+            panelHost.setVisibility(View.GONE);
+            addView(panelHost);
 
-            // Same face as the in-app lyrics when the user picked 霞鹜文楷. This view's context is
-            // the playback service, so the preference is read straight from there; a missing asset
-            // degrades to the system font instead of breaking the overlay.
-            Typeface base = FontManager.lyricTypeface(getContext());
-            if (base == null) base = Typeface.SANS_SERIF;
-            Typeface bold = Typeface.create(base, Typeface.BOLD);
-            Typeface normal = Typeface.create(base, Typeface.NORMAL);
-            // Main lyric: white text with a dark outline, readable on any wallpaper.
-            textPaint.setTypeface(bold);
-            textPaint.setTextAlign(Paint.Align.CENTER);
-            textPaint.setColor(0xFFFFFFFF);
-            textPaint.setTextSize(sp(17));
-            textPaint.setShadowLayer(dp(4), 0, dp(1), 0xCC000000);
+            applyAppearance();
+            surface.setDragListener(new OverlayLyricsView.DragListener() {
+                @Override
+                public void onDrag(float dx, float dy) {
+                    int[] area = usableArea();
+                    int maxX = Math.max(0, screenWidth - params.width);
+                    int maxY = Math.max(0, area[1] - params.height);
+                    updateWindowPosition(
+                            clamp(dragStartX + Math.round(dx), 0, maxX),
+                            clamp(dragStartY + Math.round(dy), 0, maxY));
+                }
 
-            strokePaint.setStyle(Paint.Style.STROKE);
-            strokePaint.setStrokeWidth(dp(3.6f));
-            strokePaint.setStrokeJoin(Paint.Join.ROUND);
-            strokePaint.setTextAlign(Paint.Align.CENTER);
-            strokePaint.setTypeface(bold);
-            strokePaint.setTextSize(sp(17));
-            strokePaint.setColor(0xB3000000);
+                @Override
+                public void onDragEnd() {
+                    if (params != null) {
+                        dragStartX = params.x;
+                        dragStartY = params.y;
+                    }
+                }
 
-            // Next line: dimmer, but the same outline treatment.
-            nextPaint.setTypeface(normal);
-            nextPaint.setTextAlign(Paint.Align.CENTER);
-            nextPaint.setColor(0xDDE8E8EA);
-            nextPaint.setTextSize(sp(12));
-            nextPaint.setShadowLayer(dp(3), 0, dp(1), 0xCC000000);
+                @Override
+                public void onTap() {
+                    // Tapping the unlocked lyric opens its own control panel instead of jumping to
+                    // the player: the point of touching the overlay is to adjust the overlay.
+                    togglePanel();
+                }
+            });
+            if (params != null) {
+                dragStartX = params.x;
+                dragStartY = params.y;
+            }
+        }
 
-            nextStrokePaint.setStyle(Paint.Style.STROKE);
-            nextStrokePaint.setStrokeWidth(dp(2.6f));
-            nextStrokePaint.setStrokeJoin(Paint.Join.ROUND);
-            nextStrokePaint.setTextAlign(Paint.Align.CENTER);
-            nextStrokePaint.setTypeface(normal);
-            nextStrokePaint.setTextSize(sp(12));
-            nextStrokePaint.setColor(0xA6000000);
-
-            lockPaint.setStyle(Paint.Style.STROKE);
-            lockPaint.setStrokeWidth(dp(1.6f));
-            lockPaint.setStrokeCap(Paint.Cap.ROUND);
-            lockPaint.setColor(0xFF6B6B70);
-
-            badgePaint.setColor(0xFFFF6B35);
+        void applyAppearance() {
+            surface.setLocked(isLocked());
+            surface.setKaraoke(Appearance.karaoke(service));
+            surface.setShowNext(Appearance.overlayNextLine(service));
+            surface.setShowRail(Appearance.overlayRail(service));
+            surface.setFadeControls(Appearance.overlayFade(service));
+            surface.setFontSizes(overlayActiveSp(), overlayNextSp());
         }
 
         void update(List<LrcLine> newLines, int ms) {
-            localLines = newLines;
-            localIndex = LrcParser.indexAt(newLines, ms);
-            invalidate();
-        }
-
-        @Override
-        protected void onDraw(Canvas canvas) {
-            super.onDraw(canvas);
-            int width = getWidth();
-            int height = getHeight();
-            if (width <= 0 || height <= 0) return;
-            float maxWidth = width - dp(46);
-
-            String current;
-            String next = null;
-            if (localLines.isEmpty()) {
-                current = "桌面歌词 · 等待播放";
-            } else if (localIndex < 0) {
-                current = localLines.get(0).text;
-                if (localLines.size() > 1) next = localLines.get(1).text;
-            } else {
-                current = localLines.get(localIndex).text;
-                if (localIndex + 1 < localLines.size()) next = localLines.get(localIndex + 1).text;
-            }
-            if (current == null || current.trim().isEmpty()) current = "♪";
-
-            CharSequence currentText = TextUtils.ellipsize(current, textPaint, maxWidth,
-                    TextUtils.TruncateAt.END);
-            float centerX = width / 2f;
-            float currentY = next == null ? height / 2f : height * 0.39f;
-            Paint.FontMetrics fm = textPaint.getFontMetrics();
-            float baseline = currentY - (fm.ascent + fm.descent) / 2f;
-
-            canvas.drawText(currentText.toString(), centerX, baseline, strokePaint);
-            canvas.drawText(currentText.toString(), centerX, baseline, textPaint);
-
-            if (next != null && !next.trim().isEmpty()) {
-                CharSequence nextText = TextUtils.ellipsize(next, nextPaint, maxWidth - dp(12),
-                        TextUtils.TruncateAt.END);
-                Paint.FontMetrics nfm = nextPaint.getFontMetrics();
-                float nextBaseline = height * 0.76f - (nfm.ascent + nfm.descent) / 2f;
-                canvas.drawText(nextText.toString(), centerX, nextBaseline, nextStrokePaint);
-                canvas.drawText(nextText.toString(), centerX, nextBaseline, nextPaint);
-            }
-
-            canvas.drawRoundRect(new RectF(dp(10), height / 2f - dp(10), dp(13),
-                    height / 2f + dp(10)), dp(2), dp(2), badgePaint);
-
-            drawLock(canvas, width, height);
-        }
-
-        /** Small padlock in the bottom-right corner: locked = filled accent bar. */
-        private void drawLock(Canvas canvas, int width, int height) {
-            float cx = width - dp(LOCK_SIZE_DP) / 2f - dp(6);
-            float cy = height - dp(LOCK_SIZE_DP) / 2f - dp(6);
-            float radius = dp(12);
-            if (isLocked()) {
-                canvas.drawCircle(cx, cy, radius, badgePaint);
-                lockPaint.setColor(Color.WHITE);
-            } else {
-                lockPaint.setColor(0xFF9A9A9F);
-            }
-            float bodyW = dp(9);
-            float bodyH = dp(7);
-            RectF body = new RectF(cx - bodyW / 2f, cy - bodyH / 2f + dp(2), cx + bodyW / 2f,
-                    cy + bodyH / 2f + dp(2));
-            canvas.drawRoundRect(body, dp(1.5f), dp(1.5f), lockPaint);
-            RectF shackle = new RectF(cx - dp(3), cy - dp(4), cx + dp(3), cy + dp(2));
-            canvas.drawArc(shackle, 180f, 180f, false, lockPaint);
-        }
-
-        @Override
-        public boolean onTouchEvent(MotionEvent event) {
-            if (params == null || isLocked()) return false;
-            switch (event.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
-                    downX = event.getX();
-                    downY = event.getY();
-                    rawDownX = event.getRawX();
-                    rawDownY = event.getRawY();
-                    startX = params.x;
-                    startY = params.y;
-                    dragged = false;
-                    tracking = true;
-                    try {
-                        getParent().requestDisallowInterceptTouchEvent(true);
-                    } catch (Exception ignored) {
-                    }
-                    return true;
-                case MotionEvent.ACTION_MOVE: {
-                    if (!tracking) return false;
-                    // Follow the finger exactly: move the window by the same delta the pointer
-                    // travelled since ACTION_DOWN, measured in absolute screen pixels. Local
-                    // deltas from getX() are identical in size but drift by a fraction of a pixel
-                    // per event once the window itself has moved, and the old code mixed the two
-                    // bases - that mix is what made the card "grab here, land there".
-                    float dx = event.getRawX() - rawDownX;
-                    float dy = event.getRawY() - rawDownY;
-                    if (!dragged && (Math.abs(dx) > touchSlop || Math.abs(dy) > touchSlop)) {
-                        dragged = true;
-                    }
-                    if (dragged) {
-                        // Clamp against the real usable area, recomputed live: when a lock screen
-                        // appears the overlay can be re-added to a differently-inset layer, so a
-                        // bound captured once in show() would be wrong afterwards.
-                        int[] area = usableArea();
-                        int maxX = Math.max(0, screenWidth - params.width);
-                        int maxY = Math.max(0, area[1] - params.height);
-                        updateWindowPosition(
-                                clamp(startX + Math.round(dx), 0, maxX),
-                                clamp(startY + Math.round(dy), 0, maxY));
-                    }
-                    return true;
+            localLines = newLines == null ? Collections.<LrcLine>emptyList() : newLines;
+            localIndex = LrcParser.indexAt(localLines, ms);
+            String current = "";
+            String next = "";
+            if (!localLines.isEmpty()) {
+                int index = localIndex < 0 ? 0 : localIndex;
+                LrcLine line = localLines.get(index);
+                current = line.text == null ? "" : line.text;
+                if (index + 1 < localLines.size()) {
+                    LrcLine following = localLines.get(index + 1);
+                    next = following.text == null ? "" : following.text;
                 }
-                case MotionEvent.ACTION_UP:
-                    if (tracking && !dragged && !playerForeground()) {
-                        performClick();
-                        openPlayer();
-                    }
-                    tracking = false;
-                    return true;
-                case MotionEvent.ACTION_CANCEL:
-                case MotionEvent.ACTION_OUTSIDE:
-                    // The system stole the gesture (or it wandered off the card). Forget the
-                    // press so the next touch starts cleanly instead of looking unresponsive.
-                    tracking = false;
-                    dragged = false;
-                    return true;
-                default:
-                    return super.onTouchEvent(event);
             }
+            surface.setLyrics(current, next);
+            surface.setLineProgress(lineProgressFor(localLines, localIndex, ms));
         }
 
-        @Override
-        public boolean performClick() {
-            super.performClick();
-            return true;
+        /** The panel changed a setting: repaint with the new colour / metrics immediately. */
+        void onPanelChanged() {
+            applyAppearance();
+            surface.invalidate();
+            panel.setLocked(isLocked());
         }
 
-        private int dp(float value) {
-            return Math.round(value * density);
+        void setPanelVisible(boolean visible) {
+            panelHost.setVisibility(visible ? View.VISIBLE : View.GONE);
         }
+    }
 
-        private float sp(float value) {
-            return value * getResources().getDisplayMetrics().scaledDensity;
-        }
+    /** Position inside the current line, 0..1, used for the karaoke wipe. */
+    private static float lineProgressFor(List<LrcLine> lines, int index, int ms) {
+        if (lines == null || index < 0 || index >= lines.size()) return 0f;
+        long start = lines.get(index).timeMs;
+        long end = index + 1 < lines.size() ? lines.get(index + 1).timeMs : start + 4000L;
+        long span = end - start;
+        if (span <= 0) return 1f;
+        return Math.max(0f, Math.min(1f, (ms - start) / (float) span));
     }
 }

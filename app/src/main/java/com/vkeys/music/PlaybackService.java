@@ -3549,11 +3549,27 @@ public class PlaybackService extends Service {
                 R.drawable.ic_next_white, "下一首", servicePendingIntent(ACTION_NEXT, 14));
         builder.addAction(prev).addAction(toggle).addAction(next);
 
+        // The lock switch lives in the shade as well as on the overlay itself: a locked lyric is
+        // not touchable by definition, so the notification is the only way to unlock it without
+        // going back into the app.
+        if (overlay != null && overlay.isShowing()) {
+            boolean locked = overlay.isLocked();
+            NotificationCompat.Action lock = new NotificationCompat.Action(
+                    R.drawable.ic_lock_white, locked ? "解锁歌词" : "锁定歌词",
+                    servicePendingIntent(ACTION_TOGGLE_OVERLAY_LOCK, 15));
+            builder.addAction(lock);
+        }
+        boolean hasLockAction = overlay != null && overlay.isShowing();
+
         // MediaStyle + the session token is the part EMUI recognises as a media card: it then
         // renders the cover, the transport row, and mirrors it onto the lock screen.
         androidx.media.app.NotificationCompat.MediaStyle style =
                 new androidx.media.app.NotificationCompat.MediaStyle()
                 .setShowActionsInCompactView(0, 1, 2);
+        if (hasLockAction) {
+            // Keep the collapsed row to the three transport buttons; the lock shows when expanded.
+            style.setShowActionsInCompactView(0, 1, 2);
+        }
         if (mediaSession != null) style.setMediaSession(mediaSession.getSessionToken());
         builder.setStyle(style);
 

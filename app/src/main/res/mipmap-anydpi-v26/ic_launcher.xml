@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-    <background android:drawable="@mipmap/ic_launcher_background" />
-    <foreground android:drawable="@mipmap/ic_launcher_foreground" />
-    <!-- Same badge redrawn as the themed monochrome layer so the icon still has an identity
-         when the launcher tints it by wallpaper. -->
-    <monochrome android:drawable="@mipmap/ic_launcher_foreground" />
+    <background android:drawable="@drawable/ic_launcher_bg_new" />
+    <foreground android:drawable="@drawable/ic_launcher_fg_new" />
+    <monochrome android:drawable="@drawable/ic_launcher_fg_new" />
 </adaptive-icon>
