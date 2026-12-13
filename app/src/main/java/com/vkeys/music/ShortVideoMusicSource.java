@@ -35,6 +35,13 @@ public class ShortVideoMusicSource extends MusicSource {
     private static final String PENDING_FALLBACK = "mv:fallback";
 
     private final android.content.Context context;
+    /** MV id actually served most recently, so a wrong-version report can ban that exact upload. */
+    private volatile String servedMvId = "";
+
+    /** The MV whose stream this source most recently handed to the player. */
+    String lastServedMvId() {
+        return servedMvId;
+    }
 
     public ShortVideoMusicSource() {
         this(null);
@@ -107,7 +114,7 @@ public class ShortVideoMusicSource extends MusicSource {
         for (Hit hit : hits) {
             if (urls.size() >= MAX_CANDIDATES) break;
             try {
-                String stream = streamUrl(hit.id, expectedMs);
+                String stream = streamUrl(hit.id, expectedMs, song);
                 if (stream.isEmpty()) continue;
                 Log.i(TAG, "candidate mv=" + hit.id + " dur=" + hit.durationMs + " '" + hit.name + "'");
                 urls.add(stream);
@@ -177,7 +184,7 @@ public class ShortVideoMusicSource extends MusicSource {
             try {
                 // expectedMs is deliberately not passed on: the detail re-check would reject
                 // exactly the out-of-tolerance clips this pass exists to offer.
-                String stream = streamUrl(hit.id, 0);
+                String stream = streamUrl(hit.id, 0, song);
                 if (stream.isEmpty()) continue;
                 Log.i(TAG, "fallback mv=" + hit.id + " dur=" + hit.durationMs
                         + " delta=" + Math.abs(hit.durationMs - expectedMs) + " '" + hit.name + "'");
@@ -189,14 +196,23 @@ public class ShortVideoMusicSource extends MusicSource {
         return urls;
     }
 
-    private String streamUrl(String mvId, int expectedMs) throws Exception {
+    private String streamUrl(String mvId, int expectedMs, Song song) throws Exception {
+        // A previously rejected MV must not be served again. Without this, "报错换源" on an MV
+        // recorded the QQ song id instead of the NetEase MV id, so the same video kept coming back.
+        java.util.Set<String> blocked = context == null ? java.util.Collections.emptySet()
+                : SourceBlacklist.blockedTrackIds(context, id, song);
+        if (blocked.contains(mvId)) {
+            Log.i(TAG, "skip blocked mv=" + mvId);
+            return "";
+        }
         String url = DETAIL + "?id=" + mvId + "&type=mp4&r=" + System.currentTimeMillis();
         JSONObject root = new JSONObject(Http.getJson(url, REFERER, "", 1600, 2400));
         JSONObject data = root.optJSONObject("data");
         if (data == null) return "";
         // Re-check against the authoritative duration in the detail payload.
         int durationMs = data.optInt("duration", 0);
-        if (durationMs > 0 && Math.abs(durationMs - expectedMs) > durationToleranceMs()) {
+        if (durationMs > 0 && expectedMs > 0
+                && Math.abs(durationMs - expectedMs) > durationToleranceMs()) {
             Log.i(TAG, "skip mv " + mvId + " detail dur=" + durationMs + " (changed)");
             return "";
         }
@@ -207,6 +223,7 @@ public class ShortVideoMusicSource extends MusicSource {
         if (chosen.isEmpty()) chosen = Song.str(brs, "480");
         if (chosen.isEmpty()) chosen = Song.str(brs, "720");
         if (chosen.isEmpty()) chosen = Song.str(brs, "1080");
+        if (!chosen.isEmpty()) servedMvId = mvId;
         return chosen;
     }
 

@@ -87,8 +87,12 @@ android {
         //   2.8.4 adds 酷我·车机免VIP as an extra source: the low-privilege headunit channel
         //         (source=kwplayer... + user=0) that serves real audio for VIP tracks, verified
         //         30/30 real non-placeholder tracks. It races alongside the DES gateway.
-        versionCode 42
-        versionName "2.8.4"
+        //   2.8.5 rebuilds the player's 更多 menu as an in-app bottom sheet; makes 重新搜索
+        //         rotate through up to three distinct sources instead of re-picking the same
+        //         fastest one; fixes 报错换源 on MV (the rejected NetEase MV id was never recorded,
+        //         so the same video kept coming back).
+        versionCode 43
+        versionName "2.8.5"
         resConfigs "zh", "en"
     }
 

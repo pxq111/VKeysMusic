@@ -25,6 +25,8 @@ import android.view.animation.DecelerateInterpolator;
 import android.view.animation.OvershootInterpolator;
 import android.widget.BaseAdapter;
 import android.widget.ImageButton;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ProgressBar;
 import android.widget.SeekBar;
@@ -412,15 +414,107 @@ public class PlayerActivity extends Activity {
     // Menus
     // ---------------------------------------------------------------------------------
 
+    /**
+     * Bottom sheet for the "更多" button, built in code so it inherits the app's dark rounded
+     * look instead of the platform's translucent list dialog (which clashed with the player).
+     */
     private void showMoreMenu() {
-        String[] items = new String[]{"报错换源", "重新搜索"};
-        new android.app.AlertDialog.Builder(this)
-                .setTitle("更多")
-                .setItems(items, (dialog, which) -> {
-                    if (which == 0) confirmReportSource();
-                    else PlaybackLauncher.sendAction(this, PlaybackService.ACTION_RESWITCH);
-                })
-                .show();
+        final Dialog sheet = new Dialog(this, android.R.style.Theme_Translucent_NoTitleBar);
+        sheet.setContentView(buildMoreSheet(sheet));
+        Window window = sheet.getWindow();
+        if (window != null) {
+            window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            window.setGravity(Gravity.BOTTOM);
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            WindowManager.LayoutParams lp = window.getAttributes();
+            lp.dimAmount = 0.5f;
+            lp.flags |= WindowManager.LayoutParams.FLAG_DIM_BEHIND;
+            window.setAttributes(lp);
+        }
+        sheet.show();
+    }
+
+    /** Builds the sheet view: a grabber, a title and two tappable rows. */
+    private View buildMoreSheet(final Dialog sheet) {
+        int pad = dp(20);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundResource(R.drawable.bg_dialog);
+        root.setPadding(pad, dp(12), pad, dp(20));
+        root.setClickable(true);
+
+        View grabber = new View(this);
+        grabber.setBackgroundResource(R.drawable.bg_pager_dot_active);
+        LinearLayout.LayoutParams gLp = new LinearLayout.LayoutParams(dp(36), dp(4));
+        gLp.gravity = Gravity.CENTER_HORIZONTAL;
+        gLp.bottomMargin = dp(16);
+        grabber.setLayoutParams(gLp);
+        root.addView(grabber);
+
+        TextView title = new TextView(this);
+        title.setText("更多");
+        title.setTextColor(getColor(R.color.text_primary));
+        title.setTextSize(16);
+        title.setPadding(0, 0, 0, dp(8));
+        root.addView(title);
+
+        root.addView(moreRow(R.drawable.md_warning, "报错换源",
+                "当前音源版本不对？拉黑它并全网重搜", v -> {
+                    sheet.dismiss();
+                    confirmReportSource();
+                }));
+        root.addView(moreRow(R.drawable.md_search, "换一个音源",
+                "跳过当前音源，换成一个不同的版本", v -> {
+                    sheet.dismiss();
+                    PlaybackLauncher.sendAction(this, PlaybackService.ACTION_RESWITCH);
+                    toast("正在换一个音源…");
+                }));
+        return root;
+    }
+
+    /** One icon + text row of the bottom sheet. */
+    private View moreRow(int iconRes, String label, String subtitle,
+                         View.OnClickListener click) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        int vPad = dp(14);
+        row.setPadding(dp(4), vPad, dp(4), vPad);
+        row.setBackgroundResource(R.drawable.bg_card_ripple);
+        row.setOnClickListener(click);
+        LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rLp.topMargin = dp(4);
+        row.setLayoutParams(rLp);
+
+        android.widget.ImageView icon = new android.widget.ImageView(this);
+        icon.setImageResource(iconRes);
+        icon.setColorFilter(ThemeColors.accent(this));
+        int iconSize = dp(22);
+        icon.setLayoutParams(new LinearLayout.LayoutParams(iconSize, iconSize));
+        row.addView(icon);
+
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.setLayoutParams(new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        texts.setPadding(dp(14), 0, 0, 0);
+
+        TextView name = new TextView(this);
+        name.setText(label);
+        name.setTextColor(getColor(R.color.text_primary));
+        name.setTextSize(15);
+        texts.addView(name);
+
+        TextView desc = new TextView(this);
+        desc.setText(subtitle);
+        desc.setTextColor(getColor(R.color.text_muted));
+        desc.setTextSize(11);
+        desc.setPadding(0, dp(3), 0, 0);
+        texts.addView(desc);
+        row.addView(texts);
+        return row;
     }
 
     private void updateDots(int page) {

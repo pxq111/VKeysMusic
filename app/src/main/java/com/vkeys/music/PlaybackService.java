@@ -348,6 +348,20 @@ public class PlaybackService extends Service {
     /** First source that came back empty; used for the status line when the pool is exhausted. */
     private int raceStuck = -1;
     private long raceStartedAt = 0L;
+
+    // ── "换一个音源" rotation ────────────────────────────────────────────────────────
+    /**
+     * Sources the user has rotated past for the current song, most recent last.
+     *
+     * <p>Reswitch used to re-run the very same race, so the fastest source won again and "重新搜索"
+     * appeared to do nothing. We now skip the sources already tried for this song (up to three),
+     * which makes every tap land on a genuinely different one. Reset whenever the song changes.</p>
+     */
+    private final java.util.List<String> rotatedSourceIds = new java.util.ArrayList<>();
+    /** Song key the rotation state belongs to; any other song starts a fresh rotation. */
+    private String rotationSongKey = "";
+    /** Max number of distinct sources the rotation offers before wrapping around. */
+    private static final int ROTATION_LIMIT = 3;
     /**
      * Source ids whose trial rung has already been asked in the current song. One trial per
      * source per attempt keeps the ladder from looping when the trial also comes back empty.
@@ -670,6 +684,11 @@ public class PlaybackService extends Service {
         });
     }
 
+    /** True when the rotation state belongs to this song (guards the fast-path re-entry). */
+    private boolean keyMatchesRotation(Song song) {
+        return song != null && rotationSongKey.equals(RouteCache.keyOf(song));
+    }
+
     private void beginSong(Song song) {
         if (song == null) {
             fail("版权受限，无法播放完整版");
@@ -750,6 +769,15 @@ public class PlaybackService extends Service {
         durationMs = song.durationSec * 1000;
         sourceStatus = "准备音源…";
         activeSources = sourceRepository.playbackSources(song);
+        // "换一个音源": drop the sources already tried in this rotation so a fresh, different one
+        // wins. Keep at least one source even if the rotation list somehow covers the whole pool.
+        if (!rotatedSourceIds.isEmpty() && keyMatchesRotation(song)) {
+            List<MusicSource> rotated = new ArrayList<>();
+            for (MusicSource source : activeSources) {
+                if (!rotatedSourceIds.contains(source.id)) rotated.add(source);
+            }
+            if (!rotated.isEmpty()) activeSources = rotated;
+        }
         // Sources the user has reported as "wrong version" for THIS song are skipped entirely.
         java.util.Set<String> blocked = SourceBlacklist.blockedSources(this, song);
         if (!blocked.isEmpty()) {
@@ -2689,9 +2717,27 @@ public class PlaybackService extends Service {
         reswitch(false);
     }
 
-    /** Restarts resolution for the current song with the blacklist applied. */
+    /**
+     * Restarts resolution for the current song, rotating to a different source.
+     *
+     * <p>"重新搜索" is not a re-run of the same race — that would only elect the same fastest
+     * source again and look broken. We remember the source that just played and skip it, so each
+     * tap walks the rest of the pool and the user actually hears another version. After three
+     * distinct sources we wrap back to the start.</p>
+     */
     private void reswitch(boolean clearMismatchForSong) {
         if (currentSong == null) return;
+        String key = RouteCache.keyOf(currentSong);
+        if (!key.equals(rotationSongKey)) {
+            rotatedSourceIds.clear();
+            rotationSongKey = key;
+        }
+        // Remember the source that was playing so this round skips it.
+        if (activeSource != null && !rotatedSourceIds.contains(activeSource.id)) {
+            rotatedSourceIds.add(activeSource.id);
+        }
+        if (rotatedSourceIds.size() >= ROTATION_LIMIT) rotatedSourceIds.clear();
+
         if (clearMismatchForSong) {
             // An explicit "search again" means "the song, as I asked for it": drop the recalled
             // replacement so every source is retried honestly from scratch.
@@ -2700,10 +2746,12 @@ public class PlaybackService extends Service {
             rejectedProbes.clear();
             probed.clear();
         }
-        // "搜索其他音源" is also the user overriding the negative cache: they are asserting the
-        // cached "no source" verdict is stale, so drop it before walking the pool again.
+        // The user is overriding every cached verdict for this song: the cached URL would replay
+        // the very source we are trying to rotate away from, and the preloaded/warm slots too.
         NegativeCache.invalidate(this, currentSong);
-        Log.i(TAG, "re-resolving " + currentSong.title + " with blacklist applied");
+        RouteCache.remove(this, currentSong);
+        PreloadCache.get().invalidate(currentSong);
+        Log.i(TAG, "re-resolving '" + currentSong.title + "', rotating past " + rotatedSourceIds);
         beginSong(currentSong);
     }
 

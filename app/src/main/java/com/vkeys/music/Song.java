@@ -342,6 +342,12 @@ public class Song {
             String served = ((BilibiliMusicSource) source).lastServedBvid();
             if (served != null && !served.isEmpty()) return served;
         }
+        if (source instanceof ShortVideoMusicSource) {
+            // The MV actually served is a NetEase MV id, unrelated to the song's catalogue mid.
+            // Recording the song mid here made "报错换源" ban nothing and replay the same MV.
+            String served = ((ShortVideoMusicSource) source).lastServedMvId();
+            if (served != null && !served.isEmpty()) return served;
+        }
         if (song == null) return "";
         return !song.mid.isEmpty() ? song.mid : (song.id == null ? "" : song.id);
     }
