@@ -4,8 +4,7 @@
 > 1. 播放页右上角「更多」弹出的底部面板原来只能用系统返回键关：窗口只包住面板自身高度，
 >    点上方变暗空白处事件落到下层 Activity、根本到不了 Dialog。
 > 2. 改为全屏透明 `FrameLayout` 遮罩（`showMoreMenu`）：点空白处 → `sheet.dismiss()`；
->    标题右侧新增 × 关闭按钮（`ic_close_white` + `bg_icon_button`）；顶部把手支持下拉关闭
->    （超过 56dp 关闭，否则回弹到 0）。
+>    顶部把手支持下拉关闭（超过 56dp 关闭，否则回弹到 0）。不加 × 按钮。
 > 3. `clean :app:assembleDebug` 成功；versionCode=46 / 2.8.8，已安装到手机并核对版本。
 
 > **2026-12-19 更新：B站字幕与 QQ 歌词交叉校验（2.8.7 / versionCode 45）**

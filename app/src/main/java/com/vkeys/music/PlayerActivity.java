@@ -452,7 +452,7 @@ public class PlayerActivity extends Activity {
         sheet.show();
     }
 
-    /** Builds the sheet view: a drag handle, a title with a close button, and the rows. */
+    /** Builds the sheet view: a drag handle, a title and the rows. */
     private View buildMoreSheet(final Dialog sheet) {
         int pad = dp(20);
         LinearLayout root = new LinearLayout(this);
@@ -499,31 +499,12 @@ public class PlayerActivity extends Activity {
         });
         root.addView(handle);
 
-        LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(0, 0, 0, dp(8));
-
         TextView title = new TextView(this);
         title.setText("更多");
         title.setTextColor(getColor(R.color.text_primary));
         title.setTextSize(16);
-        title.setLayoutParams(new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        header.addView(title);
-
-        ImageView close = new ImageView(this);
-        close.setImageResource(R.drawable.ic_close_white);
-        close.setColorFilter(getColor(R.color.text_secondary));
-        close.setContentDescription("关闭");
-        close.setBackgroundResource(R.drawable.bg_icon_button);
-        int closeSize = dp(30);
-        close.setPadding(dp(6), dp(6), dp(6), dp(6));
-        close.setLayoutParams(new LinearLayout.LayoutParams(closeSize, closeSize));
-        close.setOnClickListener(v -> sheet.dismiss());
-        header.addView(close);
-
-        root.addView(header);
+        title.setPadding(0, 0, 0, dp(8));
+        root.addView(title);
 
         root.addView(moreRow(R.drawable.ic_playlist, "加入歌单",
                 "把当前这首歌收进本机歌单", v -> {

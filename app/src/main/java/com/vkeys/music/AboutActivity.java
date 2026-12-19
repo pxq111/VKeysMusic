@@ -62,9 +62,8 @@ public class AboutActivity extends Activity {
 
     static {
         RELEASES.add(new Release("2.8.8  (PATCH · 播放页「更多」面板可退出)",
-                "「更多」弹出面板现在点空白处、点 × 或下滑把手都能关闭",
+                "「更多」弹出面板现在点空白处或下滑把手都能关闭",
                 "全屏透明遮罩接管空白区域，点变暗的空白处即可关闭面板",
-                "标题右侧新增明显的 × 关闭按钮",
                 "顶部把手支持下拉关闭，松手未过阈值会回弹"));
         RELEASES.add(new Release("2.8.7  (PATCH · B站字幕与 QQ 歌词交叉校验)",
                 "B站字幕先和 QQ 歌词比对：一致时用 B站时间轴 + QQ 文本，差异过大改用 QQ 歌词",
