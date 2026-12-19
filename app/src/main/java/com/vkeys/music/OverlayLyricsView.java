@@ -8,6 +8,7 @@ import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -42,6 +43,9 @@ final class OverlayLyricsView extends View {
 
     private final float density;
     private final int touchSlop;
+    /** 下载来的锁与拖动手柄图标（Material Symbols），取代原来手绘的 Canvas 图形。 */
+    private final Drawable lockIcon;
+    private final Drawable dragIcon;
 
     private String currentText = "";
     private String nextText = "";
@@ -78,6 +82,8 @@ final class OverlayLyricsView extends View {
         super(context);
         density = context.getResources().getDisplayMetrics().density;
         touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
+        lockIcon = context.getDrawable(R.drawable.ic_overlay_lock);
+        dragIcon = context.getDrawable(R.drawable.ic_overlay_drag);
         setClickable(true);
         setFocusable(false);
         setBackgroundColor(Color.TRANSPARENT);
@@ -292,7 +298,7 @@ final class OverlayLyricsView extends View {
         canvas.drawText(shown, cx, baseline, nextFill);
     }
 
-    /** Lock badge (bottom right) plus a small drag handle (bottom left). */
+    /** Lock badge (bottom right) plus a drag handle (bottom left), both from downloaded icons. */
     private void drawControls(Canvas canvas, int w, int h) {
         final float alpha = (fadeControls && pressed) ? 0.35f : 1f;
 
@@ -302,27 +308,24 @@ final class OverlayLyricsView extends View {
         badgePaint.setAlpha(Math.round(locked ? 255 : (0x33 * alpha)));
         canvas.drawCircle(lockCx, lockCy, dp(11), badgePaint);
 
-        lockPaint.setStrokeWidth(dp(1.7f));
-        lockPaint.setColor(locked ? Color.WHITE : 0xD9FFFFFF);
-        lockPaint.setAlpha(Math.round(lockPaint.getAlpha() * alpha));
-        RectF body = new RectF(lockCx - dp(4.5f), lockCy - dp(1.5f),
-                lockCx + dp(4.5f), lockCy + dp(5.5f));
-        canvas.drawRoundRect(body, dp(1.5f), dp(1.5f), lockPaint);
-        RectF shackle = new RectF(lockCx - dp(3f), lockCy - dp(6f),
-                lockCx + dp(3f), lockCy + dp(1f));
-        canvas.drawArc(shackle, 180f, 180f, false, lockPaint);
+        drawIcon(canvas, lockIcon, lockCx, lockCy, dp(7.5f),
+                Math.round((locked ? 255 : 0xD9) * alpha), Color.WHITE);
 
-        // Drag handle: three short lines, like a grip.
         float gx = dp(10);
         float gy = h - dp(15);
-        clipboard.setColor(0xD9FFFFFF);
-        clipboard.setAlpha(Math.round(clipboard.getAlpha() * alpha));
-        for (int i = -1; i <= 1; i++) {
-            float y = gy + i * dp(3.4f);
-            float half = i == 0 ? dp(5.5f) : dp(3.5f);
-            canvas.drawRoundRect(new RectF(gx - half, y - dp(0.9f),
-                    gx + half, y + dp(0.9f)), dp(1), dp(1), clipboard);
-        }
+        drawIcon(canvas, dragIcon, gx, gy, dp(8f),
+                Math.round(0xD9 * alpha), 0xFFFFFFFF);
+    }
+
+    /** Draws one download icon centred at (cx, cy) with a half-size of {@code half}. */
+    private void drawIcon(Canvas canvas, Drawable icon, float cx, float cy, float half,
+                          int alpha, int color) {
+        if (icon == null) return;
+        icon.setBounds(Math.round(cx - half), Math.round(cy - half),
+                Math.round(cx + half), Math.round(cy + half));
+        icon.setTint(color);
+        icon.setAlpha(Math.max(0, Math.min(255, alpha)));
+        icon.draw(canvas);
     }
 
     private float centerBaseline(Paint paint, float centerY) {

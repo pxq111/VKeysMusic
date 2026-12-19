@@ -446,6 +446,7 @@ public class PlaybackService extends Service {
         // One thread on purpose: VAD analysis is CPU-bound and only one song is aligned at a time.
         vadExecutor = Executors.newSingleThreadExecutor();
         overlay = new LyricsOverlay(this);
+        Foreground.addListener(foregroundWatcher);
         sourceRepository = new SourceRepository(this);
         playMode = PlayMode.load(this);
         restoreQueue();
@@ -473,7 +474,8 @@ public class PlaybackService extends Service {
 
         if (!restoredOverlay) {
             restoredOverlay = true;
-            if (overlay.isEnabledInPrefs()) overlay.show();
+            // 应用在前台时不弹悬浮歌词；切到后台后由 foregroundWatcher 自动显示。
+            if (overlay.isEnabledInPrefs() && !Foreground.isForeground()) overlay.show();
         }
 
         if (intent == null) {
@@ -630,6 +632,29 @@ public class PlaybackService extends Service {
         @Override
         public String resolve(Song song) {
             return song == null ? "" : song.id;
+        }
+    };
+
+    /** Pseudo-source for a stream played back from the on-device audio cache. */
+    private static final MusicSource CACHE_SOURCE = new MusicSource(
+            "audio-cache", "音频缓存", "本地缓存直出", false, false) {
+        @Override
+        public String resolve(Song song) {
+            return "";
+        }
+    };
+
+    /** The desktop lyric window is suppressed while any Activity is in front (Foreground). */
+    private final Runnable foregroundWatcher = new Runnable() {
+        @Override
+        public void run() {
+            if (overlay == null) return;
+            if (Foreground.isForeground()) {
+                if (overlay.isShowing()) overlay.hideTransient();
+            } else if (overlay.isEnabledInPrefs() && !overlay.isShowing()) {
+                overlay.show();
+            }
+            broadcastState(false);
         }
     };
 
@@ -822,6 +847,20 @@ public class PlaybackService extends Service {
                 + " mode=" + playMode.name() + " queue=" + queue.size() + "@" + queueIndex);
 
         scheduleOverallBudget(gen, 0);
+
+        // Fastest path: a previously played song's audio is already on disk. Skip the whole
+        // source pool / race / network and play the cached file directly (no reload stutter).
+        String cachedAudio = AudioCache.cachedPathFor(this, song);
+        if (cachedAudio != null) {
+            cachedPlayback = true;
+            activeSource = CACHE_SOURCE;
+            sourceStatus = "音频缓存 · 本地直出";
+            broadcastState(false);
+            Log.i(TAG, "audio-cache hit for '" + song.title + "' -> " + cachedAudio);
+            preparePlayer(cachedAudio, CACHE_SOURCE, gen, -1, false);
+            backgroundLyrics(song, gen);
+            return;
+        }
 
         // Fast path: a fresh cached URL skips the whole pool and starts instantly.
         RouteCache.Entry cached = RouteCache.lookup(this, song);
@@ -2451,7 +2490,15 @@ public class PlaybackService extends Service {
                     activeStreamUrl = url;
                     activeStreamSource = source;
                     // Publish the download bridge at the same instant the stream becomes real.
-                    nowPlaying = new NowPlaying(url, playbackHeaders(source), currentSong);
+                    // A cache-served local file has nothing to download, so its bridge stays off.
+                    nowPlaying = source == CACHE_SOURCE ? null
+                            : new NowPlaying(url, playbackHeaders(source), currentSong);
+                    // 播放成功即异步把音频落盘，下次同一首歌直接本地直出。
+                    // 只缓存完整正片：试听片段与降级替代流不进缓存。
+                    if (!lastResort && !clip && source != CACHE_SOURCE) {
+                        AudioCache.storeAsync(PlaybackService.this, currentSong, url,
+                                playbackHeaders(source));
+                    }
                     // Asked AFTER the fields above are set: sources that identify the upload from
                     // the stream URL (B站) can only answer once activeStreamUrl points at this
                     // stream, and calling it earlier made every subtitle lookup see an empty URL.
@@ -3302,7 +3349,9 @@ public class PlaybackService extends Service {
     }
 
     private void toggleOverlay() {
-        if (overlay.isShowing()) {
+        // The switch follows the user's preference, not whether the window happens to exist:
+        // the window is suppressed while this app is in the foreground.
+        if (overlay.isEnabledInPrefs()) {
             overlay.hide();
             broadcastState(false);
         } else {
@@ -3311,6 +3360,12 @@ public class PlaybackService extends Service {
     }
 
     private void showOverlay() {
+        overlay.rememberEnabled(true);
+        if (Foreground.isForeground()) {
+            // 应用内不显示悬浮歌词；离开应用时由 foregroundWatcher 自动显示。
+            broadcastState(false);
+            return;
+        }
         if (overlay.show()) {
             overlay.setLyrics(lyrics);
             overlay.setPosition(lastPositionMs);
@@ -3673,7 +3728,7 @@ public class PlaybackService extends Service {
         state.putExtra(EXTRA_RESUMED_FROM_MS, resumedFromMs);
         resumedFromMs = 0;
         state.putExtra(EXTRA_DURATION_MS, durationMs);
-        state.putExtra(EXTRA_OVERLAY_ON, overlay != null && overlay.isShowing());
+        state.putExtra(EXTRA_OVERLAY_ON, overlay != null && overlay.isEnabledInPrefs());
         state.putExtra(EXTRA_OVERLAY_LOCKED, overlay != null && overlay.isLocked());
         state.putExtra(EXTRA_ERROR, error);
         state.putExtra(EXTRA_SOURCE_STATUS, sourceStatus);
@@ -3807,6 +3862,7 @@ public class PlaybackService extends Service {
         cancelFallbackStagger();
         cancelRace();
         releasePlayer();
+        Foreground.removeListener(foregroundWatcher);
         if (overlay != null) overlay.hide();
         abandonAudioFocus();
         releaseMediaSession();

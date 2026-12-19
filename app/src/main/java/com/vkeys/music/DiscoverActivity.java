@@ -1,6 +1,7 @@
 package com.vkeys.music;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -9,6 +10,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ProgressBar;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.LinearLayoutManager;
@@ -43,6 +45,9 @@ public class DiscoverActivity extends Activity {
     private View emptyState;
     private TextView emptyHint;
     private LocalAdapter adapter;
+    /** 管理模式下点击歌曲行是删除而不是播放。 */
+    private boolean managing;
+    private TextView manageButton;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -67,6 +72,29 @@ public class DiscoverActivity extends Activity {
         progress = findViewById(R.id.discoverProgress);
         emptyState = findViewById(R.id.discoverEmpty);
         emptyHint = findViewById(R.id.discoverEmptyHint);
+        manageButton = findViewById(R.id.discoverManage);
+        if (manageButton != null) manageButton.setOnClickListener(v -> toggleManage());
+    }
+
+    /** 「管理」/「完成」：切换删除模式，管理模式下点歌行是删除。 */
+    private void toggleManage() {
+        managing = !managing;
+        if (manageButton != null) manageButton.setText(managing ? "完成" : "管理");
+        if (adapter != null) adapter.notifyDataSetChanged();
+    }
+
+    private void confirmDelete(final LocalLibrary.Entry entry) {
+        new AlertDialog.Builder(this)
+                .setTitle("删除本地歌曲")
+                .setMessage("确定删除「" + entry.song.title + "」？\n文件会从本机移除，不可撤销。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("删除", (d, w) -> {
+                    boolean ok = LocalLibrary.delete(this, entry);
+                    Toast.makeText(this, ok ? "已删除" : "删除失败（文件不存在或系统拒绝）",
+                            Toast.LENGTH_SHORT).show();
+                    load();
+                })
+                .show();
     }
 
     /** Re-scans the folder. Cheap enough to run on every resume, which keeps the list truthful. */
@@ -175,14 +203,21 @@ public class DiscoverActivity extends Activity {
             Song song = entry.song;
             holder.title.setText(song.title);
             holder.artist.setText(song.artist);
-            holder.tag.setText(LocalLibrary.sizeLabel(entry.sizeBytes));
             holder.tag.setVisibility(View.VISIBLE);
+            if (managing) {
+                holder.tag.setText("删除");
+                holder.tag.setTextColor(getColor(R.color.accent));
+                holder.itemView.setOnClickListener(v -> confirmDelete(entry));
+            } else {
+                holder.tag.setText(LocalLibrary.sizeLabel(entry.sizeBytes));
+                holder.tag.setTextColor(getColor(R.color.text_muted));
+                holder.itemView.setOnClickListener(v -> play(holder.getBindingAdapterPosition()));
+            }
             // The sidecar JPEG saved next to the audio is the song's real cover; only a file with
             // no cover falls back to the generated photo.
             holder.cover.setPlaceholderPhoto(Photos.bySeed(song.title, Photos.PLACEHOLDERS));
             holder.cover.setPlaceholder(song.title);
             ImageLoader.load(song.cover, holder.cover);
-            holder.itemView.setOnClickListener(v -> play(holder.getBindingAdapterPosition()));
         }
 
         @Override

@@ -302,6 +302,44 @@ public final class LocalLibrary {
         return text == null ? "" : text;
     }
 
+    /**
+     * 删除一首本地歌曲文件及其同名封面。
+     *
+     * @return true 当音频确实被删掉；失败（文件不存在 / 被系统拒绝）返回 false
+     */
+    public static boolean delete(Context context, Entry entry) {
+        if (context == null || entry == null) return false;
+        boolean ok = deleteUri(context, entry.uri);
+        if (ok && entry.song != null) {
+            String cover = entry.song.cover;
+            if (cover != null && !cover.isEmpty()) deleteUri(context, cover);
+        }
+        Log.i(TAG, "delete local " + entry.uri + " -> " + ok);
+        return ok;
+    }
+
+    private static boolean deleteUri(Context context, String uri) {
+        if (uri == null || uri.isEmpty()) return false;
+        try {
+            Uri u = Uri.parse(uri);
+            String scheme = u.getScheme();
+            if ("content".equals(scheme)) {
+                return context.getContentResolver().delete(u, null, null) > 0;
+            }
+            if ("file".equals(scheme)) {
+                File f = new File(u.getPath() == null ? "" : u.getPath());
+                return f.isFile() && f.delete();
+            }
+            if (uri.startsWith("/")) {
+                File f = new File(uri);
+                return f.isFile() && f.delete();
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "delete failed for " + uri + ": " + e.getMessage());
+        }
+        return false;
+    }
+
     static boolean isAudioName(String name) {
         if (name == null) return false;
         String lower = name.toLowerCase(java.util.Locale.ROOT);

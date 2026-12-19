@@ -278,6 +278,16 @@ public class LyricsOverlay {
     }
 
     public void hide() {
+        hideTransient();
+        rememberEnabled(false);
+    }
+
+    /**
+     * Removes the floating window but keeps the user's on/off preference untouched.
+     * Used when the app comes to the foreground: the overlay is suppressed while the user is
+     * inside the app and shown again when the app goes to the background.
+     */
+    public void hideTransient() {
         if (view != null && params != null) {
             try {
                 windowManager.removeView(view);
@@ -287,7 +297,6 @@ public class LyricsOverlay {
         }
         view = null;
         params = null;
-        rememberEnabled(false);
     }
 
     public void setLyrics(List<LrcLine> newLines) {

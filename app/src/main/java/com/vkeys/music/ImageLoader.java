@@ -302,6 +302,36 @@ public final class ImageLoader {
         pruneDisk(dir);
     }
 
+    /** Bytes currently occupied by the on-disk cover cache. */
+    static long diskBytes(android.content.Context context) {
+        java.io.File dir = context == null ? diskDir()
+                : new java.io.File(context.getCacheDir(), "covers");
+        if (dir == null) return 0;
+        java.io.File[] files = dir.listFiles();
+        if (files == null) return 0;
+        long total = 0;
+        for (java.io.File f : files) {
+            if (f.isFile()) total += f.length();
+        }
+        return total;
+    }
+
+    /** Deletes the on-disk cover cache and empties the in-memory one. */
+    static void clearDisk(android.content.Context context) {
+        java.io.File dir = context == null ? diskDir()
+                : new java.io.File(context.getCacheDir(), "covers");
+        if (dir != null) {
+            java.io.File[] files = dir.listFiles();
+            if (files != null) {
+                for (java.io.File f : files) {
+                    //noinspection ResultOfMethodCallIgnored
+                    f.delete();
+                }
+            }
+        }
+        CACHE.evictAll();
+    }
+
     /** Drops the least recently used files once the cache passes its budget. */
     private static void pruneDisk(java.io.File dir) {
         java.io.File[] files = dir.listFiles();

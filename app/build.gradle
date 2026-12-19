@@ -99,8 +99,10 @@ android {
         //   2.8.7 PATCH: B站字幕与 QQ 歌词交叉比对（去掉 QQ 开头词曲作者署名段后算字符错误率）：
         //         错误率低 → 用 B站时间帧 + QQ 文本；错误率过高 → 改用 QQ 歌词；字幕轨优先人工中文轨。
         //   2.8.8 PATCH: 播放页「更多」底部面板可退出 — 点遮罩空白处关闭、下拉把手可下滑关闭。
-        versionCode 46
-        versionName "2.8.8"
+        //   2.9.0 MINOR: 应用内不显示桌面歌词；桌面歌词图标换成下载的 Material Symbols 图标；
+        //         新增音频缓存（300MB 上限、LRU、30+ 首）；我的页新增缓存管理；本地音乐可管理删除。
+        versionCode 47
+        versionName "2.9.0"
         resConfigs "zh", "en"
     }
 

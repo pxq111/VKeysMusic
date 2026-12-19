@@ -1,5 +1,22 @@
 # VKeys Music 2.0 — 项目交接文档
 
+> **2026-12-19 更新：音频缓存 / 桌面歌词调整 / 本地音乐管理（2.9.0 / versionCode 47）**
+> 1. 应用内不显示桌面歌词：新增 `Foreground`（ActivityLifecycleCallbacks 计数前台）；
+>    `LyricsOverlay.hideTransient()` 只移除窗口不改开关偏好；PlaybackService 监听前后台，
+>    前台隐藏、后台按 `isEnabledInPrefs()` 自动恢复；`toggleOverlay` 改按偏好判断；
+>    `EXTRA_OVERLAY_ON` 也改报 `isEnabledInPrefs()`。
+> 2. 桌面歌词小图标：从 iconify 下载 Material Symbols `lock` / `drag_indicator` SVG，
+>    做成 `drawable/ic_overlay_lock.xml`、`ic_overlay_drag.xml`，`OverlayLyricsView` 用
+>    Drawable 绘制替代原手绘 Canvas 锁/三横线。
+> 3. 音频缓存 `AudioCache`：播放成功（非 lastResort、非试听 clip）后异步把流写入
+>    `cacheDir/audio-cache`，单文件上限 30MB；总上限 300MB，LRU 淘汰。
+>    `beginSong` 新增音频缓存直出快路径（`CACHE_SOURCE`，不走竞速/网络）；播放页下载桥在
+>    缓存路径下保持关闭。
+> 4. 我的 → 播放设置 新增「缓存管理」行：显示音频（首数/大小）与封面缓存占用，可分别清空。
+> 5. 本地音乐（DiscoverActivity）新增「管理 / 完成」：管理模式点歌曲弹出确认后删除文件
+>    （`LocalLibrary.delete`，用 MediaStore content URI 或 file 删除音频与同名封面）。
+> 6. `clean :app:assembleDebug` 成功；versionCode=47 / 2.9.0，已安装到手机并核对版本。
+
 > **2026-12-19 更新：播放页「更多」底部面板可退出（2.8.8 / versionCode 46）**
 > 1. 播放页右上角「更多」弹出的底部面板原来只能用系统返回键关：窗口只包住面板自身高度，
 >    点上方变暗空白处事件落到下层 Activity、根本到不了 Dialog。

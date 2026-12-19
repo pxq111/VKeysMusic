@@ -1,10 +1,12 @@
 package com.vkeys.music;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.os.Bundle;
 import android.view.View;
 import android.widget.TextView;
+import android.widget.Toast;
 
 /**
  * "Mine" page: account entry, playback settings (lyric font switch, sources) and About.
@@ -16,6 +18,7 @@ public class MineActivity extends Activity {
     private TextView fontValue;
     private TextView aiValue;
     private TextView aiHint;
+    private TextView cacheValue;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -27,12 +30,15 @@ public class MineActivity extends Activity {
         fontValue = findViewById(R.id.mineFontValue);
         aiValue = findViewById(R.id.mineAiValue);
         aiHint = findViewById(R.id.mineAiHint);
+        cacheValue = findViewById(R.id.mineCacheValue);
         TextView version = findViewById(R.id.mineVersion);
         if (version != null) version.setText(BuildConfig.VERSION_NAME);
         renderFontValue();
         renderAi();
+        renderCache();
 
         findViewById(R.id.mineFont).setOnClickListener(v -> chooseFont());
+        findViewById(R.id.mineCache).setOnClickListener(v -> showCacheDialog());
         findViewById(R.id.mineAbout).setOnClickListener(v ->
                 startActivity(new Intent(this, AboutActivity.class)));
         findViewById(R.id.mineSupport).setOnClickListener(v ->
@@ -78,5 +84,42 @@ public class MineActivity extends Activity {
         renderFontValue();
         // Same for the AI provider: it may have just been configured in settings.
         renderAi();
+        renderCache();
+    }
+
+    /** Updates the 缓存管理 row with the current audio-cache usage. */
+    private void renderCache() {
+        if (cacheValue == null) return;
+        int count = AudioCache.count(this);
+        long bytes = AudioCache.totalBytes(this);
+        cacheValue.setText(count == 0 ? "无缓存"
+                : count + " 首 · " + LocalLibrary.sizeLabel(bytes));
+    }
+
+    /** 缓存管理：显示音频/封面缓存占用，可分别清空。 */
+    private void showCacheDialog() {
+        final int count = AudioCache.count(this);
+        final long audio = AudioCache.totalBytes(this);
+        final long covers = ImageLoader.diskBytes(this);
+        String message = "音频缓存：" + (count == 0 ? "无"
+                : count + " 首 · " + LocalLibrary.sizeLabel(audio))
+                + "\n封面缓存：" + (covers <= 0 ? "无" : LocalLibrary.sizeLabel(covers))
+                + "\n\n音频缓存上限 " + LocalLibrary.sizeLabel(AudioCache.MAX_BYTES)
+                + "，超出后自动清理最久未用的歌曲。";
+        new AlertDialog.Builder(this)
+                .setTitle("缓存管理")
+                .setMessage(message)
+                .setNegativeButton("关闭", null)
+                .setNeutralButton("清除封面缓存", (d, w) -> {
+                    ImageLoader.clearDisk(this);
+                    renderCache();
+                    Toast.makeText(this, "已清除封面缓存", Toast.LENGTH_SHORT).show();
+                })
+                .setPositiveButton("清空音频缓存", (d, w) -> {
+                    AudioCache.clear(this);
+                    renderCache();
+                    Toast.makeText(this, "已清空音频缓存", Toast.LENGTH_SHORT).show();
+                })
+                .show();
     }
 }

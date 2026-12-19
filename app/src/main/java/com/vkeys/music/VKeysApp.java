@@ -17,5 +17,6 @@ public class VKeysApp extends Application {
     public void onCreate() {
         super.onCreate();
         ImageLoader.attachContext(this);
+        Foreground.register(this);
     }
 }

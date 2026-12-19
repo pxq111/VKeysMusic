@@ -61,6 +61,13 @@ public class AboutActivity extends Activity {
     private static final List<Release> RELEASES = new ArrayList<>();
 
     static {
+        RELEASES.add(new Release("2.9.0  (MINOR · 音频缓存与桌面歌词调整)",
+                "应用内不弹桌面歌词、下载图标替换手绘、音频本地缓存与缓存管理、本地音乐可删除",
+                "桌面歌词在应用内自动隐藏，切到后台（离开 App）再自动显示，开关偏好保持不变",
+                "桌面歌词上的锁与拖动手柄换成从图标站下载的 Material Symbols 图标",
+                "新增音频缓存：播过的歌自动落盘，下次同一首歌本地直出；总上限 300MB，LRU 淘汰",
+                "我的 → 播放设置 新增「缓存管理」：查看音频/封面缓存占用，可分别清空",
+                "本地音乐页新增「管理」：点「管理」后点歌曲可删除本地文件（含配套封面）"));
         RELEASES.add(new Release("2.8.8  (PATCH · 播放页「更多」面板可退出)",
                 "「更多」弹出面板现在点空白处或下滑把手都能关闭",
                 "全屏透明遮罩接管空白区域，点变暗的空白处即可关闭面板",
