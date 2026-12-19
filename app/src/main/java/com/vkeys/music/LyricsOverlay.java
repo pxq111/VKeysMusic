@@ -65,8 +65,8 @@ public class LyricsOverlay {
     static final String KEY_NEXT_SP = "next_sp";
 
     private static final int HEIGHT_DP = 82;
-    /** Extra window height while the tap panel is open. */
-    private static final int PANEL_HEIGHT_DP = 132;
+    /** Extra window height while the tap panel is open (colour, two sizes, lock and close). */
+    private static final int PANEL_HEIGHT_DP = 176;
 
     private final Service service;
     private final WindowManager windowManager;
@@ -436,7 +436,8 @@ public class LyricsOverlay {
             surface = new OverlayLyricsView(context);
             addView(surface, new LayoutParams(LayoutParams.MATCH_PARENT, dp(HEIGHT_DP)));
 
-            panel = new OverlayPanel(context, this::onPanelChanged, this::onPanelLockToggle);
+            panel = new OverlayPanel(context, this::onPanelChanged, this::onPanelLockToggle,
+                    this::onPanelClose);
             panelHost = new LinearLayout(context);
             panelHost.setOrientation(LinearLayout.VERTICAL);
             FrameLayout.LayoutParams hostLp = new FrameLayout.LayoutParams(
@@ -533,6 +534,14 @@ public class LyricsOverlay {
                 closePanel();
             }
             surface.invalidate();
+        }
+
+        /**
+         * "关闭桌面歌词" in the panel. Routed through the service (rather than calling hide()
+         * directly) so the player's toggle and every other listener see the same state change.
+         */
+        void onPanelClose() {
+            PlaybackLauncher.sendAction(service, PlaybackService.ACTION_HIDE_OVERLAY);
         }
 
         void setPanelVisible(boolean visible) {

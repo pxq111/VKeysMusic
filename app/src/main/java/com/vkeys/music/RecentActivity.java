@@ -29,6 +29,8 @@ public class RecentActivity extends Activity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_recent);
 
+        findViewById(R.id.backButton).setOnClickListener(v -> finish());
+
         list = findViewById(R.id.recentList);
         count = findViewById(R.id.recentCount);
         empty = findViewById(R.id.recentEmpty);

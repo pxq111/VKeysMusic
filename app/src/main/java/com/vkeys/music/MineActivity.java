@@ -22,6 +22,8 @@ public class MineActivity extends Activity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_mine);
 
+        findViewById(R.id.backButton).setOnClickListener(v -> finish());
+
         fontValue = findViewById(R.id.mineFontValue);
         aiValue = findViewById(R.id.mineAiValue);
         aiHint = findViewById(R.id.mineAiHint);

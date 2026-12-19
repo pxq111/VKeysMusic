@@ -138,7 +138,7 @@ public class PlaylistDetailActivity extends Activity {
         if (!hasItems) {
             emptyHint.setText(liked
                     ? "还没有红心收藏\n在播放页点右上角的心形即可收藏"
-                    : "这个歌单还没有歌曲\n在播放页点右上角菜单可加入歌单");
+                    : "这个歌单还没有歌曲\n在播放页点更多 → 加入歌单，或在搜索页长按歌曲");
         }
         playAll.setEnabled(hasItems);
         playAll.setAlpha(hasItems ? 1f : 0.45f);

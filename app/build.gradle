@@ -91,8 +91,13 @@ android {
         //         rotate through up to three distinct sources instead of re-picking the same
         //         fastest one; fixes 报错换源 on MV (the rejected NetEase MV id was never recorded,
         //         so the same video kept coming back).
-        versionCode 43
-        versionName "2.8.5"
+        //   2.8.6 PATCH: desktop lyric now has a real close button in its tap panel and a 关闭歌词
+        //         action in the notification shade (a locked overlay was impossible to dismiss);
+        //         最近播放/我的 gained visible back arrows; the player's 更多 menu gained 加入歌单
+        //         so the empty-playlist hint finally points at a working entry; QQ playlist import
+        //         now dismisses its picker on tap; the JS plugin entry is labelled as not enabled.
+        versionCode 44
+        versionName "2.8.6"
         resConfigs "zh", "en"
     }
 

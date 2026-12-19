@@ -468,7 +468,8 @@ public class SettingsActivity extends Activity {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(20), dp(4), dp(20), 0);
         TextView hint = new TextView(this);
-        hint.setText("当前版本只保存脚本，不执行。后续可在此接入个人解析逻辑。");
+        hint.setText("此功能尚未启用：脚本只会保存在本机，当前及后续版本都不会执行，" 
+                + "点保存不会改变播放或搜索行为。保留输入框仅为将来接入解析逻辑做准备。");
         hint.setTextColor(getColor(R.color.text_secondary));
         hint.setTextSize(12);
         box.addView(hint);

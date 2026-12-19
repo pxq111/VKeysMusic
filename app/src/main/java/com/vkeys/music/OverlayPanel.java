@@ -22,6 +22,7 @@ final class OverlayPanel {
     private final LinearLayout root;
     private final Runnable onChanged;
     private final Runnable onLockToggle;
+    private final Runnable onClose;
 
     private LinearLayout colourRow;
     private SeekBar activeBar;
@@ -30,10 +31,11 @@ final class OverlayPanel {
     private TextView activeValue;
     private TextView nextValue;
 
-    OverlayPanel(Context context, Runnable onChanged, Runnable onLockToggle) {
+    OverlayPanel(Context context, Runnable onChanged, Runnable onLockToggle, Runnable onClose) {
         this.context = context;
         this.onChanged = onChanged;
         this.onLockToggle = onLockToggle;
+        this.onClose = onClose;
         root = new LinearLayout(context);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(12), dp(10), dp(12), dp(10));
@@ -120,6 +122,30 @@ final class OverlayPanel {
             if (onLockToggle != null) onLockToggle.run();
         });
         root.addView(lockButton);
+
+        // ---- Close ----
+        // An explicit, always-visible exit from the lyric itself. Without this the only way to
+        // dismiss the overlay was to hunt for the toggle back in the player, which is impossible
+        // while a locked overlay is passing every touch through to the app underneath.
+        TextView closeButton = new TextView(context);
+        closeButton.setGravity(Gravity.CENTER);
+        closeButton.setClickable(true);
+        closeButton.setFocusable(true);
+        closeButton.setText("关闭桌面歌词");
+        closeButton.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12);
+        LinearLayout.LayoutParams closeLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(34));
+        closeLp.topMargin = dp(4);
+        closeButton.setLayoutParams(closeLp);
+        GradientDrawable closeBg = new GradientDrawable();
+        closeBg.setCornerRadius(dp(17));
+        closeBg.setColor(0x33FFFFFF);
+        closeButton.setBackground(closeBg);
+        closeButton.setTextColor(0xFFF2F3F5);
+        closeButton.setOnClickListener(v -> {
+            if (onClose != null) onClose.run();
+        });
+        root.addView(closeButton);
     }
 
     /** Rings the selected swatch so the choice is visible without relying on the lyric text. */

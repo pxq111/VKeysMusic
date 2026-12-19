@@ -459,6 +459,15 @@ public class PlayerActivity extends Activity {
         title.setPadding(0, 0, 0, dp(8));
         root.addView(title);
 
+        root.addView(moreRow(R.drawable.ic_playlist, "加入歌单",
+                "把当前这首歌收进本机歌单", v -> {
+                    sheet.dismiss();
+                    if (currentSong == null) {
+                        toast("当前没有歌曲");
+                        return;
+                    }
+                    PlaylistPicker.show(this, currentSong);
+                }));
         root.addView(moreRow(R.drawable.md_warning, "报错换源",
                 "当前音源版本不对？拉黑它并全网重搜", v -> {
                     sheet.dismiss();

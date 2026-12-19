@@ -3606,6 +3606,12 @@ public class PlaybackService extends Service {
                     R.drawable.ic_lock_white, locked ? "解锁歌词" : "锁定歌词",
                     servicePendingIntent(ACTION_TOGGLE_OVERLAY_LOCK, 15));
             builder.addAction(lock);
+            // A locked overlay passes every touch through, so the shade must also carry an
+            // explicit exit. ACTION_HIDE_OVERLAY was defined but had no UI caller until now.
+            NotificationCompat.Action closeLyrics = new NotificationCompat.Action(
+                    R.drawable.ic_close_white, "关闭歌词",
+                    servicePendingIntent(ACTION_HIDE_OVERLAY, 16));
+            builder.addAction(closeLyrics);
         }
         boolean hasLockAction = overlay != null && overlay.isShowing();
 

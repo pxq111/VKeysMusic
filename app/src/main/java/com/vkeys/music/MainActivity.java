@@ -1106,6 +1106,10 @@ public class MainActivity extends Activity {
                     .show();
             return;
         }
+        final AlertDialog picker = new AlertDialog.Builder(this)
+                .setTitle("QQ " + uin + " 的歌单")
+                .setNegativeButton("关闭", null)
+                .create();
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
         int pad = dp(12);
@@ -1121,7 +1125,12 @@ public class MainActivity extends Activity {
             CoverImageView cover = row.findViewById(R.id.qqPlCover);
             cover.setCornerRadiusDp(8);
             ImageLoader.load(entry.cover, cover);
-            row.setOnClickListener(v -> importQqPlaylist(entry));
+            // Dismiss first: importing is asynchronous and lands the user on the playlist tab,
+            // so leaving this picker up made the app look frozen on the old screen.
+            row.setOnClickListener(v -> {
+                picker.dismiss();
+                importQqPlaylist(entry);
+            });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -1130,11 +1139,8 @@ public class MainActivity extends Activity {
         }
         android.widget.ScrollView scroll = new android.widget.ScrollView(this);
         scroll.addView(list);
-        new AlertDialog.Builder(this)
-                .setTitle("QQ " + uin + " 的歌单")
-                .setView(scroll)
-                .setNegativeButton("关闭", null)
-                .show();
+        picker.setView(scroll);
+        picker.show();
     }
 
     private void importQqPlaylist(QqPlaylistApi.Entry entry) {
