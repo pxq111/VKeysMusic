@@ -400,16 +400,27 @@ public class PlaybackService extends Service {
     private boolean durationMismatch = false;
     /** The current attempt came from the resolved-URL cache rather than the source pool. */
     private boolean cachedPlayback = false;
+    /**
+     * 当前正在播放的是缓存"替代"（低缓存）：只是先出声，不算竞速结果；正常解析/竞速仍在进行，
+     * 高音质流准备好后会无缝接管。缓存永远不会因为高音质失败而被中断。
+     */
+    private boolean cacheStandIn = false;
+    /**
+     * 替代播放器：高音质候选正在打开时，缓存播放器被移到这个字段继续出声，新流 onPrepared
+     * 通过后才停掉它并从同一进度接管。与 {@link #cacheStandIn} 一起判断"是否处于缓存替代阶段"。
+     */
+    private MediaPlayer standInPlayer = null;
     private String degradedSourceName = "";
     private long degradedDeltaMs = 0;
 
     private final Runnable ticker = new Runnable() {
         @Override
         public void run() {
-            if (player == null || !prepared) return;
+            final MediaPlayer active = activePlayer();
+            if (active == null || !prepared) return;
             try {
-                lastPositionMs = player.getCurrentPosition();
-                if (durationMs <= 0) durationMs = player.getDuration();
+                lastPositionMs = active.getCurrentPosition();
+                if (durationMs <= 0) durationMs = active.getDuration();
             } catch (Exception ignored) {
             }
             overlay.setPosition(lastPositionMs);
@@ -671,6 +682,7 @@ public class PlaybackService extends Service {
         final int gen = generation;
         cancelRace();
         releasePlayer();
+        releaseStandIn();
         lyrics = Collections.emptyList();
         lyricText = "";
         lyricShiftMs = 0;
@@ -745,6 +757,7 @@ public class PlaybackService extends Service {
             generation++;
             cancelRace();
             releasePlayer();
+            releaseStandIn();
             loading = false;
             prepared = false;
             playing = false;
@@ -769,6 +782,7 @@ public class PlaybackService extends Service {
         // Kill any race left over from the previous song before touching its state.
         cancelRace();
         releasePlayer();
+        releaseStandIn();
         lyrics = Collections.emptyList();
         lyricText = "";
         // New song: any shift measured for the previous stream is meaningless now, and a
@@ -848,17 +862,19 @@ public class PlaybackService extends Service {
 
         scheduleOverallBudget(gen, 0);
 
-        // Fastest path: a previously played song's audio is already on disk. Skip the whole
-        // source pool / race / network and play the cached file directly (no reload stutter).
+        // 缓存替代起播：缓存（高音质压缩 / 低音质原样）只负责立刻出声，不当作竞速结果，
+        // 也不 return —— 正常解析/竞速照常进行，拿到高音质流后在 preparePlayer 里无缝接管。
         String cachedAudio = AudioCache.cachedPathFor(this, song);
         if (cachedAudio != null) {
-            cachedPlayback = true;
+            cachedPlayback = false;
+            cacheStandIn = true;
             activeSource = CACHE_SOURCE;
-            sourceStatus = "音频缓存 · 本地直出";
+            sourceStatus = "缓存播放中 · 正在获取高音质…";
             broadcastState(false);
-            Log.i(TAG, "audio-cache hit for '" + song.title + "' -> " + cachedAudio);
+            Log.i(TAG, "audio-cache stand-in for '" + song.title + "' -> " + cachedAudio);
             preparePlayer(cachedAudio, CACHE_SOURCE, gen, -1, false);
             backgroundLyrics(song, gen);
+            startRace(gen);
             return;
         }
 
@@ -1212,7 +1228,8 @@ public class PlaybackService extends Service {
         overallTimeout = new Runnable() {
             @Override
             public void run() {
-                if (gen != generation || prepared) return;
+                // 缓存替代在播时不算"已准备"：加载预算仍要生效，避免高音质解析停滞。
+                if (gen != generation || (prepared && !standInActive())) return;
                 int next = expiries + 1;
                 // Allow one grace extension per source in the pool (plus one spare), so a big
                 // pool still gets a fair chance while an exhausted one stops quickly.
@@ -1345,9 +1362,11 @@ public class PlaybackService extends Service {
         raceWinner = -1;
         raceStuck = -1;
         raceStartedAt = SystemClock.elapsedRealtime();
-        sourceStatus = raceSources.size() > 1
-                ? "多源并发解析中（" + raceSources.size() + " 个音源）…"
-                : "正在解析 " + raceSources.get(0).name + "…";
+        sourceStatus = standInActive()
+                ? "缓存播放中 · 正在获取高音质…"
+                : (raceSources.size() > 1
+                        ? "多源并发解析中（" + raceSources.size() + " 个音源）…"
+                        : "正在解析 " + raceSources.get(0).name + "…");
         broadcastState(false);
         updateNotification();
 
@@ -1457,9 +1476,11 @@ public class PlaybackService extends Service {
             public void run() {
                 if (gen != generation || !raceActive || raceWinner >= 0) return;
                 int total = activeSources.size();
-                sourceStatus = "多源并发解析中（" + raceResolved.size() + "/" + total
-                        + " 源已返回，竞速中…）";
-                broadcastState(false);
+                if (!standInActive()) {
+                    sourceStatus = "多源并发解析中（" + raceResolved.size() + "/" + total
+                            + " 源已返回，竞速中…）";
+                    broadcastState(false);
+                }
                 scheduleRaceProgress(gen);
             }
         }, RACE_PROGRESS_MS);
@@ -1670,7 +1691,7 @@ public class PlaybackService extends Service {
                 @Override
                 public void run() {
                     if (gen != generation || raceWinner >= 0) return;
-                    if (loading && !prepared) {
+                    if (loading && (!prepared || standInActive())) {
                         Log.w(TAG, "race: queued candidates did not yield a match, relaxing");
                         tryFallbackPass(0, gen);
                     }
@@ -1847,9 +1868,14 @@ public class PlaybackService extends Service {
             prepareCurrentUrl(source, gen, sourceIndex);
             return;
         }
-        sourceStatus = sourceUrls.size() > 1
-                ? "源「" + source.name + "」第 " + (sourceUrlIndex + 1) + "/" + sourceUrls.size() + " 个候选…"
-                : "源「" + source.name + "」缓冲中…";
+        if (!standInActive()) {
+            sourceStatus = sourceUrls.size() > 1
+                    ? "源「" + source.name + "」第 " + (sourceUrlIndex + 1) + "/" + sourceUrls.size()
+                    + " 个候选…"
+                    : "源「" + source.name + "」缓冲中…";
+        } else {
+            sourceStatus = "缓存播放中 · 正在获取高音质…";
+        }
         broadcastState(false);
         preparePlayer(url, source, gen, sourceIndex, false);
     }
@@ -2185,7 +2211,7 @@ public class PlaybackService extends Service {
     }
 
     private void claimMismatch(int gen) {
-        if (gen != generation || prepared || playingProbeIndex >= 0) return;
+        if (gen != generation || (prepared && !standInActive()) || playingProbeIndex >= 0) return;
         if (mismatchCandidate == null || mismatchCandidate.gen != gen) return;
         tryLastResort(gen);
     }
@@ -2220,7 +2246,7 @@ public class PlaybackService extends Service {
      */
     private void tryLastResort(int gen) {
         if (gen != generation) return;
-        if (prepared) return;
+        if (prepared && !standInActive()) return;
         if (playingProbeIndex >= 0) return;
         if (mismatchCandidate != null && mismatchCandidate.gen == generation) {
             Mismatched candidate = mismatchCandidate;
@@ -2232,7 +2258,7 @@ public class PlaybackService extends Service {
             mainHandler.postDelayed(new Runnable() {
                 @Override
                 public void run() {
-                    if (gen != generation || prepared) return;
+                    if (gen != generation || (prepared && !standInActive())) return;
                     preparePlayer(candidate.url, candidate.source, gen, -1, true);
                 }
             }, RETRY_DELAY_MS);
@@ -2314,11 +2340,23 @@ public class PlaybackService extends Service {
                     lastResort);
             return;
         }
-        releasePlayer();
+        // 缓存替代正在出声时，不要停它等新流：把替代播放器挪到 standInPlayer 继续播，
+        // 新流 onPrepared 通过全部校验后再从同一进度无缝切换（失败则替代继续播/恢复）。
+        final boolean handingOver = cacheStandIn && player != null && prepared;
+        if (handingOver) {
+            standInPlayer = player;
+            player = null;
+            cacheStandIn = false;
+            bindStandInDuringTransfer(standInPlayer);
+        } else {
+            releasePlayer();
+        }
+        final boolean background = handingOver || standInPlayer != null;
         preparingUrl = url;
         final int token = ++prepareToken;
-        loading = true;
-        prepared = false;
+        // 后台升级不抢 UI：替代还在播时不显示加载态，播放键保持暂停图标。
+        if (!background) loading = true;
+        if (!background) prepared = false;
         broadcastState(false);
         try {
             final MediaPlayer mp = new MediaPlayer();
@@ -2341,6 +2379,8 @@ public class PlaybackService extends Service {
                         return;
                     }
                     cancelPrepareTimeout();
+                    // 升级期间用户如果按了暂停，新流准备好后保持暂停，不要自己又响起来。
+                    final boolean standInWasPaused = standInPlayer != null && !playing;
                     int actual = 0;
                     try {
                         actual = mediaPlayer.getDuration();
@@ -2409,7 +2449,7 @@ public class PlaybackService extends Service {
                     }
                     prepared = true;
                     loading = false;
-                    playing = true;
+                    playing = !standInWasPaused;
                     preview = clip;
                     error = "";
                     // This song demonstrably *is* playable, so any cached "nothing found" verdict
@@ -2417,14 +2457,20 @@ public class PlaybackService extends Service {
                     if (NegativeCache.isCached(PlaybackService.this, currentSong)) {
                         NegativeCache.invalidate(PlaybackService.this, currentSong);
                     }
-                    cancelOverallTimeout();
-                    cancelFallbackStagger();
-                    playingProbeIndex = -1;
-                    durationMs = actual;
                     // The strict gate (or the relaxed/last-resort path) accepted this stream:
                     // the race is decided, everyone still resolving is no longer needed.
-                    if (raceWinner < 0 && raceActive) onRaceWon(source, sourceIndex);
-                    else cancelRace();
+                    // 缓存替代不是竞速结果：它出声时既不结束竞速，也不取消整体加载预算。
+                    final boolean standIn = source == CACHE_SOURCE;
+                    if (!standIn) {
+                        cancelOverallTimeout();
+                        cancelFallbackStagger();
+                        playingProbeIndex = -1;
+                    }
+                    durationMs = actual;
+                    if (!standIn) {
+                        if (raceWinner < 0 && raceActive) onRaceWon(source, sourceIndex);
+                        else cancelRace();
+                    }
                     // Degraded mode: the stream is audible but its timeline does not match the
                     // original recording, so the UI must stop auto-following the lyrics.
                     durationMismatch = lastResort;
@@ -2437,9 +2483,28 @@ public class PlaybackService extends Service {
                         degradedSourceName = "";
                         degradedDeltaMs = 0;
                     }
+                    // 无缝接管：新流从缓存替代播放器当前进度继续（而不是从 0 重播）。
+                    int handoverPos = -1;
+                    if (standInPlayer != null) {
+                        try {
+                            handoverPos = Math.max(0, standInPlayer.getCurrentPosition());
+                        } catch (Exception ignored) {
+                        }
+                        resumePositionMs = 0;
+                        if (handoverPos > 0) {
+                            try {
+                                mediaPlayer.seekTo(handoverPos);
+                                lastPositionMs = handoverPos;
+                                Log.i(TAG, "seamless handover at " + handoverPos + "ms of "
+                                        + actual + "ms");
+                            } catch (Exception e) {
+                                Log.w(TAG, "handover seek failed: " + e.getMessage());
+                            }
+                        }
+                    }
                     // Cold-start resume: seek to the saved offset before the first frame of
                     // audio plays. Consumed once, so replaying this song later starts at 0.
-                    if (resumePositionMs > 0) {
+                    if (handoverPos < 0 && resumePositionMs > 0) {
                         int target = resumePositionMs;
                         resumePositionMs = 0;
                         if (target > 0 && target < actual - 1000) {
@@ -2453,23 +2518,35 @@ public class PlaybackService extends Service {
                             }
                         }
                     }
-                    try {
-                        mediaPlayer.start();
-                    } catch (Exception e) {
-                        fail("播放器启动失败");
-                        return;
+                    // 替代播放器换下来：此时才停它，保证切换无空窗也不叠音。
+                    if (standInPlayer != null) releaseStandIn();
+                    if (playing) {
+                        try {
+                            mediaPlayer.start();
+                        } catch (Exception e) {
+                            fail("播放器启动失败");
+                            return;
+                        }
+                    } else {
+                        stopTicker();
                     }
                     activeSource = source;
-                    requestAudioFocus();
+                    if (playing) requestAudioFocus();
                     scheduleTicker();
-                    sourceStatus = lastResort
-                            ? "替代版预览 · " + source.playbackLabel()
-                            : (clip ? "试听片段 · " : "竞速胜出 · ") + source.playbackLabel();
+                    if (standIn) {
+                        sourceStatus = "缓存播放中 · 正在获取高音质…";
+                    } else if (lastResort) {
+                        sourceStatus = "替代版预览 · " + source.playbackLabel();
+                    } else {
+                        // 不再播报「竞速胜出 · 某某源」；准备完成后状态行保持干净。
+                        sourceStatus = clip ? "试听片段" : "";
+                    }
                     // Only a normally accepted stream is worth remembering; a substituted version
-                    // must not poison the cache for the next play.
+                    // must not poison the cache for the next play. A cached stand-in is a local
+                    // file path, never a resolvable URL, so it must not enter the route cache.
                     Context ctx = PlaybackService.this;
                     if (!lastResort) {
-                        RouteCache.put(ctx, currentSong, source, url);
+                        if (!standIn) RouteCache.put(ctx, currentSong, source, url);
                         cachedPlayback = false;
                     } else {
                         if (cachedPlayback) RouteCache.remove(ctx, currentSong);
@@ -2831,16 +2908,17 @@ public class PlaybackService extends Service {
     }
 
     private void togglePlayback() {
-        if (player == null || !prepared) return;
+        final MediaPlayer active = activePlayer();
+        if (active == null || !prepared) return;
         try {
             if (playing) {
-                player.pause();
+                active.pause();
                 playing = false;
-                lastPositionMs = player.getCurrentPosition();
+                lastPositionMs = active.getCurrentPosition();
                 stopTicker();
             } else {
                 requestAudioFocus();
-                player.start();
+                active.start();
                 playing = true;
                 scheduleTicker();
             }
@@ -2852,11 +2930,12 @@ public class PlaybackService extends Service {
     }
 
     private void pauseInternal() {
-        if (player == null || !prepared || !playing) return;
+        final MediaPlayer active = activePlayer();
+        if (active == null || !prepared || !playing) return;
         try {
-            player.pause();
+            active.pause();
             playing = false;
-            lastPositionMs = player.getCurrentPosition();
+            lastPositionMs = active.getCurrentPosition();
             stopTicker();
             broadcastState(false);
             updateNotification();
@@ -2865,10 +2944,11 @@ public class PlaybackService extends Service {
     }
 
     private void seekTo(int ms) {
-        if (player == null || !prepared) return;
+        final MediaPlayer active = activePlayer();
+        if (active == null || !prepared) return;
         int clamped = Math.max(0, Math.min(ms, durationMs > 0 ? durationMs : ms));
         try {
-            player.seekTo(clamped);
+            active.seekTo(clamped);
             lastPositionMs = clamped;
             overlay.setPosition(clamped);
             broadcastState(false);
@@ -3302,6 +3382,28 @@ public class PlaybackService extends Service {
     }
 
     private void fail(String reason) {
+        // 缓存替代还在播时，高音质解析全部失败也不打断用户。
+        if (cacheStandIn && player != null) {
+            cancelRace();
+            cancelOverallTimeout();
+            cancelFallbackStagger();
+            loading = false;
+            error = "";
+            sourceStatus = "";
+            Log.i(TAG, "high-quality resolve failed; attached cached stand-in keeps playing");
+            broadcastState(false);
+            updateNotification();
+            return;
+        }
+        // 升级尝试期间缓存被移到 standInPlayer：把它恢复为当前播放器继续播。
+        if (restoreStandIn()) {
+            cancelRace();
+            cancelOverallTimeout();
+            cancelFallbackStagger();
+            loading = false;
+            Log.i(TAG, "high-quality resolve failed; cached stand-in keeps playing");
+            return;
+        }
         cancelOverallTimeout();
         cancelFallbackStagger();
         cancelRace();
@@ -3309,6 +3411,7 @@ public class PlaybackService extends Service {
         loading = false;
         sourceStatus = "";
         stopTicker();
+        releaseStandIn();
         releasePlayer();
         playing = false;
         prepared = false;
@@ -3409,7 +3512,7 @@ public class PlaybackService extends Service {
 
     private void releasePlayer() {
         cancelPrepareTimeout();
-        stopTicker();
+        if (standInPlayer == null) stopTicker();
         if (player != null) {
             try {
                 player.reset();
@@ -3421,8 +3524,189 @@ public class PlaybackService extends Service {
             }
             player = null;
         }
+        // 如果替代播放器还在出声（高音质候选失败），不要把 UI 状态清成"未播放"。
+        if (standInPlayer == null) {
+            prepared = false;
+            playing = false;
+        }
+    }
+
+    /** True while a cached stand-in is the audible source (attached or detached for handover). */
+    private boolean standInActive() {
+        return cacheStandIn || standInPlayer != null;
+    }
+
+    /** The player currently producing sound: the candidate, or the cached stand-in. */
+    private MediaPlayer activePlayer() {
+        return player != null ? player : standInPlayer;
+    }
+
+    /** Stops and drops the cached stand-in, if any. Also clears the stand-in flag. */
+    private void releaseStandIn() {
+        MediaPlayer mp = standInPlayer;
+        standInPlayer = null;
+        cacheStandIn = false;
+        if (mp != null) {
+            try {
+                if (mp.isPlaying()) mp.stop();
+            } catch (Exception ignored) {
+            }
+            try {
+                mp.reset();
+            } catch (Exception ignored) {
+            }
+            try {
+                mp.release();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    /**
+     * Re-binds a detached cached stand-in so that it still finishes the track (auto next) or
+     * dies quietly while a replacement stream is being prepared. Its old listeners belong to the
+     * original prepare token and would ignore events after the handover began.
+     */
+    private void bindStandInDuringTransfer(final MediaPlayer mp) {
+        mp.setOnErrorListener(new MediaPlayer.OnErrorListener() {
+            @Override
+            public boolean onError(MediaPlayer mediaPlayer, int what, int extra) {
+                if (mediaPlayer != standInPlayer) return true;
+                Log.w(TAG, "stand-in playback error " + what + "/" + extra);
+                final boolean wasPrepared = prepared;
+                releaseStandIn();
+                if (wasPrepared && player == null) {
+                    prepared = false;
+                    playing = false;
+                    broadcastState(false);
+                    updateNotification();
+                }
+                return true;
+            }
+        });
+        mp.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
+            @Override
+            public void onCompletion(MediaPlayer mediaPlayer) {
+                if (mediaPlayer != standInPlayer) return;
+                int dur = 0;
+                try {
+                    dur = mediaPlayer.getDuration();
+                } catch (Exception ignored) {
+                }
+                releaseStandIn();
+                // A candidate may already be mid-prepare in the background; its events are
+                // stale for this track now (generation is unchanged, so cancel it explicitly).
+                cancelRace();
+                loading = false;
+                playing = false;
+                prepared = false;
+                lastPositionMs = dur;
+                stopTicker();
+                overlay.setPosition(lastPositionMs);
+                broadcastState(false);
+                updateNotification();
+                final int current = generation;
+                mainHandler.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        onTrackFinished(current);
+                    }
+                }, 150L);
+            }
+        });
+    }
+
+    /**
+     * Promotes a still-living detached stand-in back to the active player after the high-quality
+     * pipeline gave up. Returns false when there is no stand-in to restore.
+     */
+    private boolean restoreStandIn() {
+        if (standInPlayer == null) return false;
+        final MediaPlayer mp = standInPlayer;
+        standInPlayer = null;
+        cancelPrepareTimeout();
+        cancelRace();
+        if (player != null) {
+            try {
+                player.reset();
+            } catch (Exception ignored) {
+            }
+            try {
+                player.release();
+            } catch (Exception ignored) {
+            }
+            player = null;
+        }
+        player = mp;
+        cacheStandIn = true;
+        prepared = true;
+        playing = true;
+        loading = false;
+        preview = false;
+        durationMismatch = false;
+        degradedSourceName = "";
+        degradedDeltaMs = 0L;
+        error = "";
+        sourceStatus = "";
+        activeSource = CACHE_SOURCE;
+        activeStreamSource = CACHE_SOURCE;
+        activeStreamUrl = "";
+        nowPlaying = null;
+        try {
+            int dur = mp.getDuration();
+            if (dur > 0) durationMs = dur;
+        } catch (Exception ignored) {
+        }
+        try {
+            if (!mp.isPlaying()) mp.start();
+        } catch (Exception ignored) {
+        }
+        mp.setOnErrorListener(new MediaPlayer.OnErrorListener() {
+            @Override
+            public boolean onError(MediaPlayer mediaPlayer, int what, int extra) {
+                if (mediaPlayer != player) return true;
+                releaseStandInAndPlayer();
+                return true;
+            }
+        });
+        mp.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
+            @Override
+            public void onCompletion(MediaPlayer mediaPlayer) {
+                if (mediaPlayer != player) return;
+                playing = false;
+                prepared = false;
+                try {
+                    lastPositionMs = mediaPlayer.getDuration();
+                } catch (Exception ignored) {
+                }
+                stopTicker();
+                overlay.setPosition(lastPositionMs);
+                broadcastState(false);
+                updateNotification();
+                final int current = generation;
+                mainHandler.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        onTrackFinished(current);
+                    }
+                }, 150L);
+            }
+        });
+        scheduleTicker();
+        broadcastState(false);
+        updateNotification();
+        return true;
+    }
+
+    /** Drops the currently playing cached stand-in after an unrecoverable player error. */
+    private void releaseStandInAndPlayer() {
+        releaseStandIn();
+        releasePlayer();
         prepared = false;
         playing = false;
+        loading = false;
+        broadcastState(false);
+        updateNotification();
     }
 
     private void ensureForeground() {
@@ -3721,7 +4005,8 @@ public class PlaybackService extends Service {
         state.setPackage(getPackageName());
         state.putExtra(EXTRA_PLAYING, playing);
         state.putExtra(EXTRA_PREPARED, prepared);
-        state.putExtra(EXTRA_LOADING, loading);
+        // 缓存替代出声时后台升级不算"加载中"：播放键保持暂停图标，不闪加载圈。
+        state.putExtra(EXTRA_LOADING, loading && !standInActive());
         state.putExtra(EXTRA_POSITION_MS, lastPositionMs);
         // Reported once: the first broadcast after a resume seek carries the offset that was
         // restored, and the receiver clears it in the next state so the Toast cannot repeat.
@@ -3736,9 +4021,10 @@ public class PlaybackService extends Service {
         state.putExtra(EXTRA_DURATION_MISMATCH, durationMismatch);
         state.putExtra(EXTRA_MISMATCH_SOURCE, degradedSourceName == null ? "" : degradedSourceName);
         state.putExtra(EXTRA_MISMATCH_DELTA_MS, (int) Math.min(Integer.MAX_VALUE, degradedDeltaMs));
-        state.putExtra(EXTRA_RESOLVED_SOURCE_ID, activeSource == null ? "" : activeSource.id);
+        state.putExtra(EXTRA_RESOLVED_SOURCE_ID,
+                activeSource == null || activeSource == CACHE_SOURCE ? "" : activeSource.id);
         state.putExtra(EXTRA_RESOLVED_SOURCE_NAME,
-                activeSource == null ? "" : activeSource.name);
+                activeSource == null || activeSource == CACHE_SOURCE ? "" : activeSource.name);
         state.putExtra(EXTRA_HAS_NEXT, playMode.hasNext(queueIndex, queue.size()));
         state.putExtra(EXTRA_HAS_PREV, playMode.hasPrevious(queueIndex, queue.size()));
         state.putExtra(EXTRA_PLAY_MODE, playMode.id);
@@ -3822,6 +4108,7 @@ public class PlaybackService extends Service {
         cancelOverallTimeout();
         cancelFallbackStagger();
         releasePlayer();
+        releaseStandIn();
         if (overlay != null) {
             overlay.hide();
             overlay.rememberEnabled(false);
@@ -3862,6 +4149,7 @@ public class PlaybackService extends Service {
         cancelFallbackStagger();
         cancelRace();
         releasePlayer();
+        releaseStandIn();
         Foreground.removeListener(foregroundWatcher);
         if (overlay != null) overlay.hide();
         abandonAudioFocus();

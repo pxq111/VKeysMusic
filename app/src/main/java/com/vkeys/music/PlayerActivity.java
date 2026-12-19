@@ -192,6 +192,9 @@ public class PlayerActivity extends Activity {
         seekBar = playerPage.findViewById(R.id.playerSeek);
         titleView = playerPage.findViewById(R.id.playerTitle);
         artistView = playerPage.findViewById(R.id.playerArtist);
+        // 单击曲名 → 全网搜索歌名；单击作者 → 知名歌手进歌手主页，否则全网搜索作者。
+        titleView.setOnClickListener(v -> openSongTitleSearch());
+        artistView.setOnClickListener(v -> openArtistPage());
         currentTime = playerPage.findViewById(R.id.playerCurrentTime);
         totalTime = playerPage.findViewById(R.id.playerTotalTime);
         sourceStatus = playerPage.findViewById(R.id.sourceStatus);
@@ -900,6 +903,24 @@ public class PlayerActivity extends Activity {
      * through normal font fallback. The picker itself lives in {@link LyricFontPicker} so this
      * page and 我的 share one dialog instead of two drifting copies.</p>
      */
+    /** 单击曲名：用当前歌名做一次全网搜索。 */
+    private void openSongTitleSearch() {
+        String title = titleView == null || titleView.getText() == null
+                ? "" : titleView.getText().toString().trim();
+        if (title.isEmpty() || "还没有播放歌曲".equals(title)) return;
+        Intent intent = new Intent(this, SearchActivity.class);
+        intent.putExtra(SearchActivity.EXTRA_QUERY, title);
+        startActivity(intent);
+    }
+
+    /** 单击作者：知名歌手进歌手主页，其余全网搜索该作者。 */
+    private void openArtistPage() {
+        String artist = artistView == null || artistView.getText() == null
+                ? "" : artistView.getText().toString().trim();
+        if (artist.isEmpty() || "搜索一首歌开始".equals(artist)) return;
+        ArtistPages.open(this, artist);
+    }
+
     private void chooseLyricFont() {
         LyricFontPicker.show(this, this::applyLyricFont);
     }

@@ -904,11 +904,9 @@ public class MainActivity extends Activity {
                 // renders the tracks itself (empty playlists included).
                 openPlaylist(tile.key);
             } else if (HomeFeedAdapter.Tile.KIND_ARTIST.equals(tile.kind)) {
-                // An artist opens as a search: the timed source pool then finds that artist's
-                // popular tracks through the normal pipeline.
-                Intent intent = new Intent(MainActivity.this, SearchActivity.class);
-                intent.putExtra(SearchActivity.EXTRA_QUERY, tile.key);
-                startActivity(intent);
+                // Known artists open the QQ-style artist page (portrait + hot songs); other
+                // names fall back to a normal 全网搜索.
+                ArtistPages.open(MainActivity.this, tile.key);
             } else if (HomeFeedAdapter.Tile.KIND_GENRE.equals(tile.kind)) {
                 Intent intent = new Intent(MainActivity.this, SearchActivity.class);
                 intent.putExtra(SearchActivity.EXTRA_QUERY, tile.key);

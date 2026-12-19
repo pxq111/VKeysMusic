@@ -72,6 +72,11 @@
             android:name=".DiscoverActivity"
             android:exported="false" />
 
+        <!-- 歌手主页：模糊写真背景 + 圆形头像 + 热门歌曲（仿 QQ 音乐歌手页）。 -->
+        <activity
+            android:name=".ArtistActivity"
+            android:exported="false" />
+
         <activity
             android:name=".PlaylistTracksActivity"
             android:exported="false" />

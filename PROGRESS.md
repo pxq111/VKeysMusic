@@ -1,5 +1,21 @@
 # VKeys Music 2.0 — 项目交接文档
 
+> **2026-12-19 更新：缓存分流无缝接管 / 歌名作者点击 / 歌手主页（2.10.0 / versionCode 48）**
+> 1. 缓存管理弹窗改为应用内统一风格：新增 `layout/dialog_cache.xml`（bg_dialog 卡片），
+>    `MineActivity.showCacheDialog` 用自定义 Dialog 替代系统 AlertDialog。
+> 2. 音频缓存按音质分流 `AudioCache`：码率 > 192kbps 或体积偏大 → `AudioCompressor`
+>    （MediaExtractor + MediaCodec + MediaMuxer）压成 AAC 128kbps m4a 再缓存；码率低的
+>    小文件原样直接缓存。下载上限 80MB，压缩失败且超 30MB 才放弃。
+> 3. 缓存只作替代起播：`beginSong` 缓存命中后仍 `startRace(gen)` 正常解析，不再 return；
+>    `preparePlayer` 支持把正在播的缓存播放器挪到 `standInPlayer`（后台升级不显示加载态），
+>    高音质流 onPrepared 通过校验后按当前进度 seek、释放替代、无缝接管；升级期间暂停/拖动
+>    作用于活跃播放器；高音质全部失败时 `fail()` 恢复缓存继续播，不打断用户。
+> 4. 去掉「竞速胜出 · 某某源」状态提示（正常播完状态行留空，试听/降级仍提示）。
+> 5. 播放页单击曲名 → `SearchActivity`（EXTRA_QUERY=歌名）；单击作者 → `ArtistPages.open`：
+>    内置真实写真的知名歌手进新增 `ArtistActivity`（模糊写真背景 + 圆形头像 + 热门歌曲）；
+>    其余歌手回落全网搜索。首页热门歌手卡片同样走 `ArtistPages.open`。
+> 6. `clean :app:assembleDebug` 成功；versionCode=48 / 2.10.0，已安装到手机并核对版本。
+
 > **2026-12-19 更新：音频缓存 / 桌面歌词调整 / 本地音乐管理（2.9.0 / versionCode 47）**
 > 1. 应用内不显示桌面歌词：新增 `Foreground`（ActivityLifecycleCallbacks 计数前台）；
 >    `LyricsOverlay.hideTransient()` 只移除窗口不改开关偏好；PlaybackService 监听前后台，

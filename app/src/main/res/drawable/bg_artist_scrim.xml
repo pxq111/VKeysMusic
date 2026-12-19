@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <!-- Bottom fades into the page canvas; top stays dark enough for the white back arrow. -->
+    <gradient
+        android:angle="90"
+        android:centerColor="#99121212"
+        android:endColor="#33121212"
+        android:startColor="#FF121212"
+        android:type="linear" />
+</shape>

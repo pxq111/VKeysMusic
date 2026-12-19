@@ -17,19 +17,26 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * 本地音频缓存：播放成功后把流写入应用私有目录，下次播放同一首歌直接读本地文件。
+ * 本地音频缓存：播放成功后把流写入应用私有目录，下次播放同一首歌先用它立刻出声。
  *
- * <p>之前只有封面图有磁盘缓存，音频每次都要重新解析音源 + 连 CDN 缓冲，重开同一首歌会卡顿。
- * 现在按总预算 {@link #MAX_BYTES}（300MB，足够 30 首以上中等/高码率歌曲）做 LRU 淘汰：
- * 超出预算时删掉最久未使用的条目；单个文件超 {@link #MAX_ENTRY_BYTES} 的无损/视频流不缓存。</p>
+ * <p>缓存只作"替代起播"：高音质的流（码率高于 192kbps 或体积偏大）先用
+ * {@link AudioCompressor} 压成 AAC 128kbps 的 m4a 再缓存，低音质的小文件直接原样缓存；
+ * 播放时缓存先出声，同时照常解析音源，高音质流就绪后无缝接管（见 PlaybackService）。
+ * 总预算 {@link #MAX_BYTES}（300MB，约 30 首以上），超出按 LRU 淘汰最久未用的条目。</p>
  */
 final class AudioCache {
     private static final String TAG = "VKeysAudioCache";
     private static final String DIR = "audio-cache";
-    /** 缓存总预算：300MB ≈ 30 首左右 4 分钟 320kbps 歌曲。 */
+    /** 缓存总预算：300MB ≈ 30 首左右 4 分钟 128kbps 缓存歌曲。 */
     static final long MAX_BYTES = 300L * 1024L * 1024L;
-    /** 单文件上限；超出的多为 FLAC/视频流，占用太大不缓存。 */
+    /** 未压缩单文件上限；压缩失败时超过它的无损/视频流不缓存。 */
     private static final long MAX_ENTRY_BYTES = 30L * 1024L * 1024L;
+    /** 下载上限：无损/高码率也要先下完才能压缩，给足空间；超出的直接放弃。 */
+    private static final long MAX_DOWNLOAD_BYTES = 80L * 1024L * 1024L;
+    /** 码率高于此值才压缩成 AAC 128kbps；低于它的（如 128k m4a）直接原样缓存。 */
+    private static final long DIRECT_KBPS = 192L;
+    /** 时长未知时，靠体积判断是否值得压缩。 */
+    private static final long UNKNOWN_DURATION_COMPRESS_BYTES = 6L * 1024L * 1024L;
 
     private static final ExecutorService POOL = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "vkeys-audio-cache");
@@ -91,23 +98,61 @@ final class AudioCache {
                     File dir = dir(app);
                     if (!dir.isDirectory() && !dir.mkdirs()) return;
                     File part = new File(dir, base + ".part");
-                    long written = download(url, headers, part);
-                    if (written <= 0 || written > MAX_ENTRY_BYTES) {
+                    long written = download(url, headers, part, MAX_DOWNLOAD_BYTES);
+                    if (written <= 0 || written > MAX_DOWNLOAD_BYTES) {
                         //noinspection ResultOfMethodCallIgnored
                         part.delete();
                         Log.i(TAG, "skip caching '" + song.title + "' size=" + written);
                         return;
                     }
+                    // 高音质（文件大/码率高）先压缩成小体积 AAC 再缓存；低音质直接原样缓存。
+                    final boolean compress = shouldCompress(written, song);
+                    File source = part;
                     String ext = AudioDownloader.extensionFor(url);
+                    if (compress) {
+                        File squeezed = new File(dir, base + ".squeezed.part");
+                        boolean ok = AudioCompressor.compress(part, squeezed,
+                                AudioCompressor.DEFAULT_BITRATE);
+                        if (ok && squeezed.length() > 0 && squeezed.length() < written) {
+                            //noinspection ResultOfMethodCallIgnored
+                            part.delete();
+                            source = squeezed;
+                            ext = "m4a";
+                            Log.i(TAG, "compressed '" + song.title + "' " + written
+                                    + " -> " + squeezed.length() + " bytes");
+                        } else {
+                            // Compression unavailable: keep the original only if it fits.
+                            //noinspection ResultOfMethodCallIgnored
+                            squeezed.delete();
+                            if (written > MAX_ENTRY_BYTES) {
+                                //noinspection ResultOfMethodCallIgnored
+                                part.delete();
+                                Log.i(TAG, "skip caching '" + song.title
+                                        + "': transcode failed and raw is too large");
+                                return;
+                            }
+                        }
+                    }
+                    // Replace any older copy of the same song so a better source refreshes it.
+                    File[] existing = dir.listFiles();
+                    if (existing != null) {
+                        for (File f : existing) {
+                            if (f != null && f != source && f.getName().startsWith(base + ".")) {
+                                //noinspection ResultOfMethodCallIgnored
+                                f.delete();
+                            }
+                        }
+                    }
                     File out = new File(dir, base + "." + ext);
-                    if (!part.renameTo(out)) {
+                    if (!source.renameTo(out)) {
                         //noinspection ResultOfMethodCallIgnored
-                        part.delete();
+                        source.delete();
                         return;
                     }
                     out.setLastModified(System.currentTimeMillis());
                     Log.i(TAG, "cached '" + song.title + "' -> " + out.getName()
-                            + " " + out.length() + " bytes");
+                            + " " + out.length() + " bytes"
+                            + (compress ? " (compressed)" : " (direct)"));
                     prune(app);
                 } catch (Exception e) {
                     Log.w(TAG, "cache store failed for " + song.title + ": " + e.getMessage());
@@ -118,8 +163,21 @@ final class AudioCache {
         });
     }
 
-    private static long download(String url, Map<String, String> headers, File part)
-            throws Exception {
+    /**
+     * 是否值得压缩：码率高于 {@link #DIRECT_KBPS}（或有声书/短视频这类时长未知但体积偏大）
+     * 才重编码；码率本就很低的小文件原样缓存，省去转码耗时。
+     */
+    private static boolean shouldCompress(long bytes, Song song) {
+        long durationMs = song == null ? 0L : song.durationSec * 1000L;
+        if (durationMs > 30000L) {
+            long kbps = bytes * 8L / durationMs; // bits per ms == kbps
+            return kbps > DIRECT_KBPS;
+        }
+        return bytes > UNKNOWN_DURATION_COMPRESS_BYTES;
+    }
+
+    private static long download(String url, Map<String, String> headers, File part,
+                                 long maxBytes) throws Exception {
         HttpURLConnection conn = null;
         InputStream input = null;
         try {
@@ -143,7 +201,7 @@ final class AudioCache {
                 int n;
                 while ((n = input.read(buf)) != -1) {
                     total += n;
-                    if (total > MAX_ENTRY_BYTES) return total;
+                    if (total > maxBytes) return total;
                     out.write(buf, 0, n);
                 }
             }

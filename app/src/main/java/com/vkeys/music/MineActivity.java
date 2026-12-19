@@ -1,10 +1,15 @@
 package com.vkeys.music;
 
 import android.app.Activity;
-import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.os.Bundle;
+import android.view.Gravity;
 import android.view.View;
+import android.view.Window;
+import android.view.WindowManager;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -96,30 +101,57 @@ public class MineActivity extends Activity {
                 : count + " 首 · " + LocalLibrary.sizeLabel(bytes));
     }
 
-    /** 缓存管理：显示音频/封面缓存占用，可分别清空。 */
+    /** 缓存管理：应用内统一风格卡片（与字体选择弹窗一致），替代系统 AlertDialog。 */
     private void showCacheDialog() {
-        final int count = AudioCache.count(this);
-        final long audio = AudioCache.totalBytes(this);
-        final long covers = ImageLoader.diskBytes(this);
-        String message = "音频缓存：" + (count == 0 ? "无"
-                : count + " 首 · " + LocalLibrary.sizeLabel(audio))
-                + "\n封面缓存：" + (covers <= 0 ? "无" : LocalLibrary.sizeLabel(covers))
-                + "\n\n音频缓存上限 " + LocalLibrary.sizeLabel(AudioCache.MAX_BYTES)
-                + "，超出后自动清理最久未用的歌曲。";
-        new AlertDialog.Builder(this)
-                .setTitle("缓存管理")
-                .setMessage(message)
-                .setNegativeButton("关闭", null)
-                .setNeutralButton("清除封面缓存", (d, w) -> {
-                    ImageLoader.clearDisk(this);
-                    renderCache();
-                    Toast.makeText(this, "已清除封面缓存", Toast.LENGTH_SHORT).show();
-                })
-                .setPositiveButton("清空音频缓存", (d, w) -> {
-                    AudioCache.clear(this);
-                    renderCache();
-                    Toast.makeText(this, "已清空音频缓存", Toast.LENGTH_SHORT).show();
-                })
-                .show();
+        if (isFinishing()) return;
+        final Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dialog.setContentView(R.layout.dialog_cache);
+
+        final TextView audioValue = dialog.findViewById(R.id.cacheAudioValue);
+        final TextView coverValue = dialog.findViewById(R.id.cacheCoverValue);
+        refreshCacheDialog(audioValue, coverValue);
+
+        dialog.findViewById(R.id.cacheClearAudio).setOnClickListener(v -> {
+            AudioCache.clear(this);
+            renderCache();
+            refreshCacheDialog(audioValue, coverValue);
+            Toast.makeText(this, "已清空音频缓存", Toast.LENGTH_SHORT).show();
+        });
+        dialog.findViewById(R.id.cacheClearCover).setOnClickListener(v -> {
+            ImageLoader.clearDisk(this);
+            renderCache();
+            refreshCacheDialog(audioValue, coverValue);
+            Toast.makeText(this, "已清除封面缓存", Toast.LENGTH_SHORT).show();
+        });
+        dialog.findViewById(R.id.cacheDialogClose).setOnClickListener(v -> dialog.dismiss());
+
+        dialog.show();
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            WindowManager.LayoutParams params = window.getAttributes();
+            params.width = (int) (getResources().getDisplayMetrics().widthPixels * 0.88f);
+            params.height = WindowManager.LayoutParams.WRAP_CONTENT;
+            params.gravity = Gravity.CENTER;
+            params.dimAmount = 0.62f;
+            window.setAttributes(params);
+        }
+    }
+
+    /** Refreshes the two usage figures inside the open cache dialog. */
+    private void refreshCacheDialog(TextView audioValue, TextView coverValue) {
+        if (audioValue != null) {
+            int count = AudioCache.count(this);
+            long audioBytes = AudioCache.totalBytes(this);
+            audioValue.setText(count == 0
+                    ? "无缓存"
+                    : count + " 首 · " + LocalLibrary.sizeLabel(audioBytes));
+        }
+        if (coverValue != null) {
+            long covers = ImageLoader.diskBytes(this);
+            coverValue.setText(covers <= 0 ? "无" : LocalLibrary.sizeLabel(covers));
+        }
     }
 }
