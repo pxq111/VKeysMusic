@@ -1,5 +1,21 @@
 # VKeys Music 2.0 — 项目交接文档
 
+> **2026-12-19 更新（最新一次会话）：退出路径 / 歌单入口修复（2.8.6 / versionCode 44）**
+> 1. 静态代码审查（未真机、未截图、无 adb 模拟点击）发现并修复四类交互问题：
+>    - 桌面歌词无退出：控制面板加「关闭桌面歌词」按钮（`OverlayPanel` 新增 onClose 回调），
+>      通知栏加「关闭歌词」动作；复用原先定义了却无任何 UI 调用的 `ACTION_HIDE_OVERLAY`。
+>      锁定态 `FLAG_NOT_TOUCHABLE` 时可从通知栏关闭。面板高度 132→176dp 容纳新按钮。
+>    - 「最近播放」「我的」两个独立 Activity 补左上角返回箭头（复用 `@drawable/ic_back`）。
+>    - 播放页「更多」菜单加「加入歌单」（调 `PlaylistPicker.show`），空歌单提示指向该真实入口；
+>      QQ 歌单导入弹窗点击后立即 dismiss。加歌仍在搜索页/AI页长按，入口现在是两处。
+>    - 「自定义 JS 插件」明确标注实验性/暂未启用——遵守 MD「不执行任意代码」纪律，不改执行逻辑。
+> 2. 未触碰 `PlaybackService` 播放队列/竞速/降级兜底，仅加通知栏 action 分支调用已有的 hide。
+> 3. SemVer PATCH：build.gradle 2.8.5→2.8.6 / vc 44，AboutActivity.CHANGELOG 同步；
+>    `clean :app:assembleDebug` 构建成功，APK 12.4MB，aapt 核对 versionCode=44/2.8.6 一致。
+>    git commit `65f49f8`。构建沿用已知规避法：JDK 复制到 %TEMP%、env -i 最小环境、
+>    `-Pandroid.aapt2FromMavenOverride` 指向临时 aapt2。
+>    **未做真机安装验证（按 MD 默认不 adb）**；如需可请主人授权后安装冒烟测试。
+
 > **2026-11-29 更新（最新一次会话）：音源 API 预设下拉**
 > 1. 探测了主人列的 13 个社区接口（脚本留在 `tools/probe_apis.py` / `probe_apis2.py`，
 >    原始结果 `tools/api_probe_result.json`）。结论：**只有 GD音乐台能稳定「搜索→直链」**，
