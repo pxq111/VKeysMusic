@@ -766,6 +766,9 @@ public class BilibiliMusicSource extends MusicSource {
     /** Cached subtitle LRC per "bvid|cid", so a re-ask costs no request. */
     private final java.util.Map<String, String> subtitleCache =
             java.util.Collections.synchronizedMap(new java.util.HashMap<>());
+    /** "bvid|cid|mid|title" → reconciled lyric (B站时间轴+QQ文本, or cleaned QQ text). */
+    private final java.util.Map<String, String> reconciledCache =
+            java.util.Collections.synchronizedMap(new java.util.HashMap<>());
     /**
      * Videos found to carry <b>no</b> subtitles, with the time they were checked.
      *
@@ -866,7 +869,7 @@ public class BilibiliMusicSource extends MusicSource {
         String cached = subtitleCache.get(key);
         if (cached != null) {
             Log.d(TAG, "lyricsFor: 命中字幕缓存 " + key + " " + cached.length() + " chars");
-            return cached;
+            return reconcileWithQqLyrics(song, cached, key);
         }
         if (recentlyHadNoSubtitle(key)) {
             Log.d(TAG, "lyricsFor: " + key + " 近期确认无字幕，降级全局搜索");
@@ -877,7 +880,10 @@ public class BilibiliMusicSource extends MusicSource {
             String lrc = fetchSubtitleLrc(bvid, cid, servedCookie);
             // Cache positive results only: an empty answer may mean "not indexed yet", and a
             // permanent negative would hide a subtitle that appears a moment later.
-            if (!lrc.isEmpty()) subtitleCache.put(key, lrc);
+            if (!lrc.isEmpty()) {
+                subtitleCache.put(key, lrc);
+                return reconcileWithQqLyrics(song, lrc, key);
+            }
             return lrc;
         } catch (NoSubtitleException e) {
             // A definite "this upload has no caption track": remember it (for a while) so the
@@ -891,6 +897,63 @@ public class BilibiliMusicSource extends MusicSource {
                     + " " + e.getMessage());
             return "";
         }
+    }
+
+    /**
+     * Cross-checks the B站 subtitle against QQ Music's lyric text.
+     *
+     * <p>Agreement is judged by a character-level error rate after stripping QQ's leading
+     * credit block (作词/作曲/编曲… which subtitles never contain). Low error → keep B站's
+     * timeline but use QQ's text. High error → the subtitle is wrong, use QQ's lyric as-is.
+     * No QQ lyric available → keep the subtitle untouched.</p>
+     */
+    private String reconcileWithQqLyrics(Song song, String subtitleLrc, String videoKey) {
+        if (song == null || subtitleLrc == null || subtitleLrc.isEmpty()) return subtitleLrc;
+        String cacheKey = videoKey + "|" + song.mid + "|" + song.title;
+        String hit = reconciledCache.get(cacheKey);
+        if (hit != null) return hit;
+        String qq = qqLyricFor(song);
+        if (qq == null || qq.trim().isEmpty()) {
+            reconciledCache.put(cacheKey, subtitleLrc);
+            return subtitleLrc;
+        }
+        try {
+            LyricAligner.Result r = LyricAligner.reconcile(subtitleLrc, qq);
+            if (r == null) {
+                reconciledCache.put(cacheKey, subtitleLrc);
+                return subtitleLrc;
+            }
+            Log.i(TAG, "字幕比对 " + videoKey + ": 错误率="
+                    + String.format(java.util.Locale.ROOT, "%.1f%%", r.errorRate * 100.0)
+                    + (r.merged ? " → 采用 B站时间轴 + QQ 文本" : " → 字幕与 QQ 歌词差异过大，改用 QQ 歌词"));
+            reconciledCache.put(cacheKey, r.lrc);
+            return r.lrc;
+        } catch (Exception e) {
+            Log.w(TAG, "subtitle reconcile failed: " + e.getMessage());
+            return subtitleLrc;
+        }
+    }
+
+    /** QQ Music lyric used as reference for the subtitle check (supports bili: songs). */
+    private static String qqLyricFor(Song song) {
+        if (song == null) return "";
+        try {
+            String mid = song.mid == null ? "" : song.mid.trim();
+            if (!mid.isEmpty() && !mid.startsWith("bili:")) {
+                String lrc = ApiClient.getLyrics(mid, song.id);
+                if (lrc != null && !lrc.trim().isEmpty()) return lrc;
+            }
+            if (song.title == null || song.title.trim().isEmpty()) return "";
+            // B站行携带的是 bili:<bvid>，不是 QQ songmid；用歌名+歌手找曲库版本。
+            Song catalogue = SongResolver.resolveCatalogue(song.title, song.artist);
+            if (catalogue != null && catalogue.hasMid() && !catalogue.mid.startsWith("bili:")) {
+                String lrc = ApiClient.getLyrics(catalogue.mid, catalogue.id);
+                if (lrc != null && !lrc.trim().isEmpty()) return lrc;
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "QQ lyric lookup for subtitle check failed: " + e.getMessage());
+        }
+        return "";
     }
 
     /**
@@ -1044,18 +1107,24 @@ public class BilibiliMusicSource extends MusicSource {
         // starts with "ai-" and not with "zh" — a single pass that only recognises "zh" would
         // silently prefer an English track over the Chinese AI subtitle that is actually there.
         JSONObject chosen = null;
-        for (int i = 0; i < list.length() && chosen == null; i++) {
+        JSONObject aiZh = null;
+        JSONObject any = null;
+        for (int i = 0; i < list.length(); i++) {
             JSONObject item = list.optJSONObject(i);
             if (item == null) continue;
+            if (any == null) any = item;
             String lan = Song.str(item, "lan").toLowerCase(java.util.Locale.ROOT);
-            if (lan.startsWith("zh") || lan.contains("zh")) chosen = item;
-        }
-        if (chosen == null) {
-            for (int i = 0; i < list.length() && chosen == null; i++) {
-                JSONObject item = list.optJSONObject(i);
-                if (item != null) chosen = item;
+            if (!lan.contains("zh")) continue;
+            // B站把自动识别字幕标成 ai-zh（语音识别，常有同音错字），人工字幕则是 zh-CN/zh-Hans。
+            // 优先人工中文轨；只有没有人工轨时才退回 AI 字幕。
+            if (lan.startsWith("ai-")) {
+                if (aiZh == null) aiZh = item;
+            } else if (chosen == null) {
+                chosen = item;
             }
         }
+        if (chosen == null) chosen = aiZh;
+        if (chosen == null) chosen = any;
         if (chosen == null) return "";
         String url = Song.str(chosen, "subtitle_url");
         if (url.isEmpty()) {

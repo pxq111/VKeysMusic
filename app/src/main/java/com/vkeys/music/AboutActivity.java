@@ -61,6 +61,12 @@ public class AboutActivity extends Activity {
     private static final List<Release> RELEASES = new ArrayList<>();
 
     static {
+        RELEASES.add(new Release("2.8.7  (PATCH · B站字幕与 QQ 歌词交叉校验)",
+                "B站字幕先和 QQ 歌词比对：一致时用 B站时间轴 + QQ 文本，差异过大改用 QQ 歌词",
+                "先去掉了 QQ 歌词最开头的作词/作曲/编曲/制作人等署名段（B站字幕没有这一段），避免对齐错位",
+                "低差异：保留 B站时间帧，替换为 QQ 的准确文本，修正 AI 字幕的同音错字",
+                "高差异：判定字幕不可信，直接使用 QQ 歌词",
+                "B站字幕轨优先选用人工中文轨，只有没有人工轨时才退回 AI 自动字幕"));
         RELEASES.add(new Release("2.8.6  (PATCH · 退出路径与歌单入口修复)",
                 "补齐桌面歌词/两个页面的退出方式，让加歌入口可被找到，清理误导性提示",
                 "桌面歌词点开的控制面板新增「关闭桌面歌词」按钮，通知栏新增「关闭歌词」动作",

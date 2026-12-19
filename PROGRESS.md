@@ -1,6 +1,18 @@
 # VKeys Music 2.0 — 项目交接文档
 
-> **2026-12-19 更新（最新一次会话）：退出路径 / 歌单入口修复（2.8.6 / versionCode 44）**
+> **2026-12-19 更新（最新一次会话）：B站字幕与 QQ 歌词交叉校验（2.8.7 / versionCode 45）**
+> 1. 新增 `LyricAligner.java`：先把 QQ 歌词开头的作词/作曲/编曲/制作人等署名段去掉
+>    （B站字幕肯定没有这一段，不去掉会错位），再与 B站字幕做字符级编辑距离比对。
+>    - 错误率 ≤ 30%：用 B站时间帧 + QQ 文本（修正 AI 字幕同音错字，保留视频真实时间轴）。
+>    - 错误率 > 30%：判定字幕不可信，改用 QQ 歌词（去掉署名段）。
+>    - 无 QQ 歌词可比：保留 B站字幕原样。
+> 2. `BilibiliMusicSource.lyricsFor` 接入比对（带 `reconciledCache`，避免重试循环重复请求）；
+>    为 `bili:` 歌曲用 `SongResolver.resolveCatalogue` 找 QQ 版本取歌词。
+> 3. `fetchSubtitleLrc` 字幕轨改为优先人工中文轨（非 `ai-`），没有时才退回 `ai-zh` 自动字幕。
+> 4. `clean :app:assembleDebug` 构建成功，APK 12.4MB，aapt 核对 versionCode=45/2.8.7，
+>    已 `adb install -r` 安装到 ADUNUT6611004304 并核对手机端版本一致。
+
+> **2026-12-19 更新：退出路径 / 歌单入口修复（2.8.6 / versionCode 44）**
 > 1. 静态代码审查（未真机、未截图、无 adb 模拟点击）发现并修复四类交互问题：
 >    - 桌面歌词无退出：控制面板加「关闭桌面歌词」按钮（`OverlayPanel` 新增 onClose 回调），
 >      通知栏加「关闭歌词」动作；复用原先定义了却无任何 UI 调用的 `ACTION_HIDE_OVERLAY`。

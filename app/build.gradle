@@ -96,8 +96,10 @@ android {
         //         最近播放/我的 gained visible back arrows; the player's 更多 menu gained 加入歌单
         //         so the empty-playlist hint finally points at a working entry; QQ playlist import
         //         now dismisses its picker on tap; the JS plugin entry is labelled as not enabled.
-        versionCode 44
-        versionName "2.8.6"
+        //   2.8.7 PATCH: B站字幕与 QQ 歌词交叉比对（去掉 QQ 开头词曲作者署名段后算字符错误率）：
+        //         错误率低 → 用 B站时间帧 + QQ 文本；错误率过高 → 改用 QQ 歌词；字幕轨优先人工中文轨。
+        versionCode 45
+        versionName "2.8.7"
         resConfigs "zh", "en"
     }
 
