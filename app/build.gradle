@@ -98,8 +98,10 @@ android {
         //         now dismisses its picker on tap; the JS plugin entry is labelled as not enabled.
         //   2.8.7 PATCH: B站字幕与 QQ 歌词交叉比对（去掉 QQ 开头词曲作者署名段后算字符错误率）：
         //         错误率低 → 用 B站时间帧 + QQ 文本；错误率过高 → 改用 QQ 歌词；字幕轨优先人工中文轨。
-        versionCode 45
-        versionName "2.8.7"
+        //   2.8.8 PATCH: 播放页「更多」底部面板可退出 — 点遮罩空白处关闭、右上角新增 × 关闭键、
+        //         下拉把手可下滑关闭。
+        versionCode 46
+        versionName "2.8.8"
         resConfigs "zh", "en"
     }
 

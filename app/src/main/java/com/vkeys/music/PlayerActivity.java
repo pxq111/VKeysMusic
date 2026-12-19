@@ -17,6 +17,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -24,6 +25,7 @@ import android.view.WindowManager;
 import android.view.animation.DecelerateInterpolator;
 import android.view.animation.OvershootInterpolator;
 import android.widget.BaseAdapter;
+import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -420,44 +422,108 @@ public class PlayerActivity extends Activity {
      */
     private void showMoreMenu() {
         final Dialog sheet = new Dialog(this, android.R.style.Theme_Translucent_NoTitleBar);
-        sheet.setContentView(buildMoreSheet(sheet));
+        View content = buildMoreSheet(sheet);
+
+        // Full-screen transparent scrim so the dimmed blank area belongs to the dialog and a
+        // tap there dismisses the sheet. The window used to wrap only the sheet's own height,
+        // which let blank-area touches fall through to the player underneath and close nothing.
+        FrameLayout scrim = new FrameLayout(this);
+        scrim.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        scrim.setBackgroundColor(Color.TRANSPARENT);
+        scrim.setOnClickListener(v -> sheet.dismiss());
+        FrameLayout.LayoutParams contentLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        contentLp.gravity = Gravity.BOTTOM;
+        scrim.addView(content, contentLp);
+
+        sheet.setContentView(scrim);
         Window window = sheet.getWindow();
         if (window != null) {
             window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT);
-            window.setGravity(Gravity.BOTTOM);
+                    ViewGroup.LayoutParams.MATCH_PARENT);
             window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             WindowManager.LayoutParams lp = window.getAttributes();
             lp.dimAmount = 0.5f;
             lp.flags |= WindowManager.LayoutParams.FLAG_DIM_BEHIND;
             window.setAttributes(lp);
         }
+        sheet.setCanceledOnTouchOutside(true);
         sheet.show();
     }
 
-    /** Builds the sheet view: a grabber, a title and two tappable rows. */
+    /** Builds the sheet view: a drag handle, a title with a close button, and the rows. */
     private View buildMoreSheet(final Dialog sheet) {
         int pad = dp(20);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundResource(R.drawable.bg_dialog);
-        root.setPadding(pad, dp(12), pad, dp(20));
+        root.setPadding(pad, dp(10), pad, dp(18));
         root.setClickable(true);
 
+        // Drag handle: an enlarged touch strip around the visible pill. Pulling it down past
+        // the threshold dismisses the sheet — the gesture people expect from a bottom sheet.
+        FrameLayout handle = new FrameLayout(this);
+        handle.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(26)));
         View grabber = new View(this);
         grabber.setBackgroundResource(R.drawable.bg_pager_dot_active);
-        LinearLayout.LayoutParams gLp = new LinearLayout.LayoutParams(dp(36), dp(4));
-        gLp.gravity = Gravity.CENTER_HORIZONTAL;
-        gLp.bottomMargin = dp(16);
-        grabber.setLayoutParams(gLp);
-        root.addView(grabber);
+        FrameLayout.LayoutParams gLp = new FrameLayout.LayoutParams(dp(36), dp(4));
+        gLp.gravity = Gravity.CENTER;
+        handle.addView(grabber, gLp);
+        final float[] startY = new float[1];
+        handle.setOnTouchListener((v, event) -> {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    startY[0] = event.getRawY();
+                    return true;
+                case MotionEvent.ACTION_MOVE: {
+                    float dy = event.getRawY() - startY[0];
+                    if (dy < 0f) dy = 0f;
+                    root.setTranslationY(dy);
+                    return true;
+                }
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL: {
+                    float dy = event.getRawY() - startY[0];
+                    if (event.getActionMasked() == MotionEvent.ACTION_UP && dy > dp(56)) {
+                        sheet.dismiss();
+                    } else {
+                        root.animate().translationY(0f).setDuration(160).start();
+                    }
+                    return true;
+                }
+                default:
+                    return false;
+            }
+        });
+        root.addView(handle);
+
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(0, 0, 0, dp(8));
 
         TextView title = new TextView(this);
         title.setText("更多");
         title.setTextColor(getColor(R.color.text_primary));
         title.setTextSize(16);
-        title.setPadding(0, 0, 0, dp(8));
-        root.addView(title);
+        title.setLayoutParams(new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        header.addView(title);
+
+        ImageView close = new ImageView(this);
+        close.setImageResource(R.drawable.ic_close_white);
+        close.setColorFilter(getColor(R.color.text_secondary));
+        close.setContentDescription("关闭");
+        close.setBackgroundResource(R.drawable.bg_icon_button);
+        int closeSize = dp(30);
+        close.setPadding(dp(6), dp(6), dp(6), dp(6));
+        close.setLayoutParams(new LinearLayout.LayoutParams(closeSize, closeSize));
+        close.setOnClickListener(v -> sheet.dismiss());
+        header.addView(close);
+
+        root.addView(header);
 
         root.addView(moreRow(R.drawable.ic_playlist, "加入歌单",
                 "把当前这首歌收进本机歌单", v -> {
