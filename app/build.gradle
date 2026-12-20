@@ -124,8 +124,11 @@ android {
         //         旧播放器淡出新播放器淡入，杜绝空窗）、音频焦点闪避（导航/通知降音量不硬停）、
         //         淡出工具化 VolumeRamp、缓存音频离线响度归一化与有效首尾检测（LoudnessMeter），
         //         「我的」页新增音频增强设置（淡化时长/响度开关）。不动竞速/降级/队列逻辑。
-        versionCode 56
-        versionName "2.14.0"
+        //   2.14.1 PATCH: 新增平台自带图形均衡器（AudioEffects）——所有播放器共享一个 audio
+        //         session，一个 Equalizer 实例全局生效；8 种预设（关闭/流行/摇滚/爵士/古典/
+        //         人声/电子/低音增强），音频增强弹窗内即时切换。
+        versionCode 57
+        versionName "2.14.1"
         resConfigs "zh", "en"
     }
 

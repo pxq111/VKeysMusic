@@ -104,7 +104,10 @@ public class MineActivity extends Activity {
         int ms = PlaybackService.readCrossfadeMs(this);
         String fade = ms <= 0 ? "淡化关" : (ms / 1000) + "s 淡化";
         String loud = PlaybackService.readLoudnessEnabled(this) ? "响度开" : "响度关";
-        audioFxValue.setText(fade + " · " + loud);
+        int eq = AudioEffects.loadPreset(this);
+        String eqName = eq >= 0 && eq < AudioEffects.PRESET_NAMES.length
+                ? AudioEffects.PRESET_NAMES[eq] : "关闭";
+        audioFxValue.setText(fade + " · " + loud + " · " + eqName);
     }
 
     /** Updates the 缓存管理 row with the current audio-cache usage. */
@@ -212,6 +215,42 @@ public class MineActivity extends Activity {
             }
         };
         redraw[0].run();
+
+        // 均衡器预设：两行胶囊，选中态用主色；点击即时广播给播放服务。
+        final LinearLayout eqRow1 = dialog.findViewById(R.id.fxEqRow1);
+        final LinearLayout eqRow2 = dialog.findViewById(R.id.fxEqRow2);
+        final Runnable[] redrawEq = new Runnable[1];
+        redrawEq[0] = () -> {
+            eqRow1.removeAllViews();
+            eqRow2.removeAllViews();
+            final int current = AudioEffects.loadPreset(this);
+            for (int i = 0; i < AudioEffects.PRESET_NAMES.length; i++) {
+                final int preset = i;
+                TextView chip = new TextView(this);
+                chip.setText(AudioEffects.PRESET_NAMES[i]);
+                chip.setGravity(android.view.Gravity.CENTER);
+                chip.setTextSize(11);
+                chip.setPadding(2, 12, 2, 12);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                        0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+                if (i % 4 > 0) lp.leftMargin = 5;
+                chip.setLayoutParams(lp);
+                boolean selected = current == i;
+                chip.setBackgroundResource(selected
+                        ? R.drawable.bg_button_primary : R.drawable.bg_button_ghost);
+                chip.setTextColor(getResources().getColor(selected
+                        ? android.R.color.white : R.color.text_secondary));
+                chip.setOnClickListener(v -> {
+                    Intent eq = new Intent(this, PlaybackService.class);
+                    eq.setAction(PlaybackService.ACTION_SET_EQ);
+                    eq.putExtra(PlaybackService.EXTRA_EQ_PRESET, preset);
+                    startService(eq);
+                    redrawEq[0].run();
+                });
+                (i < 4 ? eqRow1 : eqRow2).addView(chip);
+            }
+        };
+        redrawEq[0].run();
 
         final Runnable refreshLoud = () -> {
             boolean on = PlaybackService.readLoudnessEnabled(this);

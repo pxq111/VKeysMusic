@@ -1,5 +1,16 @@
 # VKeys Music 2.0 — 项目交接文档
 
+> **2026-12-20 更新：图形均衡器音效（2.14.1 / versionCode 57）**
+> 1. `AudioEffects.java`：平台自带 Equalizer 封装（无第三方库）。服务 onCreate 用
+>    `AudioManager.generateAudioSessionId()` 生成一个共享 session id，所有播放器——
+>    preparePlayer 里 `new MediaPlayer` 后、以及 `PrewarmPlayer.prepare(..., sessionId)`——
+>    都 `setAudioSessionId(shared)`，因此一个 Equalizer 实例对所有播放器（含缓存替代、
+>    crossfade 两个、预热）全局生效，切歌/重建不丢。
+> 2. 8 种预设（关闭/流行/摇滚/爵士/古典/人声/电子/低音增强），5 段 dB 增益按设备实际
+>    频段数自适应；关闭时 release 效果器零占用；创建/应用失败一律降级关闭不影响播放。
+> 3. 设置持久化 `audio_fx/eq_preset`；`ACTION_SET_EQ` 广播即时切换；「我的」→ 音频增强
+>    弹窗加两行预设胶囊，摘要行显示当前 EQ。clean 编译 + 装机核对 2.14.1/57 通过。
+
 > **2026-12-20 更新：交叉淡化与智能音量（2.14.0 / versionCode 56）**
 > 借鉴商业播放器听感，全部为外围音量/焦点逻辑，未动竞速/降级/队列核心：
 > 1. `VolumeRamp.java`：等功率音量渐变工具。EASE_IN=sin(t·π/2)、EASE_OUT=1-cos(t·π/2)

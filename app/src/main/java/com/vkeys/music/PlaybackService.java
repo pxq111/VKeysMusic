@@ -146,6 +146,9 @@ public class PlaybackService extends Service {
     public static final String ACTION_PLAY_INDEX = "com.vkeys.music.action.PLAY_INDEX";
     /** 睡眠定时：设置分钟数（EXTRA_SLEEP_MINUTES），0 表示取消；-1 表示播完当前曲。 */
     public static final String ACTION_SET_SLEEP = "com.vkeys.music.action.SET_SLEEP";
+    /** 切换图形均衡器预设（EXTRA_EQ_PRESET）。 */
+    public static final String ACTION_SET_EQ = "com.vkeys.music.action.SET_EQ";
+    public static final String EXTRA_EQ_PRESET = "eq_preset";
     /** 队列编辑：把 EXTRA_QUEUE_FROM 位置的歌曲移到 EXTRA_QUEUE_TO。 */
     public static final String ACTION_QUEUE_MOVE = "com.vkeys.music.action.QUEUE_MOVE";
     /** 队列编辑：删除 EXTRA_QUEUE_INDEX 位置的歌曲。 */
@@ -574,6 +577,9 @@ public class PlaybackService extends Service {
     private boolean crossfadeRequested = false;
     /** 缓存替代播放时的有效结尾（毫秒），<0 表示按文件时长。 */
     private int cacheEffectiveEndMs = -1;
+    /** 所有播放器共用的 audio session id，EQ 挂在其上。 */
+    private int audioSessionId = 0;
+    private AudioEffects audioEffects;
 
     private static final String PREFS_AUDIO_FX = "audio_fx";
     private static final String KEY_CROSSFADE_MS = "crossfade_ms";
@@ -670,6 +676,10 @@ public class PlaybackService extends Service {
                 .getFloat("loudness_gain", 1.0f);
         restoreQueue();
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        // 所有播放器共享一个 audio session，EQ 只需一个实例即可全局生效。
+        audioSessionId = AudioEffects.newSharedSessionId(this);
+        audioEffects = AudioEffects.get(audioSessionId);
+        if (audioEffects != null) audioEffects.applyPreset(AudioEffects.loadPreset(this));
         createNotificationChannel();
         // The session must exist before the first startForeground, otherwise Android renders the
         // notification as a plain alert on the first song.
@@ -767,6 +777,9 @@ public class PlaybackService extends Service {
                 break;
             case ACTION_SET_SPEED:
                 setPlaybackSpeed(intent.getFloatExtra(EXTRA_SPEED, 1.0f));
+                break;
+            case ACTION_SET_EQ:
+                setEqPreset(intent.getIntExtra(EXTRA_EQ_PRESET, AudioEffects.PRESET_OFF));
                 break;
             case ACTION_SYNC:
                 broadcastState(true);
@@ -2603,6 +2616,13 @@ public class PlaybackService extends Service {
         try {
             final MediaPlayer mp = new MediaPlayer();
             player = mp;
+            if (audioSessionId != 0) {
+                try {
+                    mp.setAudioSessionId(audioSessionId);
+                } catch (Exception e) {
+                    Log.w(TAG, "setAudioSessionId failed: " + e.getMessage());
+                }
+            }
             AudioAttributes attributes = new AudioAttributes.Builder()
                     .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                     .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -3170,6 +3190,13 @@ public class PlaybackService extends Service {
         broadcastState(false);
     }
 
+    /** 切换均衡器预设，即时生效并持久化。 */
+    private void setEqPreset(int preset) {
+        AudioEffects.savePreset(this, preset);
+        if (audioEffects != null) audioEffects.applyPreset(preset);
+        broadcastState(false);
+    }
+
     /** Applies the saved speed to a freshly prepared player before it starts. */
     private void applyPlaybackSpeed(MediaPlayer mp) {
         if (mp == null || playbackSpeed == 1.0f) return;
@@ -3531,7 +3558,7 @@ public class PlaybackService extends Service {
                     return;
                 }
                 PrewarmPlayer.get().prepare(getApplicationContext(),
-                        PrewarmPlayer.mediaAttributes(), songKey, url, sourceId);
+                        PrewarmPlayer.mediaAttributes(), songKey, url, sourceId, audioSessionId);
             } catch (Exception e) {
                 Log.e("Prewarm", "预热失败原因: 调度异常 " + e, e);
             }
@@ -4588,6 +4615,7 @@ public class PlaybackService extends Service {
         // open CDN connection, so it must be released here or it leaks the audio decoder.
         PreloadCache.get().shutdown();
         PrewarmPlayer.get().reset("服务销毁");
+        if (audioEffects != null) audioEffects.release();
         super.onDestroy();
     }
 

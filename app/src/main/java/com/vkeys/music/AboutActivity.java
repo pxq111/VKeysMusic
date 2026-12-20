@@ -61,6 +61,11 @@ public class AboutActivity extends Activity {
     private static final List<Release> RELEASES = new ArrayList<>();
 
     static {
+        RELEASES.add(new Release("2.14.1  (PATCH · 图形均衡器音效)",
+                "补齐商业播放器标配的音效：平台自带图形均衡器，8 种预设即时切换",
+                "所有播放器（含预热、缓存替代、交叉淡化）共享一个 audio session，一个 EQ 全局生效",
+                "预设：关闭/流行/摇滚/爵士/古典/人声/电子/低音增强，按设备实际频段数自适应",
+                "在「我的」→ 音频增强里切换，即时生效并记忆；关闭时释放效果器零占用"));
         RELEASES.add(new Release("2.14.0  (MINOR · 交叉淡化与智能音量)",
                 "借鉴商业播放器的听觉体验：切歌交叉淡化、导航闪避、响度归一化",
                 "等功率(cos²/sin²)交叉淡化：仅自动切歌且下一首已预热时触发，旧歌淡出新歌淡入，中点不掉音",

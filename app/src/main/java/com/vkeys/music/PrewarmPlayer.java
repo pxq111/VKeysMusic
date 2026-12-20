@@ -138,7 +138,7 @@ final class PrewarmPlayer {
      */
     synchronized boolean prepare(final Context context, final AudioAttributes attributes,
                                  final String songKey, final String nextUrl,
-                                 final String source) {
+                                 final String source, final int sessionId) {
         if (nextUrl == null || nextUrl.trim().isEmpty()) {
             Log.e(TAG, "预热跳过: URL 为空 key=" + songKey);
             return false;
@@ -182,6 +182,13 @@ final class PrewarmPlayer {
             return false;
         }
         player = mp;
+        if (sessionId != 0) {
+            try {
+                mp.setAudioSessionId(sessionId);
+            } catch (Exception e) {
+                Log.w(TAG, "预热 setAudioSessionId 失败: " + e.getMessage());
+            }
+        }
 
         mp.setOnPreparedListener(mediaPlayer -> {
             synchronized (PrewarmPlayer.this) {
