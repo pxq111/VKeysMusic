@@ -1,5 +1,21 @@
 # VKeys Music 2.0 — 项目交接文档
 
+> **2026-12-20 更新：交叉淡化与智能音量（2.14.0 / versionCode 56）**
+> 借鉴商业播放器听感，全部为外围音量/焦点逻辑，未动竞速/降级/队列核心：
+> 1. `VolumeRamp.java`：等功率音量渐变工具。EASE_IN=sin(t·π/2)、EASE_OUT=1-cos(t·π/2)
+>    配对时两路功率和恒为 1（中点不掉 6dB）；LINEAR 用于焦点闪避。纯逻辑无状态。
+> 2. 交叉淡化：`maybeStartCrossfade()` 在 ticker 判定——crossfadeMs>0、非暂停、非试听、
+>    非缓存替代、非"播完当前曲"睡眠、确为自动连续（非单曲循环/顺序末首）、下一首预热已就绪。
+>    旧播放器摘到独立 `fadeOutPlayer` 淡出并解监听（防二次切歌），新歌在 adoptWarmPlayer/
+>    preparePlayer 起播点 `prepareCrossfadeIn`(压0)/`finishCrossfadeIn`(淡入)。无预热就不交叉走原硬切。
+> 3. 焦点闪避：`setWillPauseWhenDucked(false)`，LOSS_TRANSIENT/CAN_DUCK → 平滑降到 35% 不暂停，
+>    GAIN 升回；永久 LOSS 仍暂停。睡眠淡出改用 VolumeRamp。
+> 4. 响度归一化 + 有效首尾：`LoudnessMeter.analyze()` 在缓存落盘后离线抽样解码，算 RMS 增益
+>    （clamp 0.75~1.3）与有效首尾写 `.meta` sidecar（AudioCache 的 find/count/prune 已排除 .meta）。
+>    缓存命中时套 `loudnessGain`；crossfade 用有效结尾提前触发消除尾部静音空档。失败一律中性回退。
+> 5. 「我的」页新增"音频增强"行 + `dialog_audio_fx.xml`：淡化时长(关/1/2/3/5秒)与响度开关，
+>    存 PREFS_AUDIO_FX，ticker/缓存命中处实时读，无需重启服务。clean 编译 + 装机核对 2.14.0/56 通过。
+
 > **2026-12-20 更新：AI 每日自动推荐与对话复用修复（2.13.1 / versionCode 55）**
 > 1. 自动推送：`AiAutoPusher.maybePush(MainActivity)` 在首页 onCreate 延迟 4s 检查——
 >    已登录豆包 && 没在忙 && `AiRecommender.generatedToday()==false` 时后台静默跑一次推荐，

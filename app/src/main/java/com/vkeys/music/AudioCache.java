@@ -73,7 +73,8 @@ final class AudioCache {
         if (files == null) return null;
         for (File f : files) {
             String n = f.getName();
-            if (n.startsWith(base + ".") && !n.endsWith(".part") && f.isFile() && f.length() > 0) {
+            if (n.startsWith(base + ".") && !n.endsWith(".part") && !n.endsWith(".meta")
+                    && f.isFile() && f.length() > 0) {
                 return f;
             }
         }
@@ -153,6 +154,9 @@ final class AudioCache {
                     Log.i(TAG, "cached '" + song.title + "' -> " + out.getName()
                             + " " + out.length() + " bytes"
                             + (compress ? " (compressed)" : " (direct)"));
+                    // 离线分析响度增益与有效首尾，写入 sidecar，供播放层套用。
+                    LoudnessMeter.Analysis a = LoudnessMeter.analyze(out);
+                    writeMeta(app, base, a);
                     prune(app);
                 } catch (Exception e) {
                     Log.w(TAG, "cache store failed for " + song.title + ": " + e.getMessage());
@@ -225,7 +229,7 @@ final class AudioCache {
         List<File> sorted = new ArrayList<>();
         long total = 0;
         for (File f : files) {
-            if (!f.isFile() || f.getName().endsWith(".part")) continue;
+            if (!f.isFile() || f.getName().endsWith(".part") || f.getName().endsWith(".meta")) continue;
             sorted.add(f);
             total += f.length();
         }
@@ -243,7 +247,9 @@ final class AudioCache {
         if (files == null) return 0;
         long total = 0;
         for (File f : files) {
-            if (f.isFile() && !f.getName().endsWith(".part")) total += f.length();
+            if (f.isFile() && !f.getName().endsWith(".part") && !f.getName().endsWith(".meta")) {
+                total += f.length();
+            }
         }
         return total;
     }
@@ -253,7 +259,7 @@ final class AudioCache {
         if (files == null) return 0;
         int count = 0;
         for (File f : files) {
-            if (f.isFile() && !f.getName().endsWith(".part")) count++;
+            if (f.isFile() && !f.getName().endsWith(".part") && !f.getName().endsWith(".meta")) count++;
         }
         return count;
     }
@@ -265,6 +271,75 @@ final class AudioCache {
             if (f.isFile() && !f.delete()) {
                 Log.w(TAG, "failed to delete " + f.getName());
             }
+        }
+    }
+
+    // ---- 离线响度 / 有效首尾元数据 ------------------------------------------------
+
+    private static File metaFile(Context context, String base) {
+        return new File(dir(context), base + ".meta");
+    }
+
+    private static void writeMeta(Context context, String base, LoudnessMeter.Analysis a) {
+        if (a == null) return;
+        try {
+            File f = metaFile(context, base);
+            //noinspection ResultOfMethodCallIgnored
+            f.delete();
+            try (OutputStream out = new FileOutputStream(f)) {
+                String text = String.format(java.util.Locale.ROOT, "%.4f|%d|%d",
+                        a.gain, a.headMs, a.tailMs);
+                out.write(text.getBytes("UTF-8"));
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "write meta failed: " + e.getMessage());
+        }
+    }
+
+    private static String[] readMeta(Context context, String base) {
+        File f = metaFile(context, base);
+        if (!f.isFile()) return null;
+        try {
+            byte[] bytes = new byte[(int) Math.min(f.length(), 1024L)];
+            java.io.InputStream in = new java.io.FileInputStream(f);
+            try {
+                int n = in.read(bytes);
+                if (n <= 0) return null;
+                return new String(bytes, 0, n, "UTF-8").trim().split("\\|");
+            } finally {
+                in.close();
+            }
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** 缓存歌曲的响度增益；无元数据或异常时返回 1（中性）。 */
+    static float gainFor(Context context, Song song) {
+        if (context == null || song == null) return 1f;
+        String key = RouteCache.keyOf(song);
+        if (key == null || key.isEmpty()) return 1f;
+        String[] p = readMeta(context, hash(key));
+        if (p == null || p.length < 1) return 1f;
+        try {
+            float g = Float.parseFloat(p[0]);
+            return g > 0 ? g : 1f;
+        } catch (Exception e) {
+            return 1f;
+        }
+    }
+
+    /** 缓存歌曲的有效结尾（毫秒）；无元数据时返回 -1（表示按文件时长处理）。 */
+    static int effectiveEndMs(Context context, Song song) {
+        if (context == null || song == null) return -1;
+        String key = RouteCache.keyOf(song);
+        if (key == null || key.isEmpty()) return -1;
+        String[] p = readMeta(context, hash(key));
+        if (p == null || p.length < 3) return -1;
+        try {
+            return Integer.parseInt(p[2]);
+        } catch (Exception e) {
+            return -1;
         }
     }
 

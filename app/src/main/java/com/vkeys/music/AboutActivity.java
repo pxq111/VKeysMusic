@@ -61,6 +61,12 @@ public class AboutActivity extends Activity {
     private static final List<Release> RELEASES = new ArrayList<>();
 
     static {
+        RELEASES.add(new Release("2.14.0  (MINOR · 交叉淡化与智能音量)",
+                "借鉴商业播放器的听觉体验：切歌交叉淡化、导航闪避、响度归一化",
+                "等功率(cos²/sin²)交叉淡化：仅自动切歌且下一首已预热时触发，旧歌淡出新歌淡入，中点不掉音",
+                "音频焦点闪避：导航语音/通知/来电只平滑降到 35%，焦点回来自动升回，不再硬停",
+                "缓存音频离线分析响度增益并统一音量；有效首尾检测消除歌尾长静音的过渡空档",
+                "「我的」页新增音频增强设置：交叉淡化时长(关/1/2/3/5秒)与响度归一化开关"));
         RELEASES.add(new Release("2.13.1  (PATCH · AI 每日自动推荐与对话复用修复)",
                 "当天没推荐过就自动在后台生成一次；修复豆包每次都新建对话的问题",
                 "App 打开后若已登录且当天尚无 AI 推荐，静默后台自动生成，完成后刷新首页 AI 卡片",

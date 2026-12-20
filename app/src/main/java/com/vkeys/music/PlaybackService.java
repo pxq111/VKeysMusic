@@ -472,22 +472,179 @@ public class PlaybackService extends Service {
             // Keep the saved offset close to reality without writing on every tick.
             savePositionThrottled();
             broadcastState(false);
+            // Crossfade is decided on the tick, before the natural onCompletion fires. When it
+            // actually starts it re-posts the ticker itself, so stop this run's chained post.
+            if (maybeStartCrossfade()) return;
             if (playing) mainHandler.postDelayed(this, 400L);
         }
     };
+
+    /**
+     * 自动切歌的交叉淡化。只在最安全的窗口触发：
+     * <ul>
+     *   <li>用户开启了 crossfade，且当前没有正在淡化、没有暂停；</li>
+     *   <li>不是试听片段、不是缓存替代阶段、不是"播完当前曲"睡眠定时；</li>
+     *   <li>确实是自动连续播放（顺序最后一首 / 单曲循环不交叉）；</li>
+     *   <li>下一首已经预热就绪——这是关键：预热播放器已经打开 CDN 连接，起播是毫秒级的，
+     *       不会出现"旧歌淡出完了新歌还没出来"的静音空窗；没预热就干脆不交叉，走原硬切。</li>
+     * </ul>
+     * 旧播放器被摘到 fadeOutPlayer 淡出并解除 completion 监听，因此它播完不会二次触发
+     * onTrackFinished；新歌在起播点（{@link #adoptWarmPlayer} / preparePlayer）按 crossfadeRequested
+     * 从 0 淡入。竞速、降级、队列逻辑一行没改。
+     *
+     * @return true 表示已经启动交叉淡化（调用方应停止本轮 ticker 链）
+     */
+    private boolean maybeStartCrossfade() {
+        crossfadeMs = readCrossfadeMs(this);
+        if (crossfadeMs <= 0 || crossfading || !playing || !prepared) return false;
+        if (sleepMode == 2) return false;
+        if (preview || standInActive() || currentSong == null) return false;
+        if (queue.isEmpty() || queueIndex < 0 || queueIndex >= queue.size()) return false;
+        if (durationMs <= 0 || lastPositionMs <= 0) return false;
+        // 缓存替代播到尾部时按"有效结尾"触发，避免歌曲尾部的长静音造成过渡空档。
+        int endMs = durationMs;
+        if (cacheEffectiveEndMs > 0 && cacheEffectiveEndMs <= durationMs) endMs = cacheEffectiveEndMs;
+        long remaining = endMs - lastPositionMs;
+        // Enter the fade window only once, and never within the first tick (position ~ duration).
+        if (remaining > crossfadeMs || remaining <= 0) return false;
+        int next = playMode.nextIndex(queueIndex, queue.size(), random);
+        if (next < 0 || next == queueIndex) return false;
+        final Song nextSong = queue.get(next);
+        if (nextSong == null || nextSong.isLocalFile() || !nextSong.hasMid()) return false;
+        if (!PrewarmPlayer.get().isReadyFor(RouteCache.keyOf(nextSong))) return false;
+
+        final MediaPlayer outgoing = player;
+        if (outgoing == null) return false;
+
+        crossfading = true;
+        // Detach the old player: null its listeners so its natural completion cannot advance the
+        // queue a second time, and clear `player` so beginSong's releasePlayer() leaves it alone.
+        try {
+            outgoing.setOnCompletionListener(null);
+            outgoing.setOnErrorListener(null);
+        } catch (Exception ignored) {
+        }
+        fadeOutPlayer = outgoing;
+        player = null;
+        crossfadeRequested = true;
+
+        final float from = effectiveVolume();
+        VolumeRamp.ramp(outgoing, from, 0f, crossfadeMs, mainHandler, VolumeRamp.EASE_OUT, () -> {
+            if (fadeOutPlayer == outgoing) {
+                fadeOutPlayer = null;
+                releaseQuietly(outgoing);
+            }
+            crossfading = false;
+        });
+
+        queueIndex = next;
+        saveQueue();
+        Log.i(TAG, "crossfade started -> '" + nextSong.title + "' over " + crossfadeMs + "ms");
+        beginSong(nextSong);
+        return true;
+    }
+
+    /**
+     * 起播前设置初始音量：交叉淡化时压到 0（避免漏出满音量一声），否则直接套用
+     * 当前基础音量（含缓存响度增益与焦点闪避系数）。网络流该值为 1，行为不变。
+     */
+    private void prepareCrossfadeIn(MediaPlayer mp) {
+        VolumeRamp.set(mp, crossfadeRequested ? 0f : effectiveVolume());
+    }
+
+    /** 起播后把新播放器从 0 平滑淡入到正常音量。 */
+    private void finishCrossfadeIn(MediaPlayer mp) {
+        if (!crossfadeRequested) return;
+        crossfadeRequested = false;
+        VolumeRamp.ramp(mp, 0f, effectiveVolume(), crossfadeMs, mainHandler, VolumeRamp.EASE_IN, null);
+    }
+
+    // ---- 智能音量（响度归一化 / 焦点闪避 / 交叉淡化）-------------------------------
+    /** 响度归一化增益：缓存音频离线测得的乘法增益，1f 表示不调整。 */
+    private float loudnessGain = 1f;
+    /** 焦点闪避中：导航/通知等短暂抢占焦点时只降音量，不暂停。 */
+    private boolean ducked = false;
+    /** 交叉淡化进行中：旧播放器淡出、新播放器淡入；期间不重复触发。 */
+    private boolean crossfading = false;
+    /** 交叉淡化时长（毫秒），0 表示关闭。 */
+    private int crossfadeMs = 0;
+    /** 正在淡出的旧播放器（与缓存替代 standInPlayer 完全隔离）。 */
+    private MediaPlayer fadeOutPlayer = null;
+    /** 本次切歌是否处于交叉淡化中；新歌起播时据此淡入。 */
+    private boolean crossfadeRequested = false;
+    /** 缓存替代播放时的有效结尾（毫秒），<0 表示按文件时长。 */
+    private int cacheEffectiveEndMs = -1;
+
+    private static final String PREFS_AUDIO_FX = "audio_fx";
+    private static final String KEY_CROSSFADE_MS = "crossfade_ms";
+    private static final int DEFAULT_CROSSFADE_MS = 3000;
+
+    /** 用户可调的交叉淡化时长入口，供设置 UI 读写。 */
+    static int readCrossfadeMs(android.content.Context context) {
+        if (context == null) return DEFAULT_CROSSFADE_MS;
+        return context.getApplicationContext()
+                .getSharedPreferences(PREFS_AUDIO_FX, MODE_PRIVATE)
+                .getInt(KEY_CROSSFADE_MS, DEFAULT_CROSSFADE_MS);
+    }
+
+    static void writeCrossfadeMs(android.content.Context context, int ms) {
+        if (context == null) return;
+        context.getApplicationContext()
+                .getSharedPreferences(PREFS_AUDIO_FX, MODE_PRIVATE).edit()
+                .putInt(KEY_CROSSFADE_MS, ms).apply();
+    }
+
+    static boolean readLoudnessEnabled(android.content.Context context) {
+        if (context == null) return true;
+        return context.getApplicationContext()
+                .getSharedPreferences(PREFS_AUDIO_FX, MODE_PRIVATE)
+                .getBoolean("loudness_enabled", true);
+    }
+
+    static void writeLoudnessEnabled(android.content.Context context, boolean on) {
+        if (context == null) return;
+        context.getApplicationContext()
+                .getSharedPreferences(PREFS_AUDIO_FX, MODE_PRIVATE).edit()
+                .putBoolean("loudness_enabled", on).apply();
+    }
+
+    private static float clampVolume(float v) {
+        return v < 0f ? 0f : (v > 1f ? 1f : v);
+    }
+
+    /** 当前应有的基础音量：响度增益 × 闪避系数。 */
+    private float effectiveVolume() {
+        return clampVolume(loudnessGain * (ducked ? 0.35f : 1f));
+    }
+
+    /**
+     * 焦点闪避：短暂失去焦点（导航语音、通知、来电）时把音量平滑降到 35%，不暂停；
+     * 焦点回来后平滑升回。只有永久失去焦点才真正暂停（见 focusListener）。
+     */
+    private void duck(boolean on) {
+        if (ducked == on) return;
+        ducked = on;
+        MediaPlayer mp = activePlayer();
+        if (mp == null) return;
+        float from = clampVolume(loudnessGain * (on ? 1f : 0.35f));
+        float to = clampVolume(loudnessGain * (on ? 0.35f : 1f));
+        VolumeRamp.ramp(mp, from, to, on ? 250 : 400, mainHandler, VolumeRamp.LINEAR, null);
+    }
 
     private final AudioManager.OnAudioFocusChangeListener focusListener =
             new AudioManager.OnAudioFocusChangeListener() {
                 @Override
                 public void onAudioFocusChange(int focusChange) {
-                    if (focusChange == AudioManager.AUDIOFOCUS_LOSS
-                            || focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
-                        mainHandler.post(new Runnable() {
-                            @Override
-                            public void run() {
-                                pauseInternal();
-                            }
-                        });
+                    if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
+                        // Permanent loss (another player took over): stop for real.
+                        mainHandler.post(() -> pauseInternal());
+                    } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
+                            || focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
+                        // Transient: duck instead of a hard stop, so navigation prompts and
+                        // notifications don't cut the music abruptly.
+                        mainHandler.post(() -> duck(true));
+                    } else if (focusChange == AudioManager.AUDIOFOCUS_GAIN) {
+                        mainHandler.post(() -> duck(false));
                     }
                 }
             };
@@ -508,6 +665,9 @@ public class PlaybackService extends Service {
         playbackSpeed = getSharedPreferences(PREFS_SPEED, MODE_PRIVATE)
                 .getFloat("value", 1.0f);
         if (playbackSpeed < 0.5f || playbackSpeed > 3.0f) playbackSpeed = 1.0f;
+        crossfadeMs = readCrossfadeMs(this);
+        loudnessGain = getSharedPreferences(PREFS_AUDIO_FX, MODE_PRIVATE)
+                .getFloat("loudness_gain", 1.0f);
         restoreQueue();
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         createNotificationChannel();
@@ -834,6 +994,9 @@ public class PlaybackService extends Service {
         }
         bypassNegativeCache = false;
         currentSong = song;
+        // 每首歌默认中性增益；只有缓存命中分支会用离线测得的增益覆盖它。
+        loudnessGain = 1f;
+        cacheEffectiveEndMs = -1;
         // The preload window follows the queue position, not the song: every entry point above
         // (tap, next/prev, auto-advance, restore) funnels through here, and some of them bypass
         // playAtIndex() entirely. Re-arming is idempotent — cached and in-flight songs are
@@ -932,6 +1095,9 @@ public class PlaybackService extends Service {
         if (cachedAudio != null) {
             cachedPlayback = false;
             cacheStandIn = true;
+            // 离线测得的响度增益：缓存是压缩/原样文件，套一次乘法增益归一化音量。
+            loudnessGain = readLoudnessEnabled(this) ? AudioCache.gainFor(this, song) : 1f;
+            cacheEffectiveEndMs = AudioCache.effectiveEndMs(this, song);
             activeSource = CACHE_SOURCE;
             sourceStatus = "缓存播放中 · 正在获取高音质…";
             broadcastState(false);
@@ -1110,6 +1276,7 @@ public class PlaybackService extends Service {
 
         // ── 3. focus, then sound ────────────────────────────────────────────────────────
         requestAudioFocus();
+        prepareCrossfadeIn(mp);
         try {
             mp.start();
         } catch (Exception e) {
@@ -1118,9 +1285,11 @@ public class PlaybackService extends Service {
             player = null;
             prepared = false;
             playing = false;
+            crossfadeRequested = false;
             onAttemptFailed(source, gen, -1, sourceUrlIndex, "播放器启动失败", false);
             return false;
         }
+        finishCrossfadeIn(mp);
         scheduleTicker();
         sourceStatus = "预热秒播 · " + source.playbackLabel();
         // Carry the URL the warm player was opened with. It used to be blanked here, which made
@@ -1166,6 +1335,15 @@ public class PlaybackService extends Service {
         }
         prepared = false;
         playing = false;
+    }
+
+    /** Immediately stops and drops any crossfade player still fading out. */
+    private void dropFadeOut() {
+        MediaPlayer mp = fadeOutPlayer;
+        fadeOutPlayer = null;
+        crossfading = false;
+        crossfadeRequested = false;
+        if (mp != null) releaseQuietly(mp);
     }
 
     /** Releases a player that was handed over but then refused. */
@@ -2585,13 +2763,16 @@ public class PlaybackService extends Service {
                     // 替代播放器换下来：此时才停它，保证切换无空窗也不叠音。
                     if (standInPlayer != null) releaseStandIn();
                     applyPlaybackSpeed(mediaPlayer);
+                    prepareCrossfadeIn(mediaPlayer);
                     if (playing) {
                         try {
                             mediaPlayer.start();
                         } catch (Exception e) {
+                            crossfadeRequested = false;
                             fail("播放器启动失败");
                             return;
                         }
+                        finishCrossfadeIn(mediaPlayer);
                     } else {
                         stopTicker();
                     }
@@ -3030,22 +3211,14 @@ public class PlaybackService extends Service {
             broadcastState(false);
             return;
         }
-        try {
-            mp.setVolume(0.05f, 0.05f);
-        } catch (Exception ignored) {
-        }
-        mainHandler.postDelayed(new Runnable() {
-            @Override
-            public void run() {
-                if (sleepMode != 0) return; // user cancelled during fade
-                if (playing) pauseInternal();
-                try {
-                    mp.setVolume(1f, 1f);
-                } catch (Exception ignored) {
-                }
-                broadcastState(false);
-            }
-        }, 3000L);
+        final float from = effectiveVolume();
+        VolumeRamp.ramp(mp, from, 0.04f, 3000, mainHandler, VolumeRamp.EASE_OUT, () -> {
+            if (sleepMode != 0) return; // user cancelled during fade
+            if (playing) pauseInternal();
+            // Restore in case the same player is resumed later; respect loudness/duck state.
+            VolumeRamp.set(mp, effectiveVolume());
+            broadcastState(false);
+        });
     }
 
     private void cancelSleepTimer() {
@@ -3654,6 +3827,7 @@ public class PlaybackService extends Service {
         sourceStatus = "";
         stopTicker();
         releaseStandIn();
+        dropFadeOut();
         releasePlayer();
         playing = false;
         prepared = false;
@@ -4325,7 +4499,9 @@ public class PlaybackService extends Service {
                         .build();
                 focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                         .setAudioAttributes(attributes)
-                        .setWillPauseWhenDucked(true)
+                        // false => system sends AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK to our own
+                        // listener and lets us apply a smooth duck, instead of hard-pausing.
+                        .setWillPauseWhenDucked(false)
                         .setOnAudioFocusChangeListener(focusListener, mainHandler)
                         .build();
             }
@@ -4353,6 +4529,7 @@ public class PlaybackService extends Service {
         cancelOverallTimeout();
         cancelFallbackStagger();
         cancelSleepTimer();
+        dropFadeOut();
         releasePlayer();
         releaseStandIn();
         if (overlay != null) {
@@ -4395,6 +4572,7 @@ public class PlaybackService extends Service {
         cancelFallbackStagger();
         cancelSleepTimer();
         cancelRace();
+        dropFadeOut();
         releasePlayer();
         releaseStandIn();
         Foreground.removeListener(foregroundWatcher);

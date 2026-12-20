@@ -10,6 +10,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -24,6 +25,7 @@ public class MineActivity extends Activity {
     private TextView aiValue;
     private TextView aiHint;
     private TextView cacheValue;
+    private TextView audioFxValue;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -36,14 +38,17 @@ public class MineActivity extends Activity {
         aiValue = findViewById(R.id.mineAiValue);
         aiHint = findViewById(R.id.mineAiHint);
         cacheValue = findViewById(R.id.mineCacheValue);
+        audioFxValue = findViewById(R.id.mineAudioFxValue);
         TextView version = findViewById(R.id.mineVersion);
         if (version != null) version.setText(BuildConfig.VERSION_NAME);
         renderFontValue();
         renderAi();
         renderCache();
+        renderAudioFx();
 
         findViewById(R.id.mineFont).setOnClickListener(v -> chooseFont());
         findViewById(R.id.mineCache).setOnClickListener(v -> showCacheDialog());
+        findViewById(R.id.mineAudioFx).setOnClickListener(v -> showAudioFxDialog());
         findViewById(R.id.mineAbout).setOnClickListener(v ->
                 startActivity(new Intent(this, AboutActivity.class)));
         findViewById(R.id.mineSupport).setOnClickListener(v ->
@@ -90,6 +95,16 @@ public class MineActivity extends Activity {
         // Same for the AI provider: it may have just been configured in settings.
         renderAi();
         renderCache();
+        renderAudioFx();
+    }
+
+    /** 音频增强行的当前摘要：交叉淡化时长 + 响度开关。 */
+    private void renderAudioFx() {
+        if (audioFxValue == null) return;
+        int ms = PlaybackService.readCrossfadeMs(this);
+        String fade = ms <= 0 ? "淡化关" : (ms / 1000) + "s 淡化";
+        String loud = PlaybackService.readLoudnessEnabled(this) ? "响度开" : "响度关";
+        audioFxValue.setText(fade + " · " + loud);
     }
 
     /** Updates the 缓存管理 row with the current audio-cache usage. */
@@ -152,6 +167,78 @@ public class MineActivity extends Activity {
         if (coverValue != null) {
             long covers = ImageLoader.diskBytes(this);
             coverValue.setText(covers <= 0 ? "无" : LocalLibrary.sizeLabel(covers));
+        }
+    }
+
+    /** 音频增强：交叉淡化时长 + 响度归一化开关，统一卡片风格。 */
+    private void showAudioFxDialog() {
+        if (isFinishing()) return;
+        final Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dialog.setContentView(R.layout.dialog_audio_fx);
+
+        final int[] choices = {0, 1000, 2000, 3000, 5000};
+        final String[] labels = {"关闭", "1 秒", "2 秒", "3 秒", "5 秒"};
+        final LinearLayout options = dialog.findViewById(R.id.fxCrossfadeOptions);
+        final TextView loudToggle = dialog.findViewById(R.id.fxLoudnessToggle);
+
+        // 重绘时长胶囊：选中的用主色按钮背景，其余用 ghost。
+        final Runnable[] redraw = new Runnable[1];
+        redraw[0] = () -> {
+            options.removeAllViews();
+            final int current = PlaybackService.readCrossfadeMs(this);
+            for (int i = 0; i < choices.length; i++) {
+                final int ms = choices[i];
+                TextView chip = new TextView(this);
+                chip.setText(labels[i]);
+                chip.setGravity(android.view.Gravity.CENTER);
+                chip.setTextSize(12);
+                chip.setPadding(4, 14, 4, 14);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                        0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+                if (i > 0) lp.leftMargin = 6;
+                chip.setLayoutParams(lp);
+                boolean selected = current == ms;
+                chip.setBackgroundResource(selected
+                        ? R.drawable.bg_button_primary : R.drawable.bg_button_ghost);
+                chip.setTextColor(getResources().getColor(selected
+                        ? android.R.color.white : R.color.text_secondary));
+                chip.setOnClickListener(v -> {
+                    PlaybackService.writeCrossfadeMs(this, ms);
+                    renderAudioFx();
+                    redraw[0].run();
+                });
+                options.addView(chip);
+            }
+        };
+        redraw[0].run();
+
+        final Runnable refreshLoud = () -> {
+            boolean on = PlaybackService.readLoudnessEnabled(this);
+            loudToggle.setText(on ? "响度归一化：开" : "响度归一化：关");
+            loudToggle.setTextColor(getResources().getColor(
+                    on ? R.color.accent : R.color.text_secondary));
+        };
+        refreshLoud.run();
+        loudToggle.setOnClickListener(v -> {
+            boolean next = !PlaybackService.readLoudnessEnabled(this);
+            PlaybackService.writeLoudnessEnabled(this, next);
+            refreshLoud.run();
+            renderAudioFx();
+        });
+
+        dialog.findViewById(R.id.fxDialogClose).setOnClickListener(v -> dialog.dismiss());
+        dialog.show();
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            WindowManager.LayoutParams params = window.getAttributes();
+            params.width = (int) (getResources().getDisplayMetrics().widthPixels * 0.88f);
+            params.height = WindowManager.LayoutParams.WRAP_CONTENT;
+            params.gravity = Gravity.CENTER;
+            params.dimAmount = 0.62f;
+            window.setAttributes(params);
         }
     }
 }

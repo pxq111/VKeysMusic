@@ -120,8 +120,12 @@ android {
         //         QQ 逐字歌词(YRC)高亮 + 译文（LyricsView 按字着色）。
         //   2.13.1 PATCH: 当日无 AI 推荐且已登录时首页后台自动跑一次（AiAutoPusher）；修复
         //         豆包新建对话后从未调用 renameConversation 导致每次都新建对话的无限循环。
-        versionCode 55
-        versionName "2.13.1"
+        //   2.14.0 MINOR: 借鉴商业播放器——等功率交叉淡化（cos²/sin²，仅自动切歌且下一首已预热，
+        //         旧播放器淡出新播放器淡入，杜绝空窗）、音频焦点闪避（导航/通知降音量不硬停）、
+        //         淡出工具化 VolumeRamp、缓存音频离线响度归一化与有效首尾检测（LoudnessMeter），
+        //         「我的」页新增音频增强设置（淡化时长/响度开关）。不动竞速/降级/队列逻辑。
+        versionCode 56
+        versionName "2.14.0"
         resConfigs "zh", "en"
     }
 
