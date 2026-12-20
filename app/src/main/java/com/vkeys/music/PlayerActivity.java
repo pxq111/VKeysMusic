@@ -232,7 +232,7 @@ public class PlayerActivity extends Activity {
         // 点歌词行跳到该行时间（跟随/手动滚动两种状态都支持）。
         lyricsView.setOnLyricClickListener(timeMs ->
                 PlaybackLauncher.sendIntAction(this, PlaybackService.ACTION_SEEK,
-                        PlaybackService.EXTRA_POSITION_MS, timeMs));
+                        PlaybackService.EXTRA_SEEK_MS, timeMs));
         // 歌词页消费了触摸（为了让点击能收到 UP），横滑由这里接管切回播放页。
         lyricsView.setOnHorizontalSwipeListener(direction ->
                 pager.setCurrentItem(PAGE_PLAYER, true));

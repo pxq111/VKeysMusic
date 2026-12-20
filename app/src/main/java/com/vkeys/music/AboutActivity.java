@@ -61,6 +61,9 @@ public class AboutActivity extends Activity {
     private static final List<Release> RELEASES = new ArrayList<>();
 
     static {
+        RELEASES.add(new Release("2.15.2  (PATCH · 修复点歌词跳到第一句)",
+                "修复点歌词行总是跳回第一句的问题",
+                "点歌词发的 seek 参数名写错了，服务读不到时间就按 0 处理，现已改正"));
         RELEASES.add(new Release("2.15.1  (PATCH · 修复点歌词跳转)",
                 "修复默认跟随模式下点歌词行没有反应的问题",
                 "原因是歌词视图未消费按下事件，收不到抬起事件，单击检测从未触发",

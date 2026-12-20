@@ -1,5 +1,12 @@
 # VKeys Music 2.0 — 项目交接文档
 
+> **2026-12-20 更新：修复点歌词跳到第一句（2.15.2 / versionCode 61）**
+> 2.15.1 修好了"点了没反应"，但点任意行都跳到第一句。根因：`PlayerActivity` 点歌词发
+> `ACTION_SEEK` 时误用 `EXTRA_POSITION_MS`（=state_position，状态广播 key），而 service 的
+> ACTION_SEEK 分支读 `EXTRA_SEEK_MS`（=seek_ms），读不到→默认 0→seek 到 0。
+> 修正为 `EXTRA_SEEK_MS`（与 seekBar 一致）。已静态核对全项目两处 ACTION_SEEK 收发都用
+> EXTRA_SEEK_MS，无其它误用。clean 编译 + 装机核对 2.15.2/61 通过。
+
 > **2026-12-20 更新：修复点歌词跳转（2.15.1 / versionCode 60）**
 > 默认跟随模式下点歌词行无反应：`LyricsView.onTouchEvent` 在 `!manualScroll` 分支
 > `return super.onTouchEvent(event)`，而 View 不可点击 → super 对 DOWN 返回 false → 不消费

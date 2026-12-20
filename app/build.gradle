@@ -137,8 +137,10 @@ android {
         //   2.15.1 PATCH: 修复跟随模式下点歌词无反应——LyricsView 的 onTouchEvent 原在跟随模式
         //         return super（View 不可点击→DOWN 不被消费→收不到 UP→单击不触发）。改为自己消费
         //         触摸：单击跳行、横向滑通过 OnHorizontalSwipeListener 回调切回播放页。
-        versionCode 60
-        versionName "2.15.1"
+        //   2.15.2 PATCH: 修复点歌词跳到第一句——点歌词发 ACTION_SEEK 时误用了 EXTRA_POSITION_MS
+        //         （状态广播 key），service 读 EXTRA_SEEK_MS 拿不到值默认 0，于是总是 seek 到 0。
+        versionCode 61
+        versionName "2.15.2"
         resConfigs "zh", "en"
     }
 
