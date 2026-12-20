@@ -233,6 +233,9 @@ public class PlayerActivity extends Activity {
         lyricsView.setOnLyricClickListener(timeMs ->
                 PlaybackLauncher.sendIntAction(this, PlaybackService.ACTION_SEEK,
                         PlaybackService.EXTRA_POSITION_MS, timeMs));
+        // 歌词页消费了触摸（为了让点击能收到 UP），横滑由这里接管切回播放页。
+        lyricsView.setOnHorizontalSwipeListener(direction ->
+                pager.setCurrentItem(PAGE_PLAYER, true));
         overlayLabel = lyricsPage.findViewById(R.id.overlayLabel);
         overlayLockLabel = lyricsPage.findViewById(R.id.overlayLockLabel);
         fontLabel = lyricsPage.findViewById(R.id.fontLabel);

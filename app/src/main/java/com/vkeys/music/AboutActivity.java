@@ -61,6 +61,10 @@ public class AboutActivity extends Activity {
     private static final List<Release> RELEASES = new ArrayList<>();
 
     static {
+        RELEASES.add(new Release("2.15.1  (PATCH · 修复点歌词跳转)",
+                "修复默认跟随模式下点歌词行没有反应的问题",
+                "原因是歌词视图未消费按下事件，收不到抬起事件，单击检测从未触发",
+                "现在单击歌词行可跳到对应时间，左右滑仍可切回播放页"));
         RELEASES.add(new Release("2.15.0  (MINOR · 界面统一与播放手势)",
                 "界面更统一，播放交互更顺手",
                 "约 12 处系统原生确认弹窗换成应用内统一卡片（删除/恢复默认/登录/清空等）",

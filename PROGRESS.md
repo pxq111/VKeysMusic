@@ -1,5 +1,13 @@
 # VKeys Music 2.0 — 项目交接文档
 
+> **2026-12-20 更新：修复点歌词跳转（2.15.1 / versionCode 60）**
+> 默认跟随模式下点歌词行无反应：`LyricsView.onTouchEvent` 在 `!manualScroll` 分支
+> `return super.onTouchEvent(event)`，而 View 不可点击 → super 对 DOWN 返回 false → 不消费
+> → 收不到 UP → 单击检测从不触发（事件被 ViewPager2 拿去切页）。
+> 修复：跟随模式自己消费触摸——DOWN 返回 true，单击(dispatchLineClick)跳到该行时间；
+> 横向滑动通过新增 `OnHorizontalSwipeListener` 回调 PlayerActivity `pager.setCurrentItem(PAGE_PLAYER)`，
+> 保留"右滑切回播放页"体验。手动滚动模式的原有逻辑不变。clean 编译 + 装机核对 2.15.1/60 通过。
+
 > **2026-12-20 更新：界面统一与播放手势（2.15.0 / versionCode 59）**
 > 1. `AppDialog.java`：应用内统一卡片确认弹窗（bg_dialog 卡片、主题色主按钮、ghost 次按钮），
 >    纯代码构造。`confirm/info/danger` 三种，替代系统 AlertDialog。批量替换约 12 处：

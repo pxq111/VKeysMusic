@@ -134,8 +134,11 @@ android {
         //         系统原生 AlertDialog（删除/恢复默认/登录提示/清空记录等，带输入框的暂保留）；
         //         耳机/蓝牙断开(BECOMING_NOISY)自动暂停；播放页封面双击播放/暂停、左右滑切歌
         //         （封面上接管横向手势避开 ViewPager2 切页）；歌词页点某行跳到该行时间。
-        versionCode 59
-        versionName "2.15.0"
+        //   2.15.1 PATCH: 修复跟随模式下点歌词无反应——LyricsView 的 onTouchEvent 原在跟随模式
+        //         return super（View 不可点击→DOWN 不被消费→收不到 UP→单击不触发）。改为自己消费
+        //         触摸：单击跳行、横向滑通过 OnHorizontalSwipeListener 回调切回播放页。
+        versionCode 60
+        versionName "2.15.1"
         resConfigs "zh", "en"
     }
 

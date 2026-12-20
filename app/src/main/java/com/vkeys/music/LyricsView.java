@@ -38,10 +38,19 @@ public class LyricsView extends View {
         void onLyricClick(int timeMs);
     }
 
+    /** 横向滑动回调：direction <0 向左、>0 向右，供外部切页。 */
+    public interface OnHorizontalSwipeListener {
+        void onHorizontalSwipe(int direction);
+    }
+
     private final TextPaint paint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final float density;
     private OnLyricClickListener clickListener;
+    private OnHorizontalSwipeListener swipeListener;
     private android.view.GestureDetector followDetector;
+    private float followDownX;
+    private float followDownY;
+    private boolean followSwiped;
     private List<LrcLine> lines = Collections.emptyList();
     private int currentIndex = -1;
     private float linePosition = 0f;
@@ -155,6 +164,10 @@ public class LyricsView extends View {
 
     public void setOnLyricClickListener(OnLyricClickListener listener) {
         this.clickListener = listener;
+    }
+
+    public void setOnHorizontalSwipeListener(OnHorizontalSwipeListener listener) {
+        this.swipeListener = listener;
     }
 
     /** 把点击的 y 坐标换算成歌词行，回调该行时间戳。 */
@@ -354,22 +367,60 @@ public class LyricsView extends View {
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
-        // 跟随模式：不消费触摸（保留 ViewPager2 左右滑切页），只识别单击跳到该行。
+        // 跟随模式：必须消费 DOWN，否则收不到 UP，单击永远不触发（这是"点歌词没反应"的根因）。
+        // 横向滑动改为回调 swipeListener 让外层切页，功能上等价于 ViewPager2 原来的切页。
         if (!manualScroll || lines.isEmpty()) {
-            if (clickListener != null && !lines.isEmpty()) {
-                if (followDetector == null) {
-                    followDetector = new android.view.GestureDetector(getContext(),
-                            new android.view.GestureDetector.SimpleOnGestureListener() {
-                                @Override
-                                public boolean onSingleTapUp(MotionEvent e) {
-                                    dispatchLineClick(e.getY());
-                                    return true;
+            if (followDetector == null) followDetector = new android.view.GestureDetector(
+                    getContext(), new android.view.GestureDetector.SimpleOnGestureListener() {
+                        @Override
+                        public boolean onDown(MotionEvent e) {
+                            return true; // 消费，保证收到 UP
+                        }
+
+                        @Override
+                        public boolean onSingleTapConfirmed(MotionEvent e) {
+                            dispatchLineClick(e.getY());
+                            return true;
+                        }
+                    });
+            // 有歌词时：自己做点击/横滑判定（GestureDetector 只用来保证 DOWN 被消费）。
+            if (!lines.isEmpty()) {
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        followDownX = event.getX();
+                        followDownY = event.getY();
+                        followSwiped = false;
+                        followDetector.onTouchEvent(event);
+                        return true;
+                    case MotionEvent.ACTION_MOVE:
+                        if (!followSwiped) {
+                            float dx = event.getX() - followDownX;
+                            float dy = event.getY() - followDownY;
+                            if (Math.abs(dx) > touchSlop * 2
+                                    && Math.abs(dx) > Math.abs(dy) * 1.4f) {
+                                if (swipeListener != null) {
+                                    swipeListener.onHorizontalSwipe(dx < 0 ? -1 : 1);
                                 }
-                            });
+                                followSwiped = true;
+                            }
+                        }
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        boolean cancel = event.getActionMasked() == MotionEvent.ACTION_CANCEL;
+                        if (!cancel && !followSwiped) {
+                            float totalMove = Math.abs(event.getY() - followDownY)
+                                    + Math.abs(event.getX() - followDownX);
+                            if (totalMove <= touchSlop) dispatchLineClick(event.getY());
+                        }
+                        followSwiped = false;
+                        return true;
+                    default:
+                        return true;
                 }
-                followDetector.onTouchEvent(event);
             }
-            return super.onTouchEvent(event);
+            followDetector.onTouchEvent(event);
+            return true;
         }
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
