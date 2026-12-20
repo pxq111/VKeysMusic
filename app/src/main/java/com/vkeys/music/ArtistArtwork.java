@@ -143,9 +143,9 @@ final class ArtistArtwork {
                 if (a == null) continue;
                 String pic = Song.str(a, "picUrl");
                 if (!pic.startsWith("http")) continue;
-                boolean exact = ArtistPages.normalize(Song.str(a, "name"))
-                        .equals(ArtistPages.normalize(name));
-                out.add(new Hit(pic.replace("http://", "https://"), exact));
+                // 只收严格匹配的人：contains 会把「王菲」配到「王菲儿」这类陌生人。
+                if (!ArtistPages.isSameArtist(Song.str(a, "name"), name)) continue;
+                out.add(new Hit(pic.replace("http://", "https://"), true));
             }
             return out;
         }
@@ -180,10 +180,10 @@ final class ArtistArtwork {
                 if (singer == null) continue;
                 String mid = Song.str(singer, "mid");
                 if (mid.isEmpty() || !mids.add(mid)) continue;
-                boolean exact = ArtistPages.normalize(Song.str(singer, "name"))
-                        .equals(ArtistPages.normalize(name));
+                // 同样严格匹配，宁可少一张也不要错的人。
+                if (!ArtistPages.isSameArtist(Song.str(singer, "name"), name)) continue;
                 out.add(new Hit("https://y.qq.com/music/photo_new/T001R800x800M000"
-                        + mid + ".jpg", exact));
+                        + mid + ".jpg", true));
             }
             return out;
         }

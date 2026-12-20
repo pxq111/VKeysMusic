@@ -113,8 +113,10 @@ android {
         //         （网易云歌手搜索 + QQ 音乐歌手写真，免 Cookie），内置写真仍为最快路径。
         //   2.12.1 PATCH: 歌手页头像与背景分离——头像用 512px 圆图，背景改成 0.5 秒内并发
         //         抓取的多张写真（ViewPager2 左右滑 + 指示点），用 loadLarge 1280px 原图不再糊。
-        versionCode 52
-        versionName "2.12.1"
+        //   2.12.2 PATCH: 歌手写真只收严格匹配的图（去括号/前缀后相等，杜绝 contains 抓错人）；
+        //         播放页作者栏按斜杠/顿号拆分成可分别点击的 Span，点不同歌手进各自主页。
+        versionCode 53
+        versionName "2.12.2"
         resConfigs "zh", "en"
     }
 

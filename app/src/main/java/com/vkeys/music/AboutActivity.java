@@ -61,6 +61,12 @@ public class AboutActivity extends Activity {
     private static final List<Release> RELEASES = new ArrayList<>();
 
     static {
+        RELEASES.add(new Release("2.12.2  (PATCH · 写真精准匹配与多歌手分点)",
+                "写真只收真正匹配的人，播放页作者栏斜杠两边可以分别点进各自主页",
+                "歌手匹配改成严格相等（去括号、去 G.E.M./feat. 等前缀后相等），不再用 contains 抓错人",
+                "网易云/QQ 音乐写真只保留严格命中的图，宁可少一张也不放陌生人的照片",
+                "播放页作者栏按 / 、 , & feat. 等拆成独立可点击片段，点谁进谁的歌手主页",
+                "可点击的歌手名用主题橙色区分普通分隔符"));
         RELEASES.add(new Release("2.12.1  (PATCH · 歌手写真集与高清背景)",
                 "头像与背景彻底分离，背景改成可左右滑动的写真集，原图铺满不再糊",
                 "头像走 512px 圆形缓存，背景走新的 1280px 高清加载路径（ImageLoader.loadLarge）",

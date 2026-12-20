@@ -1,5 +1,15 @@
 # VKeys Music 2.0 — 项目交接文档
 
+> **2026-12-20 更新：写真精准匹配与多歌手分点（2.12.2 / versionCode 53）**
+> 1. `ArtistPages` 新增 `split()`（按 / 、 , ， & ; \ feat. ft. 拆歌手）与严格匹配
+>    `isSameArtist()`：只认规范化相等或去括号/去 G.E.M./feat. 等前缀后相等，刻意不用
+>    contains（"王菲" 曾误配 "王菲儿"，这是搜图抓错陌生人的根因）。
+> 2. `ArtistArtwork` 两路写真（网易云/QQ）都改成只收 `isSameArtist` 命中的图，宁缺勿错。
+> 3. 播放页作者栏 `renderArtist()` 用 `SpannableString` + `ClickableSpan` 分段，斜杠两边
+>    各自可点进不同歌手主页，歌手名用主题橙色区分；移除整块 OnClickListener 防止误触。
+> 4. `cleanName()` 仍取第一作者作为兜底，`ArtistPages.open()` 入口不变。
+> 5. `clean :app:assembleDebug` 成功；versionCode=53 / 2.12.2，已安装到手机并核对版本。
+
 > **2026-12-20 更新：歌手写真集与高清背景（2.12.1 / versionCode 52）**
 > 1. 头像与背景彻底分离：头像仍走 `ImageLoader.load`（512px 圆图缓存），背景改走新增的
 >    `ImageLoader.loadLarge`（最多 1280px 解码，独立 LARGE_CACHE），不再把头像缩小当背景。

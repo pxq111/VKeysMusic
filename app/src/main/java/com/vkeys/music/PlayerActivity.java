@@ -16,6 +16,11 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.method.LinkMovementMethod;
+import android.text.style.ClickableSpan;
+import android.text.style.ForegroundColorSpan;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -192,9 +197,9 @@ public class PlayerActivity extends Activity {
         seekBar = playerPage.findViewById(R.id.playerSeek);
         titleView = playerPage.findViewById(R.id.playerTitle);
         artistView = playerPage.findViewById(R.id.playerArtist);
-        // 单击曲名 → 全网搜索歌名；单击作者 → 知名歌手进歌手主页，否则全网搜索作者。
+        // 单击曲名 → 全网搜索歌名；作者栏用 Span 分段，斜杠两边各自可点进不同歌手主页。
         titleView.setOnClickListener(v -> openSongTitleSearch());
-        artistView.setOnClickListener(v -> openArtistPage());
+        artistView.setMovementMethod(LinkMovementMethod.getInstance());
         currentTime = playerPage.findViewById(R.id.playerCurrentTime);
         totalTime = playerPage.findViewById(R.id.playerTotalTime);
         sourceStatus = playerPage.findViewById(R.id.sourceStatus);
@@ -913,12 +918,35 @@ public class PlayerActivity extends Activity {
         startActivity(intent);
     }
 
-    /** 单击作者：知名歌手进歌手主页，其余全网搜索该作者。 */
-    private void openArtistPage() {
-        String artist = artistView == null || artistView.getText() == null
-                ? "" : artistView.getText().toString().trim();
-        if (artist.isEmpty() || "搜索一首歌开始".equals(artist)) return;
-        ArtistPages.open(this, artist);
+    /**
+     * 作者栏渲染：按斜杠/顿号等拆开，每位歌手一个可点击 Span，点谁进谁的主页；
+     * 单歌手时整行可点。可点击文字用主题橙色，和普通分隔符号视觉上区分开。
+     */
+    private void renderArtist(final String artist) {
+        if (artistView == null) return;
+        if (artist.isEmpty()) {
+            artistView.setText("");
+            return;
+        }
+        final String[] names = ArtistPages.split(artist);
+        SpannableString spannable = new SpannableString(artist);
+        int cursor = 0;
+        for (final String name : names) {
+            int start = artist.indexOf(name, cursor);
+            if (start < 0) continue;
+            int end = start + name.length();
+            final String target = name;
+            spannable.setSpan(new ClickableSpan() {
+                @Override
+                public void onClick(View widget) {
+                    ArtistPages.open(PlayerActivity.this, target);
+                }
+            }, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            spannable.setSpan(new ForegroundColorSpan(getColor(R.color.accent)),
+                    start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            cursor = end;
+        }
+        artistView.setText(spannable);
     }
 
     private void chooseLyricFont() {
@@ -941,7 +969,7 @@ public class PlayerActivity extends Activity {
         if (title != null && !title.trim().isEmpty()) {
             titleView.setText(title);
             String artist = value(state.getStringExtra(PlaybackService.EXTRA_ARTIST));
-            artistView.setText(artist);
+            renderArtist(artist);
             lyricsSongLabel.setText(artist.isEmpty() ? title : title + " · " + artist);
             // A new track fades its chrome in. Without this the cover, title and artist swapped
             // in one frame and the page looked like it had blinked.
