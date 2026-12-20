@@ -1,5 +1,19 @@
 # VKeys Music 2.0 — 项目交接文档
 
+> **2026-12-20 更新：AI 每日自动推荐与对话复用修复（2.13.1 / versionCode 55）**
+> 1. 自动推送：`AiAutoPusher.maybePush(MainActivity)` 在首页 onCreate 延迟 4s 检查——
+>    已登录豆包 && 没在忙 && `AiRecommender.generatedToday()==false` 时后台静默跑一次推荐，
+>    结果落库 `AiLibraryStore` 并广播 `ACTION_AI_RECOMMENDATION_READY` 刷新首页卡片；
+>    失败不标记，下次冷启动可重试；进程内只尝试一次防 Activity 重建重复触发。
+> 2. `AiRecommender` 加 `generatedToday()`（按本地日期）/`markGenerated()`；手动推荐成功也
+>    `markGenerated`，避免当天自动推送重复跑。
+> 3. **修复无限新建对话 bug**：`DoubaoJs.renameConversation/finishRename` 之前定义了却从未调用，
+>    新建对话只靠开场白让豆包自觉把"音乐"写进标题，一旦没有，下次 `findMusicConversation`
+>    找不到就又新建。现在 `DoubaoBackground.ensureMusicTitle()` 在解析成功后强制改名为
+>    固定标题「音乐推荐」；注意用 ui.postDelayed 而非 schedule(run,...)，因为 finish() 会置
+>    run.active=false 导致第二步被跳过。
+> 4. `clean :app:assembleDebug` 成功；versionCode=55 / 2.13.1，已安装到手机并核对版本。
+
 > **2026-12-20 更新：睡眠定时/队列编辑/倍速/逐字歌词（2.13.0 / versionCode 54）**
 > 用户要"补齐缺失功能"，明确排除备份导出，其余全做：
 > 1. 睡眠定时：`ACTION_SET_SLEEP`（0 取消 / -1 播完当前曲 / 正数分钟），`sleepTicker` 每秒

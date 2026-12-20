@@ -118,8 +118,10 @@ android {
         //   2.13.0 MINOR: 睡眠定时（倒计时/播完当前曲）、播放队列拖拽排序+侧滑删除、
         //         长按歌曲统一菜单（下一首播放/歌手主页/分享）、播放倍速（0.75~2x）、
         //         QQ 逐字歌词(YRC)高亮 + 译文（LyricsView 按字着色）。
-        versionCode 54
-        versionName "2.13.0"
+        //   2.13.1 PATCH: 当日无 AI 推荐且已登录时首页后台自动跑一次（AiAutoPusher）；修复
+        //         豆包新建对话后从未调用 renameConversation 导致每次都新建对话的无限循环。
+        versionCode 55
+        versionName "2.13.1"
         resConfigs "zh", "en"
     }
 

@@ -295,6 +295,7 @@ public class AiActivity extends Activity {
         messageLine.setTextColor(getColor(R.color.text_secondary));
         statusLine.setText("正在补全曲库信息…");
         AiLibraryStore.save(this, songs, currentSource, storedMessage);
+        AiRecommender.markGenerated(this); // 手动成功也记当天，避免自动推送重复跑
         startCompletion(new ArrayList<>(songs));
     }
 

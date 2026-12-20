@@ -489,6 +489,26 @@ final class DoubaoBackground {
         return flat.length() <= 160 ? flat : flat.substring(0, 160) + "…";
     }
 
+    /** 固定标题：新建的对话必须改成这个名字，否则下次查找不到又会新建，陷入无限开新窗口。 */
+    private static final String MUSIC_CONVERSATION_TITLE = "音乐推荐";
+
+    /**
+     * 把本次新建的对话强制改名成 {@link #MUSIC_CONVERSATION_TITLE}。
+     * 之前 renameConversation/finishRename 写了却从未调用，只能指望豆包自己把"音乐"写进标题；
+     * 一旦它没有照做，下次 findMusicConversation 就找不到，每次推荐都新建一个对话。
+     */
+    private void ensureMusicTitle(Run run) {
+        if (!run.createdConversation || webView == null) return;
+        // 用 ui.postDelayed 而不是 schedule(run,...)：finish() 会把 run.active 置 false，
+        // 走 schedule 的话第二步重命名永远被跳过，这正是之前只写不调用之外的另一个坑。
+        eval(DoubaoJs.renameConversation(MUSIC_CONVERSATION_TITLE), result -> {
+            Log.i(TAG, "rename step1=" + result);
+            if (!"menu-opened".equals(result)) return;
+            ui.postDelayed(() -> eval(DoubaoJs.finishRename(MUSIC_CONVERSATION_TITLE),
+                    second -> Log.i(TAG, "rename step2=" + second)), 400L);
+        });
+    }
+
     private void finishWithAnswer(Run run, String text) {
         Log.i(TAG, "run#" + run.token + " answer len=" + (text == null ? 0 : text.length()));
         Log.d("DoubaoParse", "抓到的原始文本: " + (text == null ? "<null>" : text));
@@ -511,6 +531,8 @@ final class DoubaoBackground {
                     "AI 的回答里没有解析出歌单格式", text));
             return;
         }
+        // 新建的对话立刻改成固定标题，保证下次能复用、不再无限新建。
+        ensureMusicTitle(run);
         finish(run, new Outcome(true, songs, "AI 助手为你挑了 " + songs.size() + " 首", text));
     }
 

@@ -61,6 +61,12 @@ public class AboutActivity extends Activity {
     private static final List<Release> RELEASES = new ArrayList<>();
 
     static {
+        RELEASES.add(new Release("2.13.1  (PATCH · AI 每日自动推荐与对话复用修复)",
+                "当天没推荐过就自动在后台生成一次；修复豆包每次都新建对话的问题",
+                "App 打开后若已登录且当天尚无 AI 推荐，静默后台自动生成，完成后刷新首页 AI 卡片",
+                "手动生成也记当天时间戳，避免自动推送重复跑；失败不标记，下次冷启动可重试",
+                "修复：新建的豆包对话解析成功后强制改名为「音乐推荐」，下次可复用不再无限新建",
+                "重命名改用不受 run.active 影响的延迟调用，避免 finish 后被跳过"));
         RELEASES.add(new Release("2.13.0  (MINOR · 睡眠定时/队列编辑/倍速/逐字歌词)",
                 "补齐播放器常用能力：定时关闭、队列拖拽、长按菜单、倍速播放、逐字歌词与翻译",
                 "播放页「更多」新增睡眠定时：15/30/45/60 分钟倒计时或播完当前曲，到点淡出暂停",

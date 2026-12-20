@@ -554,6 +554,35 @@ final class AiRecommender {
                 .getLong(KEY_CREATED, 0L);
     }
 
+    /** 手动/自动只要成功生成一次，就记下时间戳，避免当天自动推送重复跑。 */
+    static void markGenerated(Context context) {
+        if (context == null) return;
+        prefs(context).edit()
+                .putString(KEY_SIGNATURE, taste(context).signature())
+                .putLong(KEY_CREATED, System.currentTimeMillis())
+                .apply();
+    }
+
+    /** 是否已成功拿到过推荐（不管哪一天）。 */
+    static boolean hasAny(Context context) {
+        return cachedAt(context) > 0L;
+    }
+
+    /**
+     * 当天是否已经做过 AI 推荐。用本地日期而非 24 小时，保证"今天"跨重启/跨时区都稳定。
+     * 只记录成功生成的日期——失败不算，允许当天重试。
+     */
+    static boolean generatedToday(Context context) {
+        long at = cachedAt(context);
+        if (at <= 0L) return false;
+        java.util.Calendar saved = java.util.Calendar.getInstance();
+        saved.setTimeInMillis(at);
+        java.util.Calendar now = java.util.Calendar.getInstance();
+        return saved.get(java.util.Calendar.YEAR) == now.get(java.util.Calendar.YEAR)
+                && saved.get(java.util.Calendar.DAY_OF_YEAR)
+                == now.get(java.util.Calendar.DAY_OF_YEAR);
+    }
+
     static void clearCache(Context context) {
         if (context == null) return;
         context.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE)

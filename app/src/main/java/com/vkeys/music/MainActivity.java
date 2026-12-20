@@ -141,7 +141,12 @@ public class MainActivity extends Activity {
     private final BroadcastReceiver stateReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
-            if (intent != null) updatePlaybackUi(intent);
+            if (intent == null) return;
+            if (ACTION_AI_RECOMMENDATION_READY.equals(intent.getAction())) {
+                if (homeFeed != null) buildFeed();
+                return;
+            }
+            updatePlaybackUi(intent);
         }
     };
 
@@ -165,6 +170,8 @@ public class MainActivity extends Activity {
             BiliCookieStore.cookieHeader(this);
         }, "vkeys-warmup").start();
         loadChart();
+        // 当天还没做过 AI 推荐且已登录时，后台静默自动跑一次；失败不标记，下次冷启动再试。
+        AiAutoPusher.maybePush(this);
     }
 
     /**
@@ -1277,8 +1284,13 @@ public class MainActivity extends Activity {
     // Playback state mirror
     // ---------------------------------------------------------------------------------
 
+    /** 每日自动 AI 推荐完成后发出，首页据此刷新 AI 卡片。 */
+    static final String ACTION_AI_RECOMMENDATION_READY =
+            "com.vkeys.music.action.AI_RECOMMENDATION_READY";
+
     private void registerStateReceiver() {
         IntentFilter filter = new IntentFilter(PlaybackService.BROADCAST_STATE);
+        filter.addAction(ACTION_AI_RECOMMENDATION_READY);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(stateReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
         } else {
