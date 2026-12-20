@@ -67,14 +67,12 @@
         android:textColor="@color/text_muted"
         android:textSize="10sp" />
 
-    <ListView
+    <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/queueList"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_marginTop="6dp"
         android:layout_weight="1"
-        android:divider="@null"
-        android:dividerHeight="0dp"
         android:scrollbars="none" />
 
     <TextView

@@ -101,7 +101,7 @@ public class SearchActivity extends Activity {
         // Long-press a result to file it into a local playlist (including a new one).
         songList.setOnItemLongClickListener((parent, view, position, id) -> {
             if (position < 0 || position >= results.size()) return false;
-            PlaylistPicker.show(this, results.get(position));
+            SongActions.show(this, results.get(position));
             return true;
         });
         searchField.setOnEditorActionListener((v, actionId, event) -> {

@@ -1,5 +1,22 @@
 # VKeys Music 2.0 — 项目交接文档
 
+> **2026-12-20 更新：睡眠定时/队列编辑/倍速/逐字歌词（2.13.0 / versionCode 54）**
+> 用户要"补齐缺失功能"，明确排除备份导出，其余全做：
+> 1. 睡眠定时：`ACTION_SET_SLEEP`（0 取消 / -1 播完当前曲 / 正数分钟），`sleepTicker` 每秒
+>    广播剩余时间；到点 `fadeOutAndPause()` 淡出 3 秒暂停；更多菜单自定义弹窗选档。
+> 2. 队列编辑：`panel_queue.xml` ListView → RecyclerView + ItemTouchHelper，拖拽排序
+>    （ACTION_QUEUE_MOVE）与侧滑删除（ACTION_QUEUE_REMOVE）；service 同步 queueIndex 并持久化；
+>    `refreshQueueDialog` 改为就地 notifyDataSetChanged，避免拖拽时被广播打断。
+> 3. 长按歌曲：`SongActions.java` 统一卡片菜单（加入歌单/下一首播放 ACTION_PLAY_NEXT/
+>    查看歌手主页/分享），替换 SearchActivity 与 AiActivity 的原长按；歌单详情保留专用删除。
+> 4. 播放倍速：`ACTION_SET_SPEED` + `setPlaybackParams`，SharedPreferences 持久化，
+>    `applyPlaybackSpeed` 在新 MediaPlayer start 前应用；更多菜单选 0.75~2x，状态行显示。
+> 5. 逐字歌词/翻译：QQ 接口返回 `yrc`/`trans`，`VKeysMusicSource.lyricsFor` 优先取 yrc，
+>    用 `<<<VKEYS_TRANS>>>` 分隔翻译；新增 `YrcParser` 解析 `[0,2250]晴(0,160)…`，
+>    `LrcLine` 加 chars/translation 字段；`parseLyricsWithShift` 按 YRC/LRC 分流并保留逐字时间；
+>    `LyricsView.drawKaraokeLine` 已唱字按主题色高亮，活动行下方画译文小字。纯 Java 单测通过。
+> 6. `clean :app:assembleDebug` 成功；versionCode=54 / 2.13.0，已安装到手机并核对版本。
+
 > **2026-12-20 更新：写真精准匹配与多歌手分点（2.12.2 / versionCode 53）**
 > 1. `ArtistPages` 新增 `split()`（按 / 、 , ， & ; \ feat. ft. 拆歌手）与严格匹配
 >    `isSameArtist()`：只认规范化相等或去括号/去 G.E.M./feat. 等前缀后相等，刻意不用

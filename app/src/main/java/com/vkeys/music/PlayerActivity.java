@@ -112,8 +112,14 @@ public class PlayerActivity extends Activity {
     private PagerAdapter pagerAdapter;
 
     private String resolvedSourceName = "";
+    /** 睡眠定时：0=关，1=倒计时，2=播完当前曲。 */
+    private int sleepMode = 0;
+    private long sleepRemainingMs = 0L;
+    /** 播放倍速，默认 1x。 */
+    private float playbackSpeed = 1.0f;
     private final List<String> queueTitles = new ArrayList<>();
     private final List<String> queueArtists = new ArrayList<>();
+    private QueueRecyclerAdapter queueAdapter = null;
     private int queueIndex = -1;
     private PlayMode playMode = PlayMode.LOOP_ALL;
     private Song currentSong;
@@ -523,6 +529,18 @@ public class PlayerActivity extends Activity {
                     }
                     PlaylistPicker.show(this, currentSong);
                 }));
+        root.addView(moreRow(R.drawable.ic_play_fill, "播放倍速",
+                playbackSpeed == 1.0f ? "正常速度 1.0x" : "当前 " + playbackSpeed + "x · 点击调整",
+                v -> {
+                    sheet.dismiss();
+                    showSpeedDialog();
+                }));
+        root.addView(moreRow(R.drawable.ic_history, "睡眠定时",
+                sleepMode == 0 ? "设定时间后自动停止播放" : sleepLabel(),
+                v -> {
+                    sheet.dismiss();
+                    showSleepDialog();
+                }));
         root.addView(moreRow(R.drawable.md_warning, "报错换源",
                 "当前音源版本不对？拉黑它并全网重搜", v -> {
                     sheet.dismiss();
@@ -665,7 +683,8 @@ public class PlayerActivity extends Activity {
             return;
         }
         View panel = getLayoutInflater().inflate(R.layout.panel_queue, null, false);
-        ListView list = panel.findViewById(R.id.queueList);
+        androidx.recyclerview.widget.RecyclerView list =
+                panel.findViewById(R.id.queueList);
         TextView empty = panel.findViewById(R.id.queueEmpty);
         TextView meta = panel.findViewById(R.id.queueMeta);
         TextView modeChip = panel.findViewById(R.id.queueModeChip);
@@ -677,19 +696,69 @@ public class PlayerActivity extends Activity {
             PlaybackLauncher.sendAction(this, PlaybackService.ACTION_CYCLE_PLAY_MODE);
         });
 
-        QueueAdapter adapter = new QueueAdapter();
-        list.setAdapter(adapter);
-        list.setOnItemClickListener((parent, view, position, id) -> {
+        final QueueRecyclerAdapter adapter = new QueueRecyclerAdapter(position -> {
             queueDialog.dismiss();
             PlaybackLauncher.sendIntAction(this, PlaybackService.ACTION_PLAY_INDEX,
                     PlaybackService.EXTRA_QUEUE_INDEX, position);
         });
+        list.setLayoutManager(new androidx.recyclerview.widget.LinearLayoutManager(this));
+        list.setAdapter(adapter);
+        queueAdapter = adapter;
+        // 拖拽排序 + 侧滑删除：改的是播放队列顺序，由 service 统一处理保证与播放索引一致。
+        new androidx.recyclerview.widget.ItemTouchHelper(
+                new androidx.recyclerview.widget.ItemTouchHelper.SimpleCallback(
+                        androidx.recyclerview.widget.ItemTouchHelper.UP
+                                | androidx.recyclerview.widget.ItemTouchHelper.DOWN,
+                        androidx.recyclerview.widget.ItemTouchHelper.LEFT
+                                | androidx.recyclerview.widget.ItemTouchHelper.RIGHT) {
+                    @Override
+                    public boolean onMove(androidx.recyclerview.widget.RecyclerView rv,
+                                          androidx.recyclerview.widget.RecyclerView.ViewHolder from,
+                                          androidx.recyclerview.widget.RecyclerView.ViewHolder to) {
+                        int a = from.getAdapterPosition();
+                        int b = to.getAdapterPosition();
+                        if (a < 0 || b < 0 || a == b) return false;
+                        // Optimistic local move; service keeps the authoritative order in sync.
+                        String title = queueTitles.remove(a);
+                        String artist = queueArtists.remove(a);
+                        queueTitles.add(b, title);
+                        queueArtists.add(b, artist);
+                        int oldIndex = queueIndex;
+                        if (queueIndex == a) queueIndex = b;
+                        else if (a < oldIndex && b >= oldIndex) queueIndex--;
+                        else if (a > oldIndex && b <= oldIndex) queueIndex++;
+                        adapter.notifyItemMoved(a, b);
+                        PlaybackLauncher.sendTwoIntAction(PlayerActivity.this,
+                                PlaybackService.ACTION_QUEUE_MOVE,
+                                PlaybackService.EXTRA_QUEUE_FROM, a,
+                                PlaybackService.EXTRA_QUEUE_TO, b);
+                        return true;
+                    }
+
+                    @Override
+                    public void onSwiped(androidx.recyclerview.widget.RecyclerView.ViewHolder h,
+                                         int direction) {
+                        int position = h.getAdapterPosition();
+                        if (position < 0) return;
+                        queueTitles.remove(position);
+                        if (position < queueArtists.size()) queueArtists.remove(position);
+                        adapter.notifyItemRemoved(position);
+                        if (queueTitles.isEmpty()) {
+                            empty.setVisibility(View.VISIBLE);
+                            list.setVisibility(View.GONE);
+                        }
+                        renderQueueHeader(modeChip, meta);
+                        PlaybackLauncher.sendIntAction(PlayerActivity.this,
+                                PlaybackService.ACTION_QUEUE_REMOVE,
+                                PlaybackService.EXTRA_QUEUE_INDEX, position);
+                    }
+                }).attachToRecyclerView(list);
         boolean hasItems = !queueTitles.isEmpty();
         list.setVisibility(hasItems ? View.VISIBLE : View.GONE);
         empty.setVisibility(hasItems ? View.GONE : View.VISIBLE);
         renderQueueHeader(modeChip, meta);
         if (hasItems) {
-            list.setSelection(Math.max(0, queueIndex));
+            list.scrollToPosition(Math.max(0, queueIndex));
         }
 
         int height = Math.min(Math.round(getResources().getDisplayMetrics().heightPixels * 0.66f),
@@ -707,15 +776,18 @@ public class PlayerActivity extends Activity {
             window.setAttributes(params);
             window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, height);
         }
-        dialog.setOnDismissListener(d -> queueDialog = null);
+        dialog.setOnDismissListener(d -> {
+            queueDialog = null;
+            queueAdapter = null;
+        });
         dialog.show();
         queueDialog = dialog;
     }
 
     private void refreshQueueDialog() {
+        // 面板打开时就地更新，不重建 Dialog：否则拖拽/侧滑会被广播打断、面板闪动。
         if (queueDialog != null && queueDialog.isShowing()) {
-            queueDialog.dismiss();
-            showQueuePanel();
+            if (queueAdapter != null) queueAdapter.notifyDataSetChanged();
         }
     }
 
@@ -731,6 +803,58 @@ public class PlayerActivity extends Activity {
             } else {
                 meta.setText(queueTitles.size() + " 首 · 当前第 "
                         + (queueIndex + 1) + " 首 · 点击任意歌曲跳转");
+            }
+        }
+    }
+
+    /** RecyclerView adapter for the queue panel: swipe/drag handled by ItemTouchHelper. */
+    private final class QueueRecyclerAdapter
+            extends androidx.recyclerview.widget.RecyclerView.Adapter<QueueRecyclerAdapter.Holder> {
+        private final java.util.function.IntConsumer onClick;
+
+        QueueRecyclerAdapter(java.util.function.IntConsumer onClick) {
+            this.onClick = onClick;
+        }
+
+        @Override
+        public Holder onCreateViewHolder(android.view.ViewGroup parent, int viewType) {
+            View row = getLayoutInflater().inflate(R.layout.item_queue, parent, false);
+            return new Holder(row);
+        }
+
+        @Override
+        public void onBindViewHolder(Holder holder, int position) {
+            boolean current = position == queueIndex;
+            holder.index.setText(current ? "▶" : String.valueOf(position + 1));
+            holder.index.setTextColor(getColor(current ? R.color.accent : R.color.text_muted));
+            holder.title.setText(queueTitles.get(position));
+            holder.title.setTextColor(getColor(current ? R.color.accent : R.color.text_primary));
+            holder.artist.setText(position < queueArtists.size() ? queueArtists.get(position) : "");
+            holder.now.setVisibility(current ? View.VISIBLE : View.GONE);
+        }
+
+        @Override
+        public int getItemCount() {
+            return queueTitles.size();
+        }
+
+        final class Holder extends androidx.recyclerview.widget.RecyclerView.ViewHolder {
+            final TextView index;
+            final TextView title;
+            final TextView artist;
+            final TextView now;
+
+            Holder(View itemView) {
+                super(itemView);
+                index = itemView.findViewById(R.id.queueItemIndex);
+                title = itemView.findViewById(R.id.queueItemTitle);
+                artist = itemView.findViewById(R.id.queueItemArtist);
+                now = itemView.findViewById(R.id.queueItemNow);
+                itemView.setOnClickListener(v -> {
+                    int pos = getAdapterPosition();
+                    if (pos != androidx.recyclerview.widget.RecyclerView.NO_POSITION
+                            && onClick != null) onClick.accept(pos);
+                });
             }
         }
     }
@@ -949,6 +1073,136 @@ public class PlayerActivity extends Activity {
         artistView.setText(spannable);
     }
 
+    /** 播放倍速选择弹窗。 */
+    private void showSpeedDialog() {
+        final float[] speeds = {0.75f, 1.0f, 1.25f, 1.5f, 2.0f};
+        final Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackgroundResource(R.drawable.bg_dialog);
+        box.setPadding(dp(18), dp(18), dp(18), dp(10));
+        TextView title = new TextView(this);
+        title.setText("播放倍速");
+        title.setTextSize(17);
+        title.setTextColor(getColor(R.color.text_primary));
+        title.setPadding(0, 0, 0, dp(12));
+        box.addView(title);
+        for (final float speed : speeds) {
+            TextView row = new TextView(this);
+            row.setText(speed == 1.0f ? "1.0x  正常" : speed + "x");
+            row.setTextSize(14);
+            row.setTextColor(getColor(Math.abs(speed - playbackSpeed) < 0.01f
+                    ? R.color.accent : R.color.text_primary));
+            row.setPadding(dp(18), dp(13), dp(18), dp(13));
+            row.setBackgroundResource(R.drawable.bg_font_row);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.bottomMargin = dp(6);
+            row.setLayoutParams(lp);
+            row.setOnClickListener(v -> {
+                Intent intent = new Intent(this, PlaybackService.class)
+                        .setAction(PlaybackService.ACTION_SET_SPEED)
+                        .putExtra(PlaybackService.EXTRA_SPEED, speed);
+                try {
+                    startService(intent);
+                    toast("已设为 " + speed + "x");
+                } catch (Exception ignored) {
+                }
+                dialog.dismiss();
+            });
+            box.addView(row);
+        }
+        dialog.setContentView(box);
+        dialog.show();
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            window.setDimAmount(0.62f);
+            window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            WindowManager.LayoutParams params = window.getAttributes();
+            params.width = (int) (getResources().getDisplayMetrics().widthPixels * 0.86f);
+            params.height = WindowManager.LayoutParams.WRAP_CONTENT;
+            params.gravity = Gravity.CENTER;
+            window.setAttributes(params);
+        }
+    }
+
+    /** 睡眠定时的简短状态文案，用于"更多"菜单副标题。 */
+    private String sleepLabel() {
+        if (sleepMode == 0) return "设定时间后自动停止播放";
+        if (sleepMode == 2) return "播完当前曲后停止 · 点击取消";
+        long sec = (sleepRemainingMs + 999) / 1000;
+        return String.format(java.util.Locale.ROOT, "剩余 %02d:%02d · 点击取消",
+                (int) (sec / 60), (int) (sec % 60));
+    }
+
+    /** 睡眠定时选择弹窗：应用内统一卡片风格。 */
+    private void showSleepDialog() {
+        final int[] minutes = {0, 15, 30, 45, 60, -1};
+        String[] labels = {"关闭定时", "15 分钟后", "30 分钟后", "45 分钟后",
+                "60 分钟后", "播完当前曲"};
+        final Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout view = new LinearLayout(this);
+        view.setOrientation(LinearLayout.VERTICAL);
+        view.setBackgroundResource(R.drawable.bg_dialog);
+        view.setPadding(dp(18), dp(18), dp(18), dp(10));
+        TextView title = new TextView(this);
+        title.setText("睡眠定时");
+        title.setTextSize(17);
+        title.setTextColor(getColor(R.color.text_primary));
+        title.setPadding(0, 0, 0, dp(12));
+        view.addView(title);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        view.addView(list);
+        final TextView cancel = new TextView(this);
+        cancel.setText("取消");
+        cancel.setTextSize(14);
+        cancel.setTextColor(getColor(R.color.text_secondary));
+        cancel.setGravity(Gravity.CENTER);
+        cancel.setPadding(0, dp(10), 0, dp(10));
+        cancel.setBackgroundResource(android.R.drawable.list_selector_background);
+        view.addView(cancel);
+        dialog.setContentView(view);
+        for (int i = 0; i < minutes.length; i++) {
+            final int choice = minutes[i];
+            final String label = labels[i];
+            TextView row = new TextView(this);
+            row.setText(labels[i]);
+            row.setTextSize(14);
+            row.setTextColor(getColor(choice == 0 ? R.color.text_muted : R.color.text_primary));
+            row.setPadding(dp(18), dp(14), dp(18), dp(14));
+            row.setBackgroundResource(R.drawable.bg_font_row);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.bottomMargin = dp(6);
+            row.setLayoutParams(lp);
+            row.setOnClickListener(v -> {
+                PlaybackLauncher.sendIntAction(this, PlaybackService.ACTION_SET_SLEEP,
+                        PlaybackService.EXTRA_SLEEP_MINUTES, choice);
+                toast(choice == 0 ? "已关闭睡眠定时"
+                        : choice == -1 ? "播完当前曲后停止" : label + "停止播放");
+                dialog.dismiss();
+            });
+            list.addView(row);
+        }
+        cancel.setOnClickListener(v -> dialog.dismiss());
+        dialog.show();
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            window.setDimAmount(0.62f);
+            window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            WindowManager.LayoutParams params = window.getAttributes();
+            params.width = (int) (getResources().getDisplayMetrics().widthPixels * 0.86f);
+            params.height = WindowManager.LayoutParams.WRAP_CONTENT;
+            params.gravity = Gravity.CENTER;
+            window.setAttributes(params);
+        }
+    }
+
     private void chooseLyricFont() {
         LyricFontPicker.show(this, this::applyLyricFont);
     }
@@ -1021,6 +1275,9 @@ public class PlayerActivity extends Activity {
         String fromService = value(state.getStringExtra(
                 PlaybackService.EXTRA_RESOLVED_SOURCE_NAME));
         if (!fromService.isEmpty()) resolvedSourceName = fromService;
+        sleepMode = state.getIntExtra(PlaybackService.EXTRA_SLEEP_MODE, 0);
+        sleepRemainingMs = state.getLongExtra(PlaybackService.EXTRA_SLEEP_REMAINING_MS, 0L);
+        playbackSpeed = state.getFloatExtra(PlaybackService.EXTRA_SPEED_VALUE, 1.0f);
         playMode = PlayMode.fromId(state.getIntExtra(PlaybackService.EXTRA_PLAY_MODE,
                 playMode.id));
         renderPlayMode();
@@ -1037,7 +1294,12 @@ public class PlayerActivity extends Activity {
             refreshQueueDialog();
         }
         applyMismatchMode(mismatch, mismatchSource, mismatchDelta);
-        renderStatus(status, preview, loading, error);
+        String shownStatus = status;
+        if (playbackSpeed != 1.0f) {
+            shownStatus = shownStatus.isEmpty() ? playbackSpeed + "x"
+                    : shownStatus + " · " + playbackSpeed + "x";
+        }
+        renderStatus(shownStatus, preview, loading, error);
         handleFailure(playing, prepared, loading, error);
 
         renderTransport(playing, prepared, loading, hasPrev, hasNext);

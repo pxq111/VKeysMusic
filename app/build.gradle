@@ -115,8 +115,11 @@ android {
         //         抓取的多张写真（ViewPager2 左右滑 + 指示点），用 loadLarge 1280px 原图不再糊。
         //   2.12.2 PATCH: 歌手写真只收严格匹配的图（去括号/前缀后相等，杜绝 contains 抓错人）；
         //         播放页作者栏按斜杠/顿号拆分成可分别点击的 Span，点不同歌手进各自主页。
-        versionCode 53
-        versionName "2.12.2"
+        //   2.13.0 MINOR: 睡眠定时（倒计时/播完当前曲）、播放队列拖拽排序+侧滑删除、
+        //         长按歌曲统一菜单（下一首播放/歌手主页/分享）、播放倍速（0.75~2x）、
+        //         QQ 逐字歌词(YRC)高亮 + 译文（LyricsView 按字着色）。
+        versionCode 54
+        versionName "2.13.0"
         resConfigs "zh", "en"
     }
 

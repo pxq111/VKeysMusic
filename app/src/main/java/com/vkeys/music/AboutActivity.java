@@ -61,6 +61,14 @@ public class AboutActivity extends Activity {
     private static final List<Release> RELEASES = new ArrayList<>();
 
     static {
+        RELEASES.add(new Release("2.13.0  (MINOR · 睡眠定时/队列编辑/倍速/逐字歌词)",
+                "补齐播放器常用能力：定时关闭、队列拖拽、长按菜单、倍速播放、逐字歌词与翻译",
+                "播放页「更多」新增睡眠定时：15/30/45/60 分钟倒计时或播完当前曲，到点淡出暂停",
+                "播放队列改为 RecyclerView：拖拽排序、侧滑删除，与播放索引同步且不打断竞速",
+                "长按歌曲统一菜单：加入歌单 / 下一首播放 / 查看歌手主页 / 分享（应用内卡片风格）",
+                "播放页「更多」新增倍速：0.75x / 1x / 1.25x / 1.5x / 2x，切换歌曲自动沿用",
+                "歌词升级：QQ 逐字歌词(YRC)按字高亮，外文歌显示译文小字（无逐字时回退整行）",
+                "按你的要求没有做歌单备份导出"));
         RELEASES.add(new Release("2.12.2  (PATCH · 写真精准匹配与多歌手分点)",
                 "写真只收真正匹配的人，播放页作者栏斜杠两边可以分别点进各自主页",
                 "歌手匹配改成严格相等（去括号、去 G.E.M./feat. 等前缀后相等），不再用 contains 抓错人",

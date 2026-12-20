@@ -157,6 +157,18 @@ public final class PlaybackLauncher {
         }
     }
 
+    /** Two-integer variant, for queue move (from -> to). */
+    public static void sendTwoIntAction(Context context, String action,
+                                        String key1, int value1, String key2, int value2) {
+        Intent intent = new Intent(context, PlaybackService.class).setAction(action);
+        intent.putExtra(key1, value1);
+        intent.putExtra(key2, value2);
+        try {
+            context.startService(intent);
+        } catch (Exception ignored) {
+        }
+    }
+
     public static void openPlayer(Context context) {
         context.startActivity(new Intent(context, PlayerActivity.class));
     }

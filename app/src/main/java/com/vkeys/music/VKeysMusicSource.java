@@ -114,7 +114,14 @@ public class VKeysMusicSource extends MusicSource {
             if (root.optInt("code", -1) != 200) return "";
             org.json.JSONObject data = root.optJSONObject("data");
             if (data == null) return "";
-            String lyric = Song.str(data, "lyric");
+            // 优先用 QQ 的逐字歌词（yrc）：LrcParser/YrcParser 会根据内容自动选择解析器。
+            String lyric = Song.str(data, "yrc");
+            if (lyric.isEmpty()) lyric = Song.str(data, "lrc");
+            if (lyric.isEmpty()) lyric = Song.str(data, "lyric");
+            String trans = Song.str(data, "trans");
+            if (!lyric.isEmpty() && !trans.isEmpty()) {
+                lyric = lyric + "\n<<<VKEYS_TRANS>>>\n" + trans;
+            }
             LyricCache.put(song.mid.trim(), lyric);
             return lyric;
         } catch (Exception e) {

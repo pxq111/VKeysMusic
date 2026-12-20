@@ -144,6 +144,16 @@ public class PlaybackService extends Service {
     public static final String ACTION_CYCLE_PLAY_MODE = "com.vkeys.music.action.CYCLE_PLAY_MODE";
     /** Jumps to {@link #EXTRA_QUEUE_INDEX} of the current queue. */
     public static final String ACTION_PLAY_INDEX = "com.vkeys.music.action.PLAY_INDEX";
+    /** 睡眠定时：设置分钟数（EXTRA_SLEEP_MINUTES），0 表示取消；-1 表示播完当前曲。 */
+    public static final String ACTION_SET_SLEEP = "com.vkeys.music.action.SET_SLEEP";
+    /** 队列编辑：把 EXTRA_QUEUE_FROM 位置的歌曲移到 EXTRA_QUEUE_TO。 */
+    public static final String ACTION_QUEUE_MOVE = "com.vkeys.music.action.QUEUE_MOVE";
+    /** 队列编辑：删除 EXTRA_QUEUE_INDEX 位置的歌曲。 */
+    public static final String ACTION_QUEUE_REMOVE = "com.vkeys.music.action.QUEUE_REMOVE";
+    /** 把一首歌插到正在播放的下一首（EXTRA_QUEUE_JSON 传单首歌）。 */
+    public static final String ACTION_PLAY_NEXT = "com.vkeys.music.action.PLAY_NEXT";
+    /** 设置播放倍速（EXTRA_SPEED，浮点）。 */
+    public static final String ACTION_SET_SPEED = "com.vkeys.music.action.SET_SPEED";
 
     public static final String BROADCAST_STATE = "com.vkeys.music.STATE";
 
@@ -192,6 +202,12 @@ public class PlaybackService extends Service {
     public static final String EXTRA_SEEK_MS = "seek_ms";
     public static final String EXTRA_QUEUE_JSON = "queue_json";
     public static final String EXTRA_QUEUE_INDEX = "queue_index";
+    /** 睡眠定时的分钟数（0=取消，-1=播完当前曲）。 */
+    public static final String EXTRA_SLEEP_MINUTES = "sleep_minutes";
+    public static final String EXTRA_QUEUE_FROM = "queue_from";
+    public static final String EXTRA_QUEUE_TO = "queue_to";
+    /** 播放倍速（浮点）。 */
+    public static final String EXTRA_SPEED = "speed";
 
     public static final String EXTRA_PLAYING = "state_playing";
     public static final String EXTRA_PREPARED = "state_prepared";
@@ -222,6 +238,12 @@ public class PlaybackService extends Service {
     public static final String EXTRA_QUEUE_POSITION = "state_queue_position";
     public static final String EXTRA_QUEUE_TITLES = "state_queue_titles";
     public static final String EXTRA_QUEUE_ARTISTS = "state_queue_artists";
+    /** 睡眠定时剩余毫秒；0 表示未设置。UI 用它显示"定时 xx:xx"。 */
+    public static final String EXTRA_SLEEP_REMAINING_MS = "state_sleep_remaining";
+    /** 睡眠定时模式：0=关闭，1=倒计时，2=播完当前曲。 */
+    public static final String EXTRA_SLEEP_MODE = "state_sleep_mode";
+    /** 当前播放倍速。 */
+    public static final String EXTRA_SPEED_VALUE = "state_speed";
     /** True when the audible stream is a substituted version whose length differs. */
     public static final String EXTRA_DURATION_MISMATCH = "state_duration_mismatch";
     /** Source label that supplied the substituted stream. */
@@ -234,6 +256,9 @@ public class PlaybackService extends Service {
     public static final String EXTRA_RESOLVED_SOURCE_NAME = "resolved_source_name";
 
     private static final String PREFS_QUEUE = "playback_queue";
+    private static final String PREFS_SPEED = "playback_speed";
+    /** 播放倍速，默认 1x；切换歌曲时重新应用到新 MediaPlayer。 */
+    private float playbackSpeed = 1.0f;
     private static final String KEY_QUEUE_JSON = "queue_json";
     private static final String KEY_QUEUE_INDEX = "queue_index";
     /** Playback offset (ms) of the song at {@link #KEY_QUEUE_INDEX}, for cold-start resume. */
@@ -398,6 +423,26 @@ public class PlaybackService extends Service {
     private boolean relaxedExhausted = false;
     /** Currently playing stream is a last-resort substituted version. */
     private boolean durationMismatch = false;
+
+    // ---- 睡眠定时 ---------------------------------------------------------------
+    /** 0=off, 1=countdown, 2=finish-current-track. */
+    private int sleepMode = 0;
+    private long sleepRemainingMs = 0L;
+    private long sleepDeadline = 0L;
+    private final Runnable sleepTicker = new Runnable() {
+        @Override
+        public void run() {
+            if (sleepMode != 1 || sleepDeadline <= 0L) return;
+            sleepRemainingMs = Math.max(0L, sleepDeadline - System.currentTimeMillis());
+            if (sleepRemainingMs <= 0L) {
+                Log.i(TAG, "sleep timer elapsed, fading out");
+                fadeOutAndPause();
+                return;
+            }
+            broadcastState(false);
+            mainHandler.postDelayed(this, 1000L);
+        }
+    };
     /** The current attempt came from the resolved-URL cache rather than the source pool. */
     private boolean cachedPlayback = false;
     /**
@@ -460,6 +505,9 @@ public class PlaybackService extends Service {
         Foreground.addListener(foregroundWatcher);
         sourceRepository = new SourceRepository(this);
         playMode = PlayMode.load(this);
+        playbackSpeed = getSharedPreferences(PREFS_SPEED, MODE_PRIVATE)
+                .getFloat("value", 1.0f);
+        if (playbackSpeed < 0.5f || playbackSpeed > 3.0f) playbackSpeed = 1.0f;
         restoreQueue();
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         createNotificationChannel();
@@ -543,6 +591,22 @@ public class PlaybackService extends Service {
                 break;
             case ACTION_PLAY_INDEX:
                 playAtIndex(intent.getIntExtra(EXTRA_QUEUE_INDEX, -1));
+                break;
+            case ACTION_SET_SLEEP:
+                setSleepTimer(intent.getIntExtra(EXTRA_SLEEP_MINUTES, 0));
+                break;
+            case ACTION_QUEUE_MOVE:
+                moveQueueSong(intent.getIntExtra(EXTRA_QUEUE_FROM, -1),
+                        intent.getIntExtra(EXTRA_QUEUE_TO, -1));
+                break;
+            case ACTION_QUEUE_REMOVE:
+                removeQueueSong(intent.getIntExtra(EXTRA_QUEUE_INDEX, -1));
+                break;
+            case ACTION_PLAY_NEXT:
+                playNextSong(intent.getStringExtra(EXTRA_QUEUE_JSON));
+                break;
+            case ACTION_SET_SPEED:
+                setPlaybackSpeed(intent.getFloatExtra(EXTRA_SPEED, 1.0f));
                 break;
             case ACTION_SYNC:
                 broadcastState(true);
@@ -2520,6 +2584,7 @@ public class PlaybackService extends Service {
                     }
                     // 替代播放器换下来：此时才停它，保证切换无空窗也不叠音。
                     if (standInPlayer != null) releaseStandIn();
+                    applyPlaybackSpeed(mediaPlayer);
                     if (playing) {
                         try {
                             mediaPlayer.start();
@@ -2907,6 +2972,89 @@ public class PlaybackService extends Service {
         beginSong(song);
     }
 
+    // ---- 播放倍速 ---------------------------------------------------------------
+
+    private void setPlaybackSpeed(float speed) {
+        if (speed < 0.5f || speed > 3.0f) return;
+        playbackSpeed = speed;
+        getSharedPreferences(PREFS_SPEED, MODE_PRIVATE).edit().putFloat("value", speed).apply();
+        MediaPlayer mp = activePlayer();
+        if (mp != null && prepared) {
+            try {
+                mp.setPlaybackParams(mp.getPlaybackParams().setSpeed(speed));
+            } catch (Exception e) {
+                Log.w(TAG, "set speed failed: " + e.getMessage());
+            }
+        }
+        broadcastState(false);
+    }
+
+    /** Applies the saved speed to a freshly prepared player before it starts. */
+    private void applyPlaybackSpeed(MediaPlayer mp) {
+        if (mp == null || playbackSpeed == 1.0f) return;
+        try {
+            mp.setPlaybackParams(mp.getPlaybackParams().setSpeed(playbackSpeed));
+        } catch (Exception e) {
+            Log.w(TAG, "apply speed failed: " + e.getMessage());
+        }
+    }
+
+    /**
+     * @param minutes 0=取消，-1=播完当前曲，正数=倒计时分钟数。
+     */
+    private void setSleepTimer(int minutes) {
+        mainHandler.removeCallbacks(sleepTicker);
+        if (minutes == 0) {
+            sleepMode = 0;
+            sleepRemainingMs = 0L;
+            sleepDeadline = 0L;
+        } else if (minutes == -1) {
+            sleepMode = 2;
+            sleepRemainingMs = 0L;
+            sleepDeadline = 0L;
+        } else {
+            sleepMode = 1;
+            sleepRemainingMs = Math.max(1L, minutes) * 60_000L;
+            sleepDeadline = System.currentTimeMillis() + sleepRemainingMs;
+            mainHandler.post(sleepTicker);
+        }
+        Log.i(TAG, "sleep timer set: mode=" + sleepMode + " minutes=" + minutes);
+        broadcastState(false);
+    }
+
+    /** 到点淡出 3 秒再暂停，避免突然静音吓人。 */
+    private void fadeOutAndPause() {
+        cancelSleepTimer();
+        final MediaPlayer mp = activePlayer();
+        if (mp == null || !playing) {
+            broadcastState(false);
+            return;
+        }
+        try {
+            mp.setVolume(0.05f, 0.05f);
+        } catch (Exception ignored) {
+        }
+        mainHandler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (sleepMode != 0) return; // user cancelled during fade
+                if (playing) pauseInternal();
+                try {
+                    mp.setVolume(1f, 1f);
+                } catch (Exception ignored) {
+                }
+                broadcastState(false);
+            }
+        }, 3000L);
+    }
+
+    private void cancelSleepTimer() {
+        mainHandler.removeCallbacks(sleepTicker);
+        sleepMode = 0;
+        sleepRemainingMs = 0L;
+        sleepDeadline = 0L;
+    }
+
     private void togglePlayback() {
         final MediaPlayer active = activePlayer();
         if (active == null || !prepared) return;
@@ -2967,6 +3115,16 @@ public class PlaybackService extends Service {
      */
     private void onTrackFinished(int gen) {
         if (gen != generation) return;
+        // 睡眠定时"播完当前曲"：本曲结束就停，不再进下一首。
+        if (sleepMode == 2) {
+            cancelSleepTimer();
+            playing = false;
+            prepared = false;
+            sourceStatus = "播放完毕 · 睡眠定时已生效";
+            broadcastState(false);
+            updateNotification();
+            return;
+        }
         if (!queue.isEmpty() && queueIndex >= 0) {
             int next = playMode.nextIndex(queueIndex, queue.size(), random);
             if (next < 0) {
@@ -3066,6 +3224,64 @@ public class PlaybackService extends Service {
         queueIndex = index;
         saveQueue();
         beginSong(queue.get(queueIndex));
+    }
+
+    /** 插播：把这首歌放到当前曲之后，不打断当前播放。 */
+    private void playNextSong(String songJson) {
+        List<Song> parsed = Song.decodeList(songJson);
+        if (parsed.isEmpty()) return;
+        Song song = parsed.get(0);
+        List<Song> next = new ArrayList<>(queue);
+        int at = queueIndex >= 0 ? queueIndex + 1 : 0;
+        next.add(Math.min(at, next.size()), song);
+        queue = next;
+        saveQueue();
+        broadcastState(true);
+        updateNotification();
+        Log.i(TAG, "play next: " + song.title);
+    }
+
+    /** 队列拖拽：把 from 位置的歌曲移动到 to，正在播放的歌曲索引随之更新。 */
+    private void moveQueueSong(int from, int to) {
+        if (from < 0 || to < 0 || from >= queue.size() || to >= queue.size()
+                || from == to) return;
+        List<Song> next = new ArrayList<>(queue);
+        Song moved = next.remove(from);
+        next.add(to, moved);
+        queue = next;
+        // Keep pointing at the same song after the move.
+        if (queueIndex == from) queueIndex = to;
+        else if (from < queueIndex && to >= queueIndex) queueIndex--;
+        else if (from > queueIndex && to <= queueIndex) queueIndex++;
+        saveQueue();
+        broadcastState(true);
+        updateNotification();
+        Log.i(TAG, "queue moved " + from + " -> " + to + ", current=" + queueIndex);
+    }
+
+    /** 队列删除：删掉指定位置；删的是当前曲则播放下一首（或停止）。 */
+    private void removeQueueSong(int index) {
+        if (index < 0 || index >= queue.size()) return;
+        List<Song> next = new ArrayList<>(queue);
+        next.remove(index);
+        queue = next;
+        if (queue.isEmpty()) {
+            queueIndex = -1;
+            saveQueue();
+            fail("播放列表已清空");
+            return;
+        }
+        if (index < queueIndex) queueIndex--;
+        else if (index == queueIndex) {
+            if (queueIndex >= queue.size()) queueIndex = 0;
+            saveQueue();
+            beginSong(queue.get(queueIndex));
+            return;
+        }
+        saveQueue();
+        broadcastState(true);
+        updateNotification();
+        Log.i(TAG, "queue removed " + index + ", current=" + queueIndex);
     }
 
     /**
@@ -3283,14 +3499,40 @@ public class PlaybackService extends Service {
         broadcastState(true);
     }
 
-    /** Parses the LRC and applies a positive shift when the stream has a longer intro. */
+    /** Parses the LRC/YRC, attaches translations, and applies an intro shift. */
     private static List<LrcLine> parseLyricsWithShift(String raw, long shiftMs) {
-        List<LrcLine> parsed = LrcParser.parse(raw);
+        if (raw == null) return new ArrayList<>();
+        String lyric = raw;
+        String trans = "";
+        int split = raw.indexOf("\n<<<VKEYS_TRANS>>>\n");
+        if (split >= 0) {
+            lyric = raw.substring(0, split);
+            trans = raw.substring(split + "\n<<<VKEYS_TRANS>>>\n".length());
+        }
+        List<LrcLine> parsed = YrcParser.isYrc(lyric)
+                ? YrcParser.parse(lyric) : LrcParser.parse(lyric);
+        if (!trans.trim().isEmpty()) {
+            List<LrcLine> transLines = LrcParser.parse(trans);
+            for (int i = 0; i < parsed.size() && i < transLines.size(); i++) {
+                parsed.get(i).translation = transLines.get(i).text;
+            }
+        }
         if (shiftMs == 0 || parsed.isEmpty()) return parsed;
         List<LrcLine> shifted = new ArrayList<>(parsed.size());
         for (LrcLine line : parsed) {
-            long shiftedTime = line.timeMs + shiftMs;
-            shifted.add(new LrcLine((int) Math.max(0, shiftedTime), line.text));
+            int delta = (int) Math.max(0, line.timeMs + shiftMs);
+            LrcLine copy;
+            if (line.chars != null) {
+                List<int[]> shiftedChars = new ArrayList<>();
+                for (int[] c : line.chars) {
+                    shiftedChars.add(new int[]{(int) Math.max(0, c[0] + shiftMs), c[1]});
+                }
+                copy = new LrcLine(delta, line.text, shiftedChars);
+            } else {
+                copy = new LrcLine(delta, line.text);
+            }
+            copy.translation = line.translation;
+            shifted.add(copy);
         }
         return shifted;
     }
@@ -4045,6 +4287,9 @@ public class PlaybackService extends Service {
             state.putStringArrayListExtra(EXTRA_QUEUE_TITLES, new ArrayList<>(titles));
             state.putStringArrayListExtra(EXTRA_QUEUE_ARTISTS, new ArrayList<>(artists));
         }
+        state.putExtra(EXTRA_SLEEP_MODE, sleepMode);
+        state.putExtra(EXTRA_SLEEP_REMAINING_MS, sleepRemainingMs);
+        state.putExtra(EXTRA_SPEED_VALUE, playbackSpeed);
         if (currentSong != null) {
             state.putExtra(EXTRA_SONG_ID, currentSong.id);
             state.putExtra(EXTRA_MID, currentSong.mid);
@@ -4107,6 +4352,7 @@ public class PlaybackService extends Service {
         generation++;
         cancelOverallTimeout();
         cancelFallbackStagger();
+        cancelSleepTimer();
         releasePlayer();
         releaseStandIn();
         if (overlay != null) {
@@ -4147,6 +4393,7 @@ public class PlaybackService extends Service {
         generation++;
         cancelOverallTimeout();
         cancelFallbackStagger();
+        cancelSleepTimer();
         cancelRace();
         releasePlayer();
         releaseStandIn();

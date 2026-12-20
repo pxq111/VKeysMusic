@@ -116,14 +116,7 @@ public class AiActivity extends Activity {
         });
         list.setOnItemLongClickListener((parent, view, position, id) -> {
             if (position < 0 || position >= songs.size()) return false;
-            final Song song = songs.get(position);
-            new AlertDialog.Builder(this)
-                    .setTitle(song.title == null ? "歌曲" : song.title)
-                    .setMessage("把这首歌加入本机歌单？")
-                    .setNegativeButton("取消", null)
-                    .setPositiveButton("加入歌单", (dialog, which) ->
-                            PlaylistPicker.show(this, song))
-                    .show();
+            SongActions.show(this, songs.get(position));
             return true;
         });
         View settings = findViewById(R.id.aiSettingsEntry);

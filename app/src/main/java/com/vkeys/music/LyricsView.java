@@ -38,6 +38,8 @@ public class LyricsView extends View {
     private List<LrcLine> lines = Collections.emptyList();
     private int currentIndex = -1;
     private float linePosition = 0f;
+    /** 当前播放毫秒，逐字高亮用它判断每个字是否已唱到。 */
+    private int currentPositionMs = 0;
     private ValueAnimator animator;
     private String emptyTitle = "暂无歌词";
     private String emptyHint = "播放歌曲后，歌词会自动出现在这里";
@@ -145,7 +147,11 @@ public class LyricsView extends View {
     }
 
     public void setPosition(int positionMs) {
-        if (lines.isEmpty()) return;
+        currentPositionMs = positionMs;
+        if (lines.isEmpty()) {
+            invalidate();
+            return;
+        }
         // In manual mode the timestamp is deliberately ignored: the audio belongs to a different
         // timeline, so any highlight derived from it would point at the wrong line.
         if (manualScroll) return;
@@ -267,9 +273,60 @@ public class LyricsView extends View {
             if (glyphBottom < topGuard || glyphTop > bottomGuard) continue;
             canvas.save();
             canvas.clipRect(0f, topGuard, width, bottomGuard);
-            canvas.drawText(text.toString(), width / 2f, baseline, paint);
+            if (active && line.chars != null && !manualScroll && !compact) {
+                drawKaraokeLine(canvas, line, text.toString(), baseline, width / 2f, alpha, eased);
+            } else {
+                canvas.drawText(text.toString(), width / 2f, baseline, paint);
+            }
+            // 译文：只在当前行下方画一行小字，不参与逐字高亮。
+            if (active && line.translation != null && !line.translation.isEmpty()
+                    && !manualScroll) {
+                float savedSize = paint.getTextSize();
+                int savedAlpha = paint.getAlpha();
+                int savedColor = paint.getColor();
+                paint.setTextSize(sp(compact ? 10f : 12f));
+                paint.setColor(blendColor(0xFFA5A5A5, 0xFFFFFFFF, eased * 0.7f));
+                paint.setAlpha(Math.round(190 * eased) + 40);
+                String translated = TextUtils.ellipsize(line.translation, paint, maxWidth,
+                        TextUtils.TruncateAt.END).toString();
+                canvas.drawText(translated, width / 2f, baseline + sp(compact ? 15f : 20f),
+                        paint);
+                paint.setTextSize(savedSize);
+                paint.setAlpha(savedAlpha);
+                paint.setColor(savedColor);
+            }
             canvas.restore();
         }
+    }
+
+    /**
+     * 逐字高亮：已唱到的字用主题强调色，未唱的字保持当前行的白色。
+     * 按字符逐个绘制，起点由每字的中点居中累加得出，保证整行仍然居中。
+     */
+    private void drawKaraokeLine(Canvas canvas, LrcLine line, String text,
+                                 float baseline, float centerX, int alpha, float eased) {
+        if (text.isEmpty()) return;
+        float[] widths = new float[text.length()];
+        float total = 0f;
+        for (int i = 0; i < text.length(); i++) {
+            widths[i] = paint.measureText(text, i, i + 1);
+            total += widths[i];
+        }
+        if (total <= 0f) return;
+        int sung = 0;
+        for (int i = 0; i < text.length(); i++) {
+            if (i < line.chars.size() && currentPositionMs >= line.charEnd(i)) sung = i + 1;
+        }
+        float x = centerX - total / 2f;
+        int accent = blendColor(0xFFFFFFFF, ThemeColors.accent(getContext()),
+                Math.max(0.55f, eased));
+        for (int i = 0; i < text.length(); i++) {
+            paint.setColor(i < sung ? accent : blendColor(0xFFA5A5A5, 0xFFFFFFFF, eased));
+            paint.setAlpha(i < sung ? alpha : Math.max(160, alpha - 40));
+            canvas.drawText(text, i, i + 1, x, baseline, paint);
+            x += widths[i];
+        }
+        paint.setAlpha(alpha);
     }
 
     @Override
