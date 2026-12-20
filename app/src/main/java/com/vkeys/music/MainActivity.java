@@ -227,18 +227,13 @@ public class MainActivity extends Activity {
                 .getBoolean("reminder_enabled", true)) {
             return;
         }
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("支持开发者 ❤️")
-                .setMessage("独立开发不易，维护音源和修复 Bug 需要耗费大量精力，"
-                        + "如果可以，欢迎赞赏支持，让这个 App 活得更久一点～")
-                .setPositiveButton("去赞赏", (d, w) ->
-                        startActivity(new Intent(this, AboutSupportActivity.class)))
-                .setNegativeButton("下次一定", null)
-                .create();
+        android.app.Dialog dialog = AppDialog.confirm(this, "支持开发者",
+                "独立开发不易，维护音源和修复 Bug 需要耗费大量精力，"
+                        + "如果可以，欢迎赞赏支持，让这个 App 活得更久一点～",
+                "去赞赏", () -> startActivity(new Intent(this, AboutSupportActivity.class)));
         // One listener for every exit path, so "last shown" records the dismissal rather than
         // only one particular button.
-        dialog.setOnDismissListener(d -> AboutSupportActivity.markReminderShown(this));
-        dialog.show();
+        if (dialog != null) dialog.setOnDismissListener(d -> AboutSupportActivity.markReminderShown(this));
     }
 
     // ---------------------------------------------------------------------------------
@@ -1072,13 +1067,9 @@ public class MainActivity extends Activity {
     private void showQqPlaylists() {
         String uin = QqPlaylistApi.resolveUin(this);
         if (uin.isEmpty()) {
-            new AlertDialog.Builder(this)
-                    .setTitle("还没有登录 QQ 音乐")
-                    .setMessage("需要先扫码登录 QQ 音乐才能拉取你的歌单。现在去授权？")
-                    .setNegativeButton("取消", null)
-                    .setPositiveButton("去授权", (dialog, which) ->
-                            startActivity(new Intent(this, AuthActivity.class)))
-                    .show();
+            AppDialog.confirm(this, "还没有登录 QQ 音乐",
+                    "需要先扫码登录 QQ 音乐才能拉取你的歌单。现在去授权？",
+                    "去授权", () -> startActivity(new Intent(this, AuthActivity.class)));
             return;
         }
         toast("正在拉取 QQ " + uin + " 的歌单…");
@@ -1104,11 +1095,7 @@ public class MainActivity extends Activity {
             String message = error == null || error.isEmpty()
                     ? "这个账号下没有可导入的歌单（「我喜欢」除外）。"
                     : error;
-            new AlertDialog.Builder(this)
-                    .setTitle("QQ " + uin)
-                    .setMessage(message)
-                    .setPositiveButton("好", null)
-                    .show();
+            AppDialog.info(this, "QQ " + uin, message, null);
             return;
         }
         final AlertDialog picker = new AlertDialog.Builder(this)

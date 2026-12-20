@@ -261,16 +261,11 @@ public class SettingsActivity extends Activity {
                             Toast.LENGTH_LONG).show();
                     return;
                 }
-                new AlertDialog.Builder(this)
-                        .setTitle("抽到了")
-                        .setMessage(track.title + (track.singer.isEmpty() ? ""
-                                : " — " + track.singer)
+                AppDialog.confirm(this, "抽到了",
+                        track.title + (track.singer.isEmpty() ? "" : " — " + track.singer)
                                 + "\n\n直链：\n" + track.url
-                                + "\n\n耗时 " + elapsed + " ms")
-                        .setNegativeButton("关闭", null)
-                        .setPositiveButton("播放这条直链", (d, w) ->
-                                openExternal(track.url))
-                        .show();
+                                + "\n\n耗时 " + elapsed + " ms",
+                        "播放这条直链", () -> openExternal(track.url));
             });
         }, "vkeys-luck");
         worker.setDaemon(true);

@@ -1,5 +1,21 @@
 # VKeys Music 2.0 — 项目交接文档
 
+> **2026-12-20 更新：界面统一与播放手势（2.15.0 / versionCode 59）**
+> 1. `AppDialog.java`：应用内统一卡片确认弹窗（bg_dialog 卡片、主题色主按钮、ghost 次按钮），
+>    纯代码构造。`confirm/info/danger` 三种，替代系统 AlertDialog。批量替换约 12 处：
+>    PlaylistDetail(3)、Recent、Discover、Appearance(2)、AiActivity、Player(无音源提示)、
+>    MainActivity(支持开发者/QQ登录/QQ提示)、Settings(抽到了)。带输入框/列表的弹窗暂保留原生。
+>    顺手去掉"支持开发者 ❤️"里的 emoji（MD 禁 emoji）。
+> 2. 耳机/蓝牙断开自动暂停：PlaybackService 动态注册 ACTION_AUDIO_BECOMING_NOISY，
+>    收到且 playing 时 pauseInternal()；onCreate 注册、onDestroy 注销。
+> 3. 播放页封面手势：vinyl 的单击(切歌词页)改为 GestureDetector.onSingleTapConfirmed，
+>    双击→togglePlay；左右滑(>56dp 且水平>垂直×1.4)→上/下一首，检测到横向意图时
+>    `pager.requestDisallowInterceptTouchEvent(true)` 避开 ViewPager2 切页。抽了 togglePlay()。
+> 4. 点歌词跳转：LyricsView 加 OnLyricClickListener，点击 y 坐标按
+>    `index=round(position+(y-centerY)/lineHeight)` 反推行号→timeMs；跟随模式用独立
+>    GestureDetector.onSingleTapUp（不消费触摸，保留 ViewPager2 切页），手动模式在 UP 未拖动时回调。
+>    PlayerActivity 给 lyricsView 接 ACTION_SEEK。clean 编译 + 装机核对 2.15.0/59 通过。
+
 > **2026-12-20 更新：音效自动模式（2.14.2 / versionCode 58）**
 > 1. 为什么不用网站标签：实测 QQ 歌词接口只有 lrc/trans/yrc/roma；网易云 song/detail 与
 >    search 接口 song 字段无 genre/tag；百度百科/QQ/豆瓣有类型但为非结构化文本且口径不一致

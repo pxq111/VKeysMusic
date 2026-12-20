@@ -5,8 +5,10 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
@@ -565,6 +567,23 @@ public class PlaybackService extends Service {
         VolumeRamp.ramp(mp, 0f, effectiveVolume(), crossfadeMs, mainHandler, VolumeRamp.EASE_IN, null);
     }
 
+    /** 耳机/蓝牙断开时系统发出 BECOMING_NOISY，自动暂停避免外放尴尬。 */
+    private final BroadcastReceiver noisyReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent == null || !AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) {
+                return;
+            }
+            mainHandler.post(() -> {
+                if (playing) {
+                    Log.i(TAG, "audio becoming noisy: pausing to avoid speaker playback");
+                    pauseInternal();
+                }
+            });
+        }
+    };
+    private boolean noisyRegistered = false;
+
     // ---- 智能音量（响度归一化 / 焦点闪避 / 交叉淡化）-------------------------------
     /** 响度归一化增益：缓存音频离线测得的乘法增益，1f 表示不调整。 */
     private float loudnessGain = 1f;
@@ -683,6 +702,13 @@ public class PlaybackService extends Service {
         audioSessionId = AudioEffects.newSharedSessionId(this);
         audioEffects = AudioEffects.get(audioSessionId);
         if (audioEffects != null) audioEffects.applyPreset(AudioEffects.loadPreset(this));
+        try {
+            registerReceiver(noisyReceiver,
+                    new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY));
+            noisyRegistered = true;
+        } catch (Exception e) {
+            Log.w(TAG, "register noisy receiver failed: " + e.getMessage());
+        }
         createNotificationChannel();
         // The session must exist before the first startForeground, otherwise Android renders the
         // notification as a plain alert on the first song.
@@ -4651,6 +4677,13 @@ public class PlaybackService extends Service {
         PreloadCache.get().shutdown();
         PrewarmPlayer.get().reset("服务销毁");
         if (audioEffects != null) audioEffects.release();
+        if (noisyRegistered) {
+            try {
+                unregisterReceiver(noisyReceiver);
+            } catch (Exception ignored) {
+            }
+            noisyRegistered = false;
+        }
         super.onDestroy();
     }
 

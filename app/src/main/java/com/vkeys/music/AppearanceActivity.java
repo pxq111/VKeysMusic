@@ -221,16 +221,12 @@ public class AppearanceActivity extends Activity {
         row.setOnClickListener(v -> pickBackdrop());
         row.setOnLongClickListener(v -> {
             if (CustomBackdrop.hasImage(this)) {
-                new AlertDialog.Builder(this)
-                        .setTitle("清除底图")
-                        .setMessage("播放页会回到根据封面自动取色的背景。")
-                        .setPositiveButton("清除", (dialog, which) -> {
+                AppDialog.confirm(this, "清除底图", "播放页会回到根据封面自动取色的背景。",
+                        "清除", () -> {
                             CustomBackdrop.clear(this);
                             Toast.makeText(this, "已清除", Toast.LENGTH_SHORT).show();
                             build();
-                        })
-                        .setNegativeButton("取消", null)
-                        .show();
+                        });
             }
             return true;
         });
@@ -470,17 +466,13 @@ public class AppearanceActivity extends Activity {
     }
 
     private void confirmReset() {
-        new AlertDialog.Builder(this)
-                .setTitle("恢复默认外观")
-                .setMessage("主题色、歌词字号、桌面歌词开关与播放器动效都会回到初始值。")
-                .setPositiveButton("恢复", (dialog, which) -> {
+        AppDialog.confirm(this, "恢复默认外观", "主题色、歌词字号、桌面歌词开关与播放器动效都会回到初始值。",
+                "恢复", () -> {
                     Appearance.prefs(this).edit().clear().apply();
                     ThemeColors.select(this, 0);
                     Toast.makeText(this, "已恢复默认", Toast.LENGTH_SHORT).show();
                     build();
-                })
-                .setNegativeButton("取消", null)
-                .show();
+                });
     }
 
     private int dp(float value) {

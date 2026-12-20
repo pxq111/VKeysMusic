@@ -130,8 +130,12 @@ android {
         //   2.14.2 PATCH: 音效「自动」模式——LoudnessMeter 离线分析时增算声学画像（低通分离
         //         低频/高频能量占比），每首缓存歌生成推荐 EQ 预设写进 .meta，播放命中时逐曲套用；
         //         不依赖 QQ/网易/百度标签（公开接口无结构化曲风，百度为非结构化文本且口径不一）。
-        versionCode 58
-        versionName "2.14.2"
+        //   2.15.0 MINOR: UI 统一 + 播放交互——新增 AppDialog 应用内卡片确认弹窗，批量替换约 12 处
+        //         系统原生 AlertDialog（删除/恢复默认/登录提示/清空记录等，带输入框的暂保留）；
+        //         耳机/蓝牙断开(BECOMING_NOISY)自动暂停；播放页封面双击播放/暂停、左右滑切歌
+        //         （封面上接管横向手势避开 ViewPager2 切页）；歌词页点某行跳到该行时间。
+        versionCode 59
+        versionName "2.15.0"
         resConfigs "zh", "en"
     }
 

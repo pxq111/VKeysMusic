@@ -61,6 +61,12 @@ public class AboutActivity extends Activity {
     private static final List<Release> RELEASES = new ArrayList<>();
 
     static {
+        RELEASES.add(new Release("2.15.0  (MINOR · 界面统一与播放手势)",
+                "界面更统一，播放交互更顺手",
+                "约 12 处系统原生确认弹窗换成应用内统一卡片（删除/恢复默认/登录/清空等）",
+                "耳机或蓝牙断开时自动暂停，避免音乐突然外放",
+                "播放页封面双击播放/暂停、左右滑动切换上一首/下一首",
+                "歌词页点任意一行即可跳到该行对应的时间"));
         RELEASES.add(new Release("2.14.2  (PATCH · 音效自动模式)",
                 "不同歌自动用不同音效，不用手动逐个调",
                 "新增「自动」：按每首歌的声学画像逐曲选 EQ（重低音/清亮人声/古典/摇滚）",

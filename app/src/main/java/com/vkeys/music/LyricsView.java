@@ -33,8 +33,15 @@ import java.util.List;
  * </ul>
  */
 public class LyricsView extends View {
+    /** 点击歌词行时回调，参数是该行的时间戳（毫秒）。 */
+    public interface OnLyricClickListener {
+        void onLyricClick(int timeMs);
+    }
+
     private final TextPaint paint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final float density;
+    private OnLyricClickListener clickListener;
+    private android.view.GestureDetector followDetector;
     private List<LrcLine> lines = Collections.emptyList();
     private int currentIndex = -1;
     private float linePosition = 0f;
@@ -144,6 +151,22 @@ public class LyricsView extends View {
 
     public boolean isManualScroll() {
         return manualScroll;
+    }
+
+    public void setOnLyricClickListener(OnLyricClickListener listener) {
+        this.clickListener = listener;
+    }
+
+    /** 把点击的 y 坐标换算成歌词行，回调该行时间戳。 */
+    private void dispatchLineClick(float y) {
+        if (clickListener == null || lines.isEmpty()) return;
+        float position = manualScroll ? scrollPosition : linePosition;
+        float centerY = getHeight() / 2f + dp(2);
+        int index = Math.round(position + (y - centerY) / lineHeight);
+        if (index < 0 || index >= lines.size()) return;
+        LrcLine line = lines.get(index);
+        if (line == null || line.timeMs < 0) return;
+        clickListener.onLyricClick(line.timeMs);
     }
 
     public void setPosition(int positionMs) {
@@ -331,8 +354,23 @@ public class LyricsView extends View {
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
-        // Touches are only consumed in manual mode; in follow mode the parent keeps scrolling.
-        if (!manualScroll || lines.isEmpty()) return super.onTouchEvent(event);
+        // 跟随模式：不消费触摸（保留 ViewPager2 左右滑切页），只识别单击跳到该行。
+        if (!manualScroll || lines.isEmpty()) {
+            if (clickListener != null && !lines.isEmpty()) {
+                if (followDetector == null) {
+                    followDetector = new android.view.GestureDetector(getContext(),
+                            new android.view.GestureDetector.SimpleOnGestureListener() {
+                                @Override
+                                public boolean onSingleTapUp(MotionEvent e) {
+                                    dispatchLineClick(e.getY());
+                                    return true;
+                                }
+                            });
+                }
+                followDetector.onTouchEvent(event);
+            }
+            return super.onTouchEvent(event);
+        }
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 if (animator != null) {
@@ -375,7 +413,10 @@ public class LyricsView extends View {
                 } else if (dragging) {
                     snapToLine();
                 }
-                if (!dragging && totalMove <= touchSlop) performClick();
+                if (!dragging && totalMove <= touchSlop) {
+                    dispatchLineClick(event.getY());
+                    performClick();
+                }
                 dragging = false;
                 return true;
             }

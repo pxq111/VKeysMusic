@@ -84,17 +84,13 @@ public class DiscoverActivity extends Activity {
     }
 
     private void confirmDelete(final LocalLibrary.Entry entry) {
-        new AlertDialog.Builder(this)
-                .setTitle("删除本地歌曲")
-                .setMessage("确定删除「" + entry.song.title + "」？\n文件会从本机移除，不可撤销。")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("删除", (d, w) -> {
+        AppDialog.danger(this, "删除本地歌曲", "确定删除「" + entry.song.title + "」？\n文件会从本机移除，不可撤销。",
+                "删除", () -> {
                     boolean ok = LocalLibrary.delete(this, entry);
                     Toast.makeText(this, ok ? "已删除" : "删除失败（文件不存在或系统拒绝）",
                             Toast.LENGTH_SHORT).show();
                     load();
-                })
-                .show();
+                });
     }
 
     /** Re-scans the folder. Cheap enough to run on every resume, which keeps the list truthful. */

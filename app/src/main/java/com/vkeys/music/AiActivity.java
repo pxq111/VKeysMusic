@@ -213,16 +213,12 @@ public class AiActivity extends Activity {
             return;
         }
         if (!DoubaoBackground.get().hasSession()) {
-            new AlertDialog.Builder(this)
-                    .setTitle("需要先登录 AI 助手")
-                    .setMessage("第一次使用要先在 App 里登录一次 AI 助手，之后就会一直记住。"
-                            + "现在去登录？")
-                    .setNegativeButton("取消", null)
-                    .setPositiveButton("去登录", (dialog, which) -> {
+            AppDialog.confirm(this, "需要先登录 AI 助手",
+                    "第一次使用要先在 App 里登录一次 AI 助手，之后就会一直记住。现在去登录？",
+                    "去登录", () -> {
                         startActivity(new android.content.Intent(this, DoubaoWebActivity.class));
                         toast("登录后回到这里，再点一次");
-                    })
-                    .show();
+                    });
             return;
         }
         running = true;

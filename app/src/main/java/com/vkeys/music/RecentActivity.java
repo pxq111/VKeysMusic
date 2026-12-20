@@ -67,14 +67,10 @@ public class RecentActivity extends Activity {
 
     private void confirmClear() {
         if (songs.isEmpty()) return;
-        new AlertDialog.Builder(this)
-                .setTitle("清空播放记录")
-                .setMessage("确定清空最近播放记录？该操作不可撤销。")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("清空", (dialog, which) -> {
+        AppDialog.danger(this, "清空播放记录", "确定清空最近播放记录？该操作不可撤销。",
+                "清空", () -> {
                     RecentStore.clear(this);
                     render();
-                })
-                .show();
+                });
     }
 }

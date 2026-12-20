@@ -146,41 +146,29 @@ public class PlaylistDetailActivity extends Activity {
 
     /** Long-press on a favourite: un-heart it, which removes it from 我喜欢的音乐. */
     private void confirmUnfavorite(final Song song) {
-        new AlertDialog.Builder(this)
-                .setTitle("取消收藏")
-                .setMessage("将「" + song.title + "」移出我喜欢的音乐？")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("取消收藏", (dialog, which) -> {
+        AppDialog.confirm(this, "取消收藏", "将「" + song.title + "」移出我喜欢的音乐？",
+                "取消收藏", () -> {
                     if (Favorites.isFavorite(this, song)) Favorites.toggle(this, song);
                     render();
-                })
-                .show();
+                });
     }
 
     /** Long-press on a track: remove it from this local playlist. */
     private void confirmRemoveSong(final Song song) {
-        new AlertDialog.Builder(this)
-                .setTitle("移出歌单")
-                .setMessage("从「" + playlistName + "」中移除「" + song.title + "」？")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("移除", (dialog, which) -> {
+        AppDialog.confirm(this, "移出歌单", "从「" + playlistName + "」中移除「" + song.title + "」？",
+                "移除", () -> {
                     store.removeSong(playlistId, song);
                     render();
-                })
-                .show();
+                });
     }
 
     private void confirmDelete() {
         if (liked) return;
-        new AlertDialog.Builder(this)
-                .setTitle("删除歌单")
-                .setMessage("确定删除本地歌单「" + playlistName + "」？该操作不可撤销。")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("删除", (dialog, which) -> {
+        AppDialog.danger(this, "删除歌单", "确定删除本地歌单「" + playlistName + "」？该操作不可撤销。",
+                "删除", () -> {
                     store.delete(playlistId);
                     Toast.makeText(this, "已删除歌单", Toast.LENGTH_SHORT).show();
                     finish();
-                })
-                .show();
+                });
     }
 }

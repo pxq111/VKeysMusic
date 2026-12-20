@@ -22,6 +22,7 @@ import android.text.method.LinkMovementMethod;
 import android.text.style.ClickableSpan;
 import android.text.style.ForegroundColorSpan;
 import android.view.Gravity;
+import android.view.GestureDetector;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -216,7 +217,7 @@ public class PlayerActivity extends Activity {
         vinyl = playerPage.findViewById(R.id.playerVinyl);
         if (vinyl != null) {
             vinyl.setSpinEnabled(Appearance.vinylSpin(this));
-            vinyl.setOnClickListener(v -> {
+            attachCoverGestures(vinyl, () -> {
                 bounce(vinyl);
                 pager.postDelayed(() -> pager.setCurrentItem(PAGE_LYRICS, true), 110L);
             });
@@ -228,6 +229,10 @@ public class PlayerActivity extends Activity {
 
         // Page 1
         lyricsView = lyricsPage.findViewById(R.id.playerLyrics);
+        // 点歌词行跳到该行时间（跟随/手动滚动两种状态都支持）。
+        lyricsView.setOnLyricClickListener(timeMs ->
+                PlaybackLauncher.sendIntAction(this, PlaybackService.ACTION_SEEK,
+                        PlaybackService.EXTRA_POSITION_MS, timeMs));
         overlayLabel = lyricsPage.findViewById(R.id.overlayLabel);
         overlayLockLabel = lyricsPage.findViewById(R.id.overlayLockLabel);
         fontLabel = lyricsPage.findViewById(R.id.fontLabel);
@@ -288,19 +293,89 @@ public class PlayerActivity extends Activity {
         receiverRegistered = true;
     }
 
+    /** 播放/暂停的统一入口，供按钮与封面双击共用。 */
+    private void togglePlay() {
+        if (loading) {
+            toast("正在获取音源…");
+            return;
+        }
+        if (!prepared) {
+            toast("当前无歌曲");
+            return;
+        }
+        PlaybackLauncher.sendAction(this, PlaybackService.ACTION_TOGGLE);
+    }
+
+    /**
+     * 封面手势：双击播放/暂停，左右滑切歌。
+     *
+     * <p>播放页本身是 ViewPager2（左右滑切换播放/歌词页），所以这里只在封面区域接管水平手势：
+     * 一旦检测到明显横向意图就请求父级不拦截，避免被 ViewPager2 抢去切页；竖向滑动不接管，
+     * 仍交给页面正常滚动。双击交给 GestureDetector，不影响单击封面（保留）。</p>
+     */
+    private void attachCoverGestures(View cover, final Runnable onSingleTap) {
+        if (cover == null) return;
+        cover.setClickable(true);
+        final GestureDetector detector = new GestureDetector(this,
+                new GestureDetector.SimpleOnGestureListener() {
+                    @Override
+                    public boolean onSingleTapConfirmed(MotionEvent e) {
+                        if (onSingleTap != null) onSingleTap.run();
+                        return true;
+                    }
+
+                    @Override
+                    public boolean onDoubleTap(MotionEvent e) {
+                        togglePlay();
+                        return true;
+                    }
+                });
+        final float touchSlop = android.view.ViewConfiguration.get(this).getScaledTouchSlop();
+        cover.setOnTouchListener((v, event) -> {
+            detector.onTouchEvent(event);
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    downX = event.getX();
+                    downY = event.getY();
+                    swipeHandled = false;
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    float dx = event.getX() - downX;
+                    float dy = event.getY() - downY;
+                    if (!swipeHandled && Math.abs(dx) > touchSlop * 2
+                            && Math.abs(dx) > Math.abs(dy) * 1.4f) {
+                        // 明确横向意图：接管手势，不让 ViewPager2 切页。
+                        if (pager != null) pager.requestDisallowInterceptTouchEvent(true);
+                        swipeHandled = true;
+                    }
+                    break;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    if (pager != null) pager.requestDisallowInterceptTouchEvent(false);
+                    if (swipeHandled && event.getActionMasked() == MotionEvent.ACTION_UP) {
+                        float totalDx = event.getX() - downX;
+                        if (Math.abs(totalDx) > dp(56)) {
+                            PlaybackLauncher.sendAction(PlayerActivity.this,
+                                    totalDx < 0 ? PlaybackService.ACTION_NEXT : PlaybackService.ACTION_PREV);
+                        }
+                    }
+                    swipeHandled = false;
+                    break;
+                default:
+                    break;
+            }
+            // 返回 false 让双击/单击之外的事件照常传递（含 View 的 clickable 处理）。
+            return false;
+        });
+    }
+
+    private float downX;
+    private float downY;
+    private boolean swipeHandled;
+
     private void wire() {
         backButton.setOnClickListener(v -> finish());
-        playButton.setOnClickListener(v -> {
-            if (loading) {
-                toast("正在获取音源…");
-                return;
-            }
-            if (!prepared) {
-                toast("当前无歌曲");
-                return;
-            }
-            PlaybackLauncher.sendAction(this, PlaybackService.ACTION_TOGGLE);
-        });
+        playButton.setOnClickListener(v -> togglePlay());
         prevButton.setOnClickListener(v ->
                 PlaybackLauncher.sendAction(this, PlaybackService.ACTION_PREV));
         nextButton.setOnClickListener(v ->
