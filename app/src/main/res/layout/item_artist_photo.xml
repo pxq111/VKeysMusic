@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 歌手写真集的一页：原图铺满（centerCrop），由 ImageLoader.loadLarge 按最多 1280px 解码。 -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <ImageView
+        android:id="@+id/artistPhoto"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="歌手写真"
+        android:scaleType="centerCrop" />
+</FrameLayout>

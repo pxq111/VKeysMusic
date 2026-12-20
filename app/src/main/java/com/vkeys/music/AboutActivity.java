@@ -61,6 +61,12 @@ public class AboutActivity extends Activity {
     private static final List<Release> RELEASES = new ArrayList<>();
 
     static {
+        RELEASES.add(new Release("2.12.1  (PATCH · 歌手写真集与高清背景)",
+                "头像与背景彻底分离，背景改成可左右滑动的写真集，原图铺满不再糊",
+                "头像走 512px 圆形缓存，背景走新的 1280px 高清加载路径（ImageLoader.loadLarge）",
+                "ArtistArtwork 在 0.5 秒窗口内并发收集网易云/QQ 音乐的多张写真，去重后做相册",
+                "背景用 ViewPager2 左右滑动 + 顶部小圆点指示当前第几张，最多 8 张",
+                "写真里剔除与头像相同的那张，头像和背景不再重复"));
         RELEASES.add(new Release("2.12.0  (MINOR · 任意歌手主页与并发写真)",
                 "点任意歌手都进主页；背景/头像并发从网易云、QQ 音乐抓取，不再只靠内置写真库",
                 "播放页曲名/作者、首页热门歌手卡片点歌手一律进歌手主页（多人合唱取第一作者）",

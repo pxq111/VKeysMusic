@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 歌手主页：模糊写真背景 + 圆形头像 + 热门歌曲列表（仿 QQ 音乐歌手页）。 -->
+<!-- 歌手主页：可左右滑动的写真集背景 + 独立圆形头像 + 热门歌曲列表（仿 QQ 音乐歌手页）。 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -11,17 +11,27 @@
         android:layout_width="match_parent"
         android:layout_height="252dp">
 
-        <com.vkeys.music.CoverImageView
-            android:id="@+id/artistBg"
+        <!-- 写真集：0.5 秒内抓到的多张写真可左右滑动，原图铺满不降像素。 -->
+        <androidx.viewpager2.widget.ViewPager2
+            android:id="@+id/artistGallery"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:contentDescription="歌手写真"
-            android:scaleType="centerCrop" />
+            android:contentDescription="歌手写真集" />
 
         <View
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:background="@drawable/bg_artist_scrim" />
+
+        <!-- 写真页数指示器 -->
+        <LinearLayout
+            android:id="@+id/artistDots"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|center_horizontal"
+            android:layout_marginTop="70dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal" />
 
         <ImageButton
             android:id="@+id/artistBack"

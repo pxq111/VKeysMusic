@@ -1,15 +1,21 @@
 package com.vkeys.music;
 
 import android.app.Activity;
-import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.LayoutInflater;
 import android.view.View;
+import android.view.ViewGroup;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ProgressBar;
 import android.widget.TextView;
+
+import androidx.annotation.NonNull;
+import androidx.recyclerview.widget.RecyclerView;
+import androidx.viewpager2.widget.ViewPager2;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -19,10 +25,11 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * 歌手主页（仿 QQ 音乐）：模糊写真背景 + 圆形头像 + 歌手名 + 热门歌曲列表。
+ * 歌手主页（仿 QQ 音乐）：可左右滑动的写真集背景 + 独立圆形头像 + 热门歌曲列表。
  *
- * <p>任意歌手都可进入。背景/头像由 {@link ArtistArtwork} 并发从网易云/QQ 音乐抓取，
- * 内置写真只是零延迟的优先路径。歌曲通过曲库搜索该歌手名后按歌手名过滤得到。</p>
+ * <p>头像与背景彻底分离：头像走 {@link ImageLoader#load} 的 512px 圆图缓存；背景写真走
+ * {@link ImageLoader#loadLarge} 的 1280px 高清路径，绝不再把头像降像素当背景。写真由
+ * {@link ArtistArtwork} 在 0.5 秒窗口内并发抓取，任意歌手都能进入。</p>
  */
 public class ArtistActivity extends Activity {
     public static final String EXTRA_ARTIST = "artist";
@@ -35,8 +42,11 @@ public class ArtistActivity extends Activity {
     private String artistName = "";
     private TextView status;
     private ProgressBar progress;
-    private CoverImageView backdrop;
     private CoverImageView avatar;
+    private ViewPager2 gallery;
+    private LinearLayout dots;
+    private final List<String> photos = new ArrayList<>();
+    private PhotoAdapter photoAdapter;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -53,20 +63,30 @@ public class ArtistActivity extends Activity {
         }
 
         findViewById(R.id.artistBack).setOnClickListener(v -> finish());
-        backdrop = findViewById(R.id.artistBg);
-        backdrop.setCornerRadiusDp(0f);
         avatar = findViewById(R.id.artistAvatar);
+        avatar.setCornerRadiusDp(43f);
+        avatar.setPlaceholder(artistName);
+        avatar.setCircularPlaceholder(true);
         TextView name = findViewById(R.id.artistName);
         TextView meta = findViewById(R.id.artistMeta);
         status = findViewById(R.id.artistStatus);
         progress = findViewById(R.id.artistProgress);
         ListView list = findViewById(R.id.artistList);
+        gallery = findViewById(R.id.artistGallery);
+        dots = findViewById(R.id.artistDots);
 
         name.setText(artistName);
         meta.setText("歌手 · 热门歌曲");
-        avatar.setCornerRadiusDp(43f);
-        avatar.setPlaceholder(artistName);
-        avatar.setCircularPlaceholder(true);
+
+        photoAdapter = new PhotoAdapter();
+        gallery.setAdapter(photoAdapter);
+        gallery.registerOnPageChangeCallback(new ViewPager2.OnPageChangeCallback() {
+            @Override
+            public void onPageSelected(int position) {
+                updateDots(position);
+            }
+        });
+
         loadArtwork();
 
         adapter = new SongAdapter(this, songs);
@@ -80,56 +100,91 @@ public class ArtistActivity extends Activity {
         loadSongs();
     }
 
-    /**
-     * Loads the artist artwork: a packaged portrait for the famous few (instant), otherwise
-     * {@link ArtistArtwork} races Netease/QQ image sources in the background and the first
-     * valid image is applied to both the blurred backdrop and the circular avatar.
-     */
+    /** Loads the avatar (small, circular) and the photo gallery (large, swipeable) separately. */
     private void loadArtwork() {
         final String query = artistName;
         artPool.execute(() -> {
-            final ArtistArtwork.Art art = ArtistArtwork.fetch(query, artPool);
-            if (art == null) return;
+            final ArtistArtwork.Bundle bundle = ArtistArtwork.fetch(query, artPool);
+            if (bundle == null) return;
             mainHandler.post(() -> {
                 if (isFinishing() || isDestroyed()) return;
-                if (art.resId != 0) {
-                    avatar.setImageResource(art.resId);
-                    applyBlurredBackdrop(art.resId);
-                } else if (!art.url.isEmpty()) {
-                    ImageLoader.load(art.url, avatar);
-                    applyBlurredBackdrop(art.url);
+
+                // Avatar: a different image from the backdrop, always the small cached path.
+                if (bundle.avatarRes != 0) {
+                    avatar.setImageResource(bundle.avatarRes);
+                } else if (!bundle.avatarUrl.isEmpty()) {
+                    ImageLoader.load(bundle.avatarUrl, avatar);
                 }
+
+                // Backdrop gallery: full-size photos, swipeable. Keep the avatar out of the
+                // gallery when possible so the two never look like the same downscaled picture.
+                photos.clear();
+                for (String url : bundle.backdrops) {
+                    if (photos.size() >= 8) break;
+                    if (url.equals(bundle.avatarUrl)) continue;
+                    photos.add(url);
+                }
+                if (photos.isEmpty() && !bundle.avatarUrl.isEmpty()) {
+                    photos.add(bundle.avatarUrl);
+                }
+                photoAdapter.notifyDataSetChanged();
+                buildDots(photos.size());
+                updateDots(0);
             });
         });
     }
 
-    /** Blurs an image into the header backdrop via a tiny downscale/upscale (no RenderScript). */
-    private void applyBlurredBackdrop(int resId) {
-        try {
-            Bitmap src = BitmapFactory.decodeResource(getResources(), resId);
-            if (src != null) setBlurred(src);
-        } catch (Exception ignored) {
+    private void buildDots(int count) {
+        dots.removeAllViews();
+        for (int i = 0; i < count; i++) {
+            View dot = new View(this);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(6), dp(6));
+            if (i > 0) lp.leftMargin = dp(6);
+            dot.setLayoutParams(lp);
+            dot.setBackgroundResource(R.drawable.bg_pager_dot);
+            dots.addView(dot);
+        }
+        dots.setVisibility(count > 1 ? View.VISIBLE : View.GONE);
+    }
+
+    private void updateDots(int active) {
+        for (int i = 0; i < dots.getChildCount(); i++) {
+            dots.getChildAt(i).setBackgroundResource(
+                    i == active ? R.drawable.bg_pager_dot_active : R.drawable.bg_pager_dot);
         }
     }
 
-    private void applyBlurredBackdrop(String url) {
-        ImageLoader.loadInto(url, null, new ImageLoader.Callback() {
-            @Override
-            public void onBitmap(Bitmap bitmap) {
-                if (bitmap == null || isFinishing() || isDestroyed()) return;
-                mainHandler.post(() -> {
-                    if (!isFinishing() && !isDestroyed()) setBlurred(bitmap);
-                });
-            }
-        });
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
-    private void setBlurred(Bitmap src) {
-        try {
-            Bitmap tiny = Bitmap.createScaledBitmap(src, 12, 12, true);
-            Bitmap blurred = Bitmap.createScaledBitmap(tiny, 300, 300, true);
-            backdrop.setImageBitmap(blurred);
-        } catch (Exception ignored) {
+    /** ViewPager2 adapter: one full-size photo per page. */
+    private final class PhotoAdapter extends RecyclerView.Adapter<PhotoAdapter.Holder> {
+        @NonNull
+        @Override
+        public Holder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+            View view = LayoutInflater.from(parent.getContext())
+                    .inflate(R.layout.item_artist_photo, parent, false);
+            return new Holder(view);
+        }
+
+        @Override
+        public void onBindViewHolder(@NonNull Holder holder, int position) {
+            ImageLoader.loadLarge(photos.get(position), holder.photo);
+        }
+
+        @Override
+        public int getItemCount() {
+            return photos.size();
+        }
+
+        final class Holder extends RecyclerView.ViewHolder {
+            final ImageView photo;
+
+            Holder(View itemView) {
+                super(itemView);
+                photo = itemView.findViewById(R.id.artistPhoto);
+            }
         }
     }
 
@@ -151,8 +206,6 @@ public class ArtistActivity extends Activity {
                         if (ArtistPages.normalize(song.artist).contains(norm)) matched.add(song);
                     }
                 }
-                // If the catalogue returned nothing tagged with this name, keep the raw search
-                // instead of showing an empty page.
                 if (matched.isEmpty() && raw != null) matched = raw;
                 Set<String> seen = new HashSet<>();
                 for (Song song : matched) {

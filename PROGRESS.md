@@ -1,5 +1,15 @@
 # VKeys Music 2.0 — 项目交接文档
 
+> **2026-12-20 更新：歌手写真集与高清背景（2.12.1 / versionCode 52）**
+> 1. 头像与背景彻底分离：头像仍走 `ImageLoader.load`（512px 圆图缓存），背景改走新增的
+>    `ImageLoader.loadLarge`（最多 1280px 解码，独立 LARGE_CACHE），不再把头像缩小当背景。
+> 2. `ArtistArtwork` 重写为返回 `Bundle`（头像 res/url + 多张背景 url）：两源并发，
+>    `COLLECT_MS=500ms` 窗口内把抢到的图全收进相册（去重、精确名匹配优先）；头像单独挑一张。
+> 3. 布局 `activity_artist.xml` 背景改成 `ViewPager2`（`artistGallery`）+ 顶部小圆点
+>    （`artistDots`），新增 `item_artist_photo.xml`；`ArtistActivity.PhotoAdapter` 左右滑切换，
+>    最多 8 张，写真里剔除与头像相同的那张。
+> 4. `clean :app:assembleDebug` 成功；versionCode=52 / 2.12.1，已安装到手机并核对版本。
+
 > **2026-12-20 更新：任意歌手主页 + 并发写真抓取（2.12.0 / versionCode 51）**
 > 1. `ArtistPages.open` 改为任意歌手都进 `ArtistActivity`（多人合唱取第一作者），不再把
 >    没有内置写真的歌手回落到普通搜索页。

@@ -67,6 +67,74 @@ public final class ImageLoader {
         });
     }
 
+    /**
+     * 高清加载：用于歌手页背景写真这类需要铺满屏幕的图。
+     *
+     * <p>与 {@link #load} 不同，这里不走 512px 的封面缓存（背景铺满会被放大糊掉），
+     * 而是按最多 1280px 解码，单独用一个小缓存避免同一张图在滑动时反复下载。头像仍用
+     * {@link #load} 的 512px 缓存，所以两者的清晰度与用途彻底分开。</p>
+     */
+    public static void loadLarge(final String url, final android.widget.ImageView view) {
+        if (view == null) return;
+        view.setTag(url);
+        if (url == null || url.trim().isEmpty()) return;
+        Bitmap cached = LARGE_CACHE.get(url);
+        if (cached != null) {
+            view.setImageBitmap(cached);
+            return;
+        }
+        POOL.execute(new Runnable() {
+            @Override
+            public void run() {
+                Bitmap bitmap = fetchLarge(url);
+                if (bitmap == null) return;
+                view.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (url.equals(view.getTag())) view.setImageBitmap(bitmap);
+                    }
+                });
+            }
+        });
+    }
+
+    private static Bitmap fetchLarge(String url) {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(url).openConnection();
+            conn.setConnectTimeout(7000);
+            conn.setReadTimeout(9000);
+            conn.setInstanceFollowRedirects(true);
+            conn.setRequestProperty("User-Agent", Http.UA);
+            conn.setRequestProperty("Referer", url.contains("hdslb.com")
+                    ? "https://www.bilibili.com/" : Http.QQ_REFERER);
+            conn.setRequestProperty("Accept-Encoding", "identity");
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) return null;
+            byte[] bytes = readAll(conn.getInputStream());
+            if (bytes == null || bytes.length == 0) return null;
+            Bitmap bitmap = decodeScaled(bytes, 1280);
+            if (bitmap != null) LARGE_CACHE.put(url, bitmap);
+            return bitmap;
+        } catch (Exception ignored) {
+            return null;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static final LruCache<String, Bitmap> LARGE_CACHE;
+
+    static {
+        int maxKb = (int) (Runtime.getRuntime().maxMemory() / 1024);
+        LARGE_CACHE = new LruCache<String, Bitmap>(Math.min(maxKb / 12, 12 * 1024)) {
+            @Override
+            protected int sizeOf(String key, Bitmap value) {
+                return value.getByteCount() / 1024;
+            }
+        };
+    }
+
     /** True when the URL is already decoded and can be shown synchronously. */
     static boolean isCached(String url) {
         return url != null && !url.trim().isEmpty() && CACHE.get(url) != null;
