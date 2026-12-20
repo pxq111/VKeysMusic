@@ -1,5 +1,20 @@
 # VKeys Music 2.0 — 项目交接文档
 
+> **2026-12-20 更新：接入栖弦社区音源（2.11.0 / versionCode 49）**
+> 1. 用户提供洛雪社区音源「栖弦 Dev1.1.2 蛊（橘子版）」（Gitee `wandaoyouyan/lx-music`
+>    的 `栖弦Dev1.1.2蛊.js`，2181 行 JS）。它只提供 `musicUrl` action（歌曲 ID 换直链），
+>    与 VKeys 的 `MusicSource` 契约一致。
+> 2. 按项目纪律不在 App 内执行任意 JS（设置页的 JS 插件仍是"保存不执行"），改为静态复刻
+>    其实际调用的 HTTP 接口：新增 `QixianSource.java`（迟言 `cyapi.top/API/qq_music.php`，
+>    用脚本内置 CHIYAN_KEY + QQ mid 换真实 `stream.qqmusic.qq.com` 直链，host 白名单校验 +
+>    时长严格校验）。
+> 3. 2026-12-20 实测脚本里其余子源：ikun `c.wwwweb.top` 410 Gone；海棠 `musicserver.haitangw.cc`
+>    需签名 ticket；西瓜糖 `api.nki.pw` 超时；明明 `music.lzmhhh.com` 401 NEED_PASS；
+>    云汐 `a.aa.cab` 已关闭。故只接入仍可用的迟言子源，其余未接入。
+> 4. `SourceRepository.allSources()` 在 VKeys 直连之后加入 `QixianSource`，设置 → 音源管理
+>    可单独开关；失效时由竞速的其他音源接管，不影响播放路径。
+> 5. `clean :app:assembleDebug` 成功；versionCode=49 / 2.11.0，已安装到手机并核对版本。
+
 > **2026-12-19 更新：缓存分流无缝接管 / 歌名作者点击 / 歌手主页（2.10.0 / versionCode 48）**
 > 1. 缓存管理弹窗改为应用内统一风格：新增 `layout/dialog_cache.xml`（bg_dialog 卡片），
 >    `MineActivity.showCacheDialog` 用自定义 Dialog 替代系统 AlertDialog。

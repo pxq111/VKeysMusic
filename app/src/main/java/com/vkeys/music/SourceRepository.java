@@ -87,6 +87,9 @@ public class SourceRepository {
         sources.add(new ShortVideoMusicSource(context));
         // Exact QQ mid; may only yield a trial clip for paid tracks.
         sources.add(new VKeysMusicSource());
+        // 栖弦 Dev1.1.2 蛊（橘子版）：洛雪社区音源的 Java 适配，走迟言接口换 QQ 真实直链。
+        // 只在竞速中参与，失效时由其他音源接管，不影响已有播放路径。
+        sources.add(new QixianSource());
         return sources;
     }
 

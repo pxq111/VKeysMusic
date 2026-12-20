@@ -61,6 +61,12 @@ public class AboutActivity extends Activity {
     private static final List<Release> RELEASES = new ArrayList<>();
 
     static {
+        RELEASES.add(new Release("2.11.0  (MINOR · 接入栖弦社区音源)",
+                "新增「栖弦·迟言」音源：洛雪社区音源的 Java 适配，加入多源竞速池",
+                "栖弦 Dev1.1.2 蛊（橘子版）是洛雪/MusicFree 的 JS 自定义源，只提供 musicUrl（歌曲 ID 换直链）",
+                "静态复刻其仍可用的迟言子源（cyapi.top），用 QQ mid 换真实 QQ 音乐直链，时长严格校验",
+                "按项目纪律不在 App 内执行任意 JS；脚本里其余子源实测已失效，未接入",
+                "音源在设置 → 音源管理可单独开关，失效时由其他竞速音源接管，不影响播放"));
         RELEASES.add(new Release("2.10.0  (MINOR · 缓存分流无缝接管 / 歌手主页)",
                 "缓存管理换成统一风格弹窗；缓存按音质压缩，播放时缓存替代起播、高音质无缝接管；歌名与作者可点击搜索",
                 "缓存管理弹窗改为应用内统一卡片风格（20dp 圆角、#1E1E1E 卡片、橙色数值），不再用系统 AlertDialog",
