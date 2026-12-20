@@ -127,8 +127,11 @@ android {
         //   2.14.1 PATCH: 新增平台自带图形均衡器（AudioEffects）——所有播放器共享一个 audio
         //         session，一个 Equalizer 实例全局生效；8 种预设（关闭/流行/摇滚/爵士/古典/
         //         人声/电子/低音增强），音频增强弹窗内即时切换。
-        versionCode 57
-        versionName "2.14.1"
+        //   2.14.2 PATCH: 音效「自动」模式——LoudnessMeter 离线分析时增算声学画像（低通分离
+        //         低频/高频能量占比），每首缓存歌生成推荐 EQ 预设写进 .meta，播放命中时逐曲套用；
+        //         不依赖 QQ/网易/百度标签（公开接口无结构化曲风，百度为非结构化文本且口径不一）。
+        versionCode 58
+        versionName "2.14.2"
         resConfigs "zh", "en"
     }
 

@@ -61,6 +61,12 @@ public class AboutActivity extends Activity {
     private static final List<Release> RELEASES = new ArrayList<>();
 
     static {
+        RELEASES.add(new Release("2.14.2  (PATCH · 音效自动模式)",
+                "不同歌自动用不同音效，不用手动逐个调",
+                "新增「自动」：按每首歌的声学画像逐曲选 EQ（重低音/清亮人声/古典/摇滚）",
+                "画像来自离线音频分析（低频/高频能量占比），不依赖任何网站的曲风标签",
+                "手动预设仍可用，选了手动即关闭自动；关闭/自动/手动状态会记住",
+                "说明：公开音乐接口不提供结构化曲风，网页标签口径不一，故改用音频本身判断"));
         RELEASES.add(new Release("2.14.1  (PATCH · 图形均衡器音效)",
                 "补齐商业播放器标配的音效：平台自带图形均衡器，8 种预设即时切换",
                 "所有播放器（含预热、缓存替代、交叉淡化）共享一个 audio session，一个 EQ 全局生效",

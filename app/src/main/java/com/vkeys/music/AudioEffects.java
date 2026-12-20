@@ -20,8 +20,11 @@ final class AudioEffects {
     private static final String TAG = "VKeysEqualizer";
     private static final String PREFS = "audio_fx";
     private static final String KEY_PRESET = "eq_preset";
+    private static final String KEY_AUTO = "eq_auto";
     /** 0 = 关闭（默认，不创建效果器，零副作用）。 */
     static final int PRESET_OFF = 0;
+    /** 自动模式：按每首歌的声学画像选预设（见 LoudnessMeter.autoEqPreset）。 */
+    static final int PRESET_AUTO = 8;
 
     /** 预设名，与下面 gain 表一一对应。 */
     static final String[] PRESET_NAMES = {
@@ -74,6 +77,21 @@ final class AudioEffects {
         context.getApplicationContext()
                 .getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                 .putInt(KEY_PRESET, preset).apply();
+    }
+
+    /** 自动 EQ 模式：按每首歌的声学画像差异化处理。默认开。 */
+    static boolean isAuto(Context context) {
+        if (context == null) return true;
+        return context.getApplicationContext()
+                .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getBoolean(KEY_AUTO, true);
+    }
+
+    static void setAuto(Context context, boolean on) {
+        if (context == null) return;
+        context.getApplicationContext()
+                .getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putBoolean(KEY_AUTO, on).apply();
     }
 
     /** 取得单例；sessionId 为 0（生成失败）时返回 null，EQ 功能静默不可用。 */

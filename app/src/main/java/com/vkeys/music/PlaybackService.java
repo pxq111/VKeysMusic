@@ -149,6 +149,9 @@ public class PlaybackService extends Service {
     /** 切换图形均衡器预设（EXTRA_EQ_PRESET）。 */
     public static final String ACTION_SET_EQ = "com.vkeys.music.action.SET_EQ";
     public static final String EXTRA_EQ_PRESET = "eq_preset";
+    /** 切换自动 EQ（EXTRA_EQ_AUTO）。 */
+    public static final String ACTION_SET_EQ_AUTO = "com.vkeys.music.action.SET_EQ_AUTO";
+    public static final String EXTRA_EQ_AUTO = "eq_auto";
     /** 队列编辑：把 EXTRA_QUEUE_FROM 位置的歌曲移到 EXTRA_QUEUE_TO。 */
     public static final String ACTION_QUEUE_MOVE = "com.vkeys.music.action.QUEUE_MOVE";
     /** 队列编辑：删除 EXTRA_QUEUE_INDEX 位置的歌曲。 */
@@ -779,7 +782,12 @@ public class PlaybackService extends Service {
                 setPlaybackSpeed(intent.getFloatExtra(EXTRA_SPEED, 1.0f));
                 break;
             case ACTION_SET_EQ:
+                // 选手动预设时关掉自动模式，避免下一首又被画像覆盖。
+                AudioEffects.setAuto(this, intent.getBooleanExtra(EXTRA_EQ_AUTO, false));
                 setEqPreset(intent.getIntExtra(EXTRA_EQ_PRESET, AudioEffects.PRESET_OFF));
+                break;
+            case ACTION_SET_EQ_AUTO:
+                setEqAuto(intent.getBooleanExtra(EXTRA_EQ_AUTO, true));
                 break;
             case ACTION_SYNC:
                 broadcastState(true);
@@ -1010,6 +1018,10 @@ public class PlaybackService extends Service {
         // 每首歌默认中性增益；只有缓存命中分支会用离线测得的增益覆盖它。
         loudnessGain = 1f;
         cacheEffectiveEndMs = -1;
+        // 自动 EQ 下先回到手动预设（无画像的歌不该顶着上一首的预设），缓存命中再覆盖。
+        if (audioEffects != null && AudioEffects.isAuto(this)) {
+            audioEffects.applyPreset(AudioEffects.loadPreset(this));
+        }
         // The preload window follows the queue position, not the song: every entry point above
         // (tap, next/prev, auto-advance, restore) funnels through here, and some of them bypass
         // playAtIndex() entirely. Re-arming is idempotent — cached and in-flight songs are
@@ -1111,6 +1123,13 @@ public class PlaybackService extends Service {
             // 离线测得的响度增益：缓存是压缩/原样文件，套一次乘法增益归一化音量。
             loudnessGain = readLoudnessEnabled(this) ? AudioCache.gainFor(this, song) : 1f;
             cacheEffectiveEndMs = AudioCache.effectiveEndMs(this, song);
+            // 自动 EQ：按这首歌的声学画像套预设；画像缺失则维持当前（手动/关闭）预设。
+            if (audioEffects != null && AudioEffects.isAuto(this)) {
+                int autoPreset = AudioCache.autoEqFor(this, song);
+                if (autoPreset >= 0 && autoPreset < AudioEffects.PRESET_NAMES.length) {
+                    audioEffects.applyPreset(autoPreset);
+                }
+            }
             activeSource = CACHE_SOURCE;
             sourceStatus = "缓存播放中 · 正在获取高音质…";
             broadcastState(false);
@@ -3195,6 +3214,22 @@ public class PlaybackService extends Service {
         AudioEffects.savePreset(this, preset);
         if (audioEffects != null) audioEffects.applyPreset(preset);
         broadcastState(false);
+    }
+
+    /** 切换自动 EQ。开启时按当前歌曲画像套预设；关闭时回到手动预设。 */
+    private void setEqAuto(boolean on) {
+        AudioEffects.setAuto(this, on);
+        if (audioEffects != null) {
+            int preset = on ? autoEqForCurrentSong() : AudioEffects.loadPreset(this);
+            audioEffects.applyPreset(preset);
+        }
+        broadcastState(false);
+    }
+
+    /** 当前歌曲的自动 EQ 预设（仅缓存命中且有画像时有效），否则 -1。 */
+    private int autoEqForCurrentSong() {
+        if (currentSong == null || !AudioEffects.isAuto(this)) return -1;
+        return AudioCache.autoEqFor(this, currentSong);
     }
 
     /** Applies the saved speed to a freshly prepared player before it starts. */

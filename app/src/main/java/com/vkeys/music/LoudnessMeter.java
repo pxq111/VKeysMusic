@@ -42,16 +42,36 @@ final class LoudnessMeter {
         final int headMs;
         /** 有效终点（毫秒）；无静音尾时为 duration，分析失败为 -1。 */
         final int tailMs;
+        /** 自动 EQ 预设号（对应 AudioEffects.PRESET_*），-1 表示无画像、用手动预设。 */
+        final int autoEq;
 
-        Analysis(float gain, int headMs, int tailMs) {
+        Analysis(float gain, int headMs, int tailMs, int autoEq) {
             this.gain = gain;
             this.headMs = headMs;
             this.tailMs = tailMs;
+            this.autoEq = autoEq;
         }
 
         static Analysis neutral() {
-            return new Analysis(1f, -1, -1);
+            return new Analysis(1f, -1, -1, -1);
         }
+    }
+
+    /**
+     * 轻量声学画像：用一个单极点低通把 PCM 拆成"低频分量"和"高频残差"，
+     * 两者能量比反映低频/高频占比，据此近似判断曲风明暗。O(n) 无 FFT，代价可忽略。
+     * 返回值是可直接用的 AudioEffects 预设号。
+     */
+    private static int autoEqPreset(double lowEnergy, double highEnergy, double totalEnergy) {
+        if (totalEnergy <= 0) return -1;
+        double bass = lowEnergy / totalEnergy;   // 低频占比：越大越"重低音"
+        double bright = highEnergy / totalEnergy; // 高频残差：越大越"亮"
+        // 阈值偏保守：只有特征明显时才自动切 preset，否则返回 -1（保持中性/手动）。
+        if (bass > 0.55 && bright < 0.18) return 7;   // 低音增强（电子/嘻哈/重摇滚）
+        if (bright > 0.30 && bass < 0.40) return 5;   // 人声/古典——中高频清晰
+        if (bright > 0.24) return 4;                   // 古典——偏亮
+        if (bass > 0.48) return 2;                     // 摇滚——低频较重
+        return -1;                                     // 均衡，交给手动/默认
     }
 
     static Analysis analyze(File file) {
@@ -98,6 +118,11 @@ final class LoudnessMeter {
             long samples = 0;
             long firstSoundUs = -1;
             long lastSoundUs = -1;
+            // 单极点低通：把信号拆成低频与高频残差，用于粗略曲风画像。
+            double lowState = 0;
+            double lowEnergy = 0;
+            double highEnergy = 0;
+            final double LOW_A = 0.05;
 
             while (!outputDone) {
                 if (SystemClock.elapsedRealtime() > deadline) break;
@@ -136,6 +161,11 @@ final class LoudnessMeter {
                                 samples++;
                                 double a = Math.abs(norm);
                                 if (a > localPeak) localPeak = a;
+                                // 低通分离低频/高频能量（只在头尾窗口内向，代价极低）。
+                                lowState += LOW_A * (norm - lowState);
+                                double residual = norm - lowState;
+                                lowEnergy += lowState * lowState;
+                                highEnergy += residual * residual;
                             }
                             // Sample-level onset/offset tracking across the whole stream.
                             if (localPeak > SILENCE_RMS) {
@@ -164,9 +194,10 @@ final class LoudnessMeter {
             int head = firstSoundUs >= 0 ? (int) (firstSoundUs / 1000L) : 0;
             int tail = lastSoundUs >= 0 ? (int) (lastSoundUs / 1000L) : -1;
             if (durationUs > 0 && tail > durationUs / 1000L) tail = (int) (durationUs / 1000L);
+            int autoEq = autoEqPreset(lowEnergy, highEnergy, sumSquares);
             Log.i(TAG, "analyzed " + file.getName() + " gain=" + String.format("%.2f", gain)
-                    + " head=" + head + "ms tail=" + tail + "ms");
-            return new Analysis(gain, head, tail);
+                    + " head=" + head + "ms tail=" + tail + "ms autoEq=" + autoEq);
+            return new Analysis(gain, head, tail, autoEq);
         } catch (Throwable t) {
             Log.w(TAG, "analysis failed for " + file.getName() + ": " + t);
             return Analysis.neutral();

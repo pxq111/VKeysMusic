@@ -287,8 +287,8 @@ final class AudioCache {
             //noinspection ResultOfMethodCallIgnored
             f.delete();
             try (OutputStream out = new FileOutputStream(f)) {
-                String text = String.format(java.util.Locale.ROOT, "%.4f|%d|%d",
-                        a.gain, a.headMs, a.tailMs);
+                String text = String.format(java.util.Locale.ROOT, "%.4f|%d|%d|%d",
+                        a.gain, a.headMs, a.tailMs, a.autoEq);
                 out.write(text.getBytes("UTF-8"));
             }
         } catch (Exception e) {
@@ -338,6 +338,20 @@ final class AudioCache {
         if (p == null || p.length < 3) return -1;
         try {
             return Integer.parseInt(p[2]);
+        } catch (Exception e) {
+            return -1;
+        }
+    }
+
+    /** 缓存歌曲按声学画像推荐的 EQ 预设；无画像返回 -1。 */
+    static int autoEqFor(Context context, Song song) {
+        if (context == null || song == null) return -1;
+        String key = RouteCache.keyOf(song);
+        if (key == null || key.isEmpty()) return -1;
+        String[] p = readMeta(context, hash(key));
+        if (p == null || p.length < 4) return -1;
+        try {
+            return Integer.parseInt(p[3]);
         } catch (Exception e) {
             return -1;
         }

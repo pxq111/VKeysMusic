@@ -104,9 +104,14 @@ public class MineActivity extends Activity {
         int ms = PlaybackService.readCrossfadeMs(this);
         String fade = ms <= 0 ? "淡化关" : (ms / 1000) + "s 淡化";
         String loud = PlaybackService.readLoudnessEnabled(this) ? "响度开" : "响度关";
-        int eq = AudioEffects.loadPreset(this);
-        String eqName = eq >= 0 && eq < AudioEffects.PRESET_NAMES.length
-                ? AudioEffects.PRESET_NAMES[eq] : "关闭";
+        String eqName;
+        if (AudioEffects.isAuto(this)) {
+            eqName = "音效自动";
+        } else {
+            int eq = AudioEffects.loadPreset(this);
+            eqName = eq >= 0 && eq < AudioEffects.PRESET_NAMES.length
+                    ? AudioEffects.PRESET_NAMES[eq] : "关闭";
+        }
         audioFxValue.setText(fade + " · " + loud + " · " + eqName);
     }
 
@@ -216,38 +221,51 @@ public class MineActivity extends Activity {
         };
         redraw[0].run();
 
-        // 均衡器预设：两行胶囊，选中态用主色；点击即时广播给播放服务。
+        // 均衡器：第一个胶囊是"自动"（按每首歌的声学画像差异化处理），后面是 8 个手动预设。
         final LinearLayout eqRow1 = dialog.findViewById(R.id.fxEqRow1);
         final LinearLayout eqRow2 = dialog.findViewById(R.id.fxEqRow2);
         final Runnable[] redrawEq = new Runnable[1];
         redrawEq[0] = () -> {
             eqRow1.removeAllViews();
             eqRow2.removeAllViews();
+            final boolean auto = AudioEffects.isAuto(this);
             final int current = AudioEffects.loadPreset(this);
-            for (int i = 0; i < AudioEffects.PRESET_NAMES.length; i++) {
-                final int preset = i;
+            final String[] chips = new String[AudioEffects.PRESET_NAMES.length + 1];
+            chips[0] = "自动";
+            System.arraycopy(AudioEffects.PRESET_NAMES, 0, chips, 1,
+                    AudioEffects.PRESET_NAMES.length);
+            for (int i = 0; i < chips.length; i++) {
+                final int slot = i;
                 TextView chip = new TextView(this);
-                chip.setText(AudioEffects.PRESET_NAMES[i]);
+                chip.setText(chips[i]);
                 chip.setGravity(android.view.Gravity.CENTER);
                 chip.setTextSize(11);
                 chip.setPadding(2, 12, 2, 12);
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                         0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-                if (i % 4 > 0) lp.leftMargin = 5;
+                if (i % 5 > 0) lp.leftMargin = 5;
                 chip.setLayoutParams(lp);
-                boolean selected = current == i;
+                boolean selected = slot == 0 ? auto : (!auto && current == slot - 1);
                 chip.setBackgroundResource(selected
                         ? R.drawable.bg_button_primary : R.drawable.bg_button_ghost);
                 chip.setTextColor(getResources().getColor(selected
                         ? android.R.color.white : R.color.text_secondary));
                 chip.setOnClickListener(v -> {
                     Intent eq = new Intent(this, PlaybackService.class);
-                    eq.setAction(PlaybackService.ACTION_SET_EQ);
-                    eq.putExtra(PlaybackService.EXTRA_EQ_PRESET, preset);
+                    if (slot == 0) {
+                        eq.setAction(PlaybackService.ACTION_SET_EQ_AUTO);
+                        eq.putExtra(PlaybackService.EXTRA_EQ_AUTO, true);
+                    } else {
+                        eq.setAction(PlaybackService.ACTION_SET_EQ);
+                        eq.putExtra(PlaybackService.EXTRA_EQ_PRESET, slot - 1);
+                        // 选手动预设即关闭自动模式（广播里带上，一次性关掉）。
+                        eq.putExtra(PlaybackService.EXTRA_EQ_AUTO, false);
+                    }
                     startService(eq);
+                    renderAudioFx();
                     redrawEq[0].run();
                 });
-                (i < 4 ? eqRow1 : eqRow2).addView(chip);
+                (i < 5 ? eqRow1 : eqRow2).addView(chip);
             }
         };
         redrawEq[0].run();

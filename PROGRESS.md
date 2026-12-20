@@ -1,5 +1,17 @@
 # VKeys Music 2.0 — 项目交接文档
 
+> **2026-12-20 更新：音效自动模式（2.14.2 / versionCode 58）**
+> 1. 为什么不用网站标签：实测 QQ 歌词接口只有 lrc/trans/yrc/roma；网易云 song/detail 与
+>    search 接口 song 字段无 genre/tag；百度百科/QQ/豆瓣有类型但为非结构化文本且口径不一致
+>    （晴天=流行摇滚/英式摇滚/抒情流行）。故改为**从音频本身分析**做逐曲自动处理。
+> 2. `LoudnessMeter` 离线分析增算声学画像：单极点低通(LOW_A=0.05)把 PCM 拆低频/高频残差，
+>    累计两者能量占比，`autoEqPreset()` 按阈值映射：低频重→低音增强/摇滚，高频亮→人声/古典，
+>    均衡→-1（保持中性）。结果写进 `.meta` 第 4 字段（gain|head|tail|autoEq）。
+> 3. `AudioEffects` 加 `eq_auto`（默认开）；缓存命中时按 `AudioCache.autoEqFor()` 逐曲套预设，
+>    无画像的歌回到手动预设（避免残留上一首）；`ACTION_SET_EQ_AUTO` 即时切换。
+> 4. 「我的」→ 音频增强 EQ 区加「自动」胶囊（选中态=isAuto），选手动预设即关自动；摘要显示
+>    「音效自动」。clean 编译 + 装机核对 2.14.2/58 通过。
+
 > **2026-12-20 更新：图形均衡器音效（2.14.1 / versionCode 57）**
 > 1. `AudioEffects.java`：平台自带 Equalizer 封装（无第三方库）。服务 onCreate 用
 >    `AudioManager.generateAudioSessionId()` 生成一个共享 session id，所有播放器——
