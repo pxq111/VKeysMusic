@@ -6,7 +6,10 @@ import android.content.Intent;
 import java.util.Locale;
 
 /**
- * 「点歌手」的统一入口：内置写真里的知名歌手进入 QQ 音乐式歌手主页，其余走全网搜索。
+ * 「点歌手」的统一入口：任意歌手都进入 QQ 音乐式歌手主页。
+ *
+ * <p>内置写真只对 24 位知名歌手有，但主页的背景/头像现在通过 {@link ArtistArtwork}
+ * 并发从网易云/QQ 音乐抓取，所以不再需要把没有内置写真的歌手回落到普通搜索。</p>
  */
 final class ArtistPages {
     private ArtistPages() {
@@ -14,18 +17,22 @@ final class ArtistPages {
 
     static void open(Activity activity, String rawName) {
         if (activity == null) return;
-        String name = rawName == null ? "" : rawName.trim();
+        String name = cleanName(rawName);
         if (name.isEmpty()) return;
-        Curated.Artist artist = findArtist(name);
-        if (artist != null) {
-            Intent intent = new Intent(activity, ArtistActivity.class);
-            intent.putExtra(ArtistActivity.EXTRA_ARTIST, artist.name);
-            activity.startActivity(intent);
-        } else {
-            Intent intent = new Intent(activity, SearchActivity.class);
-            intent.putExtra(SearchActivity.EXTRA_QUERY, name);
-            activity.startActivity(intent);
-        }
+        Intent intent = new Intent(activity, ArtistActivity.class);
+        intent.putExtra(ArtistActivity.EXTRA_ARTIST, name);
+        activity.startActivity(intent);
+    }
+
+    /** 多人合唱（"A / B"）只取第一作者进主页，避免把两个人的名字当成一个歌手去搜图。 */
+    static String cleanName(String rawName) {
+        if (rawName == null) return "";
+        String name = rawName.trim();
+        int slash = name.indexOf('/');
+        if (slash > 0) name = name.substring(0, slash).trim();
+        int amp = name.indexOf('&');
+        if (amp > 0) name = name.substring(0, amp).trim();
+        return name;
     }
 
     /**

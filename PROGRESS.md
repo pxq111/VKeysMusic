@@ -1,5 +1,16 @@
 # VKeys Music 2.0 — 项目交接文档
 
+> **2026-12-20 更新：任意歌手主页 + 并发写真抓取（2.12.0 / versionCode 51）**
+> 1. `ArtistPages.open` 改为任意歌手都进 `ArtistActivity`（多人合唱取第一作者），不再把
+>    没有内置写真的歌手回落到普通搜索页。
+> 2. 新增 `ArtistArtwork.java`：并发抓取歌手图片（ExecutorCompletionService + 2 线程），
+>    两个免 Cookie 源竞速：网易云 `/api/search/get/web?type=100`（picUrl，精确名匹配优先）
+>    与 QQ 音乐 `client_search_cp`（取 singer mid 拼 `T001R800x800M000<mid>.jpg`）。
+>    内置 Curated 写真仍为零延迟最快路径。
+> 3. `ArtistActivity` 用 `ArtistArtwork` 的结果同时设置圆形头像与模糊背景
+>    （网络图经 `ImageLoader.loadInto` 解码缓存后缩到 12px 再放大小图模糊）。
+> 4. `clean :app:assembleDebug` 成功；versionCode=51 / 2.12.0，已安装到手机并核对版本。
+
 > **2026-12-20 更新：资源嗅探明明音乐音源（2.11.1 / versionCode 50）**
 > 1. 用户建议对 `music.lzmhhh.com` 做资源嗅探：栖弦脚本里的老接口
 >    `POST /api/music/url?type=qq&id=...` 返回 `401 NEED_PASS`。

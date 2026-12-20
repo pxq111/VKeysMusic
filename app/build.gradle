@@ -109,8 +109,10 @@ android {
         //         迟言子源（cyapi.top，QQ mid 换真实直链），加入多源竞速池；不执行任意 JS。
         //   2.11.1 PATCH: 资源嗅探 music.lzmhhh.com 网页前端，新增 LzmMusicSource —— 先取
         //         mm_pass Cookie 再 POST /api/music/url，替代栖弦脚本里已 NEED_PASS 的老接口。
-        versionCode 50
-        versionName "2.11.1"
+        //   2.12.0 MINOR: 任意歌手都能进歌手主页；背景/头像新增 ArtistArtwork 并发抓取
+        //         （网易云歌手搜索 + QQ 音乐歌手写真，免 Cookie），内置写真仍为最快路径。
+        versionCode 51
+        versionName "2.12.0"
         resConfigs "zh", "en"
     }
 

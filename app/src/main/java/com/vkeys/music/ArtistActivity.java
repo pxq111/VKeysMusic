@@ -21,54 +21,53 @@ import java.util.concurrent.Executors;
 /**
  * 歌手主页（仿 QQ 音乐）：模糊写真背景 + 圆形头像 + 歌手名 + 热门歌曲列表。
  *
- * <p>只对内置了真实写真/头像的知名歌手开放（由 {@link ArtistPages#open} 判断），
- * 其他歌手仍然回落到全网搜索。歌曲通过曲库搜索该歌手名后按歌手名过滤得到。</p>
+ * <p>任意歌手都可进入。背景/头像由 {@link ArtistArtwork} 并发从网易云/QQ 音乐抓取，
+ * 内置写真只是零延迟的优先路径。歌曲通过曲库搜索该歌手名后按歌手名过滤得到。</p>
  */
 public class ArtistActivity extends Activity {
     public static final String EXTRA_ARTIST = "artist";
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private ExecutorService executor;
+    private ExecutorService artPool;
     private final List<Song> songs = new ArrayList<>();
     private SongAdapter adapter;
     private String artistName = "";
     private TextView status;
     private ProgressBar progress;
+    private CoverImageView backdrop;
+    private CoverImageView avatar;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_artist);
         executor = Executors.newSingleThreadExecutor();
+        artPool = Executors.newFixedThreadPool(2);
 
         String requested = getIntent() == null ? null : getIntent().getStringExtra(EXTRA_ARTIST);
-        final Curated.Artist artist = ArtistPages.findArtist(requested);
-        if (artist == null) {
+        artistName = ArtistPages.cleanName(requested);
+        if (artistName.isEmpty()) {
             finish();
             return;
         }
-        artistName = artist.name;
 
         findViewById(R.id.artistBack).setOnClickListener(v -> finish());
-        CoverImageView backdrop = findViewById(R.id.artistBg);
+        backdrop = findViewById(R.id.artistBg);
         backdrop.setCornerRadiusDp(0f);
-        CoverImageView avatar = findViewById(R.id.artistAvatar);
+        avatar = findViewById(R.id.artistAvatar);
         TextView name = findViewById(R.id.artistName);
         TextView meta = findViewById(R.id.artistMeta);
         status = findViewById(R.id.artistStatus);
         progress = findViewById(R.id.artistProgress);
         ListView list = findViewById(R.id.artistList);
 
-        name.setText(artist.name);
+        name.setText(artistName);
         meta.setText("歌手 · 热门歌曲");
         avatar.setCornerRadiusDp(43f);
-        if (artist.portraitRes != 0) {
-            applyBlurredBackdrop(backdrop, artist.portraitRes);
-            avatar.setImageResource(artist.portraitRes);
-        } else if (artist.cover != null && !artist.cover.isEmpty()) {
-            ImageLoader.load(artist.cover, backdrop);
-            ImageLoader.load(artist.cover, avatar);
-        }
+        avatar.setPlaceholder(artistName);
+        avatar.setCircularPlaceholder(true);
+        loadArtwork();
 
         adapter = new SongAdapter(this, songs);
         list.setAdapter(adapter);
@@ -82,17 +81,54 @@ public class ArtistActivity extends Activity {
     }
 
     /**
-     * Upscales a tiny copy of the portrait into a smooth blurred backdrop: the packaged photos
-     * are ~300px, so stretching the original would look pixelated, while a 12px -> 300px
-     * bilinear upscale reads as a deliberate soft blur behind the header.
+     * Loads the artist artwork: a packaged portrait for the famous few (instant), otherwise
+     * {@link ArtistArtwork} races Netease/QQ image sources in the background and the first
+     * valid image is applied to both the blurred backdrop and the circular avatar.
      */
-    private void applyBlurredBackdrop(CoverImageView view, int resId) {
+    private void loadArtwork() {
+        final String query = artistName;
+        artPool.execute(() -> {
+            final ArtistArtwork.Art art = ArtistArtwork.fetch(query, artPool);
+            if (art == null) return;
+            mainHandler.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (art.resId != 0) {
+                    avatar.setImageResource(art.resId);
+                    applyBlurredBackdrop(art.resId);
+                } else if (!art.url.isEmpty()) {
+                    ImageLoader.load(art.url, avatar);
+                    applyBlurredBackdrop(art.url);
+                }
+            });
+        });
+    }
+
+    /** Blurs an image into the header backdrop via a tiny downscale/upscale (no RenderScript). */
+    private void applyBlurredBackdrop(int resId) {
         try {
             Bitmap src = BitmapFactory.decodeResource(getResources(), resId);
-            if (src == null) return;
+            if (src != null) setBlurred(src);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void applyBlurredBackdrop(String url) {
+        ImageLoader.loadInto(url, null, new ImageLoader.Callback() {
+            @Override
+            public void onBitmap(Bitmap bitmap) {
+                if (bitmap == null || isFinishing() || isDestroyed()) return;
+                mainHandler.post(() -> {
+                    if (!isFinishing() && !isDestroyed()) setBlurred(bitmap);
+                });
+            }
+        });
+    }
+
+    private void setBlurred(Bitmap src) {
+        try {
             Bitmap tiny = Bitmap.createScaledBitmap(src, 12, 12, true);
             Bitmap blurred = Bitmap.createScaledBitmap(tiny, 300, 300, true);
-            view.setImageBitmap(blurred);
+            backdrop.setImageBitmap(blurred);
         } catch (Exception ignored) {
         }
     }
@@ -147,6 +183,7 @@ public class ArtistActivity extends Activity {
     @Override
     protected void onDestroy() {
         if (executor != null) executor.shutdownNow();
+        if (artPool != null) artPool.shutdownNow();
         super.onDestroy();
     }
 }

@@ -61,6 +61,12 @@ public class AboutActivity extends Activity {
     private static final List<Release> RELEASES = new ArrayList<>();
 
     static {
+        RELEASES.add(new Release("2.12.0  (MINOR · 任意歌手主页与并发写真)",
+                "点任意歌手都进主页；背景/头像并发从网易云、QQ 音乐抓取，不再只靠内置写真库",
+                "播放页曲名/作者、首页热门歌手卡片点歌手一律进歌手主页（多人合唱取第一作者）",
+                "新增 ArtistArtwork：网易云歌手搜索（type=100）与 QQ 音乐歌手写真并发竞速，免 Cookie",
+                "内置 24 位知名歌手写真仍是零延迟最快路径，网络抓取作为兜底并缓存",
+                "拿到的图同时用于圆形头像和模糊背景，歌手名做精确匹配优先"));
         RELEASES.add(new Release("2.11.1  (PATCH · 明明音乐资源嗅探音源)",
                 "新增「明明音乐」音源：嗅探网页前端鉴权流程，替代栖弦脚本里已失效的老接口",
                 "栖弦脚本的 music.lzmhhh.com 老接口返回 NEED_PASS；嗅探其网页前端发现真实流程",
