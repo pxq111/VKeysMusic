@@ -61,6 +61,12 @@ public class AboutActivity extends Activity {
     private static final List<Release> RELEASES = new ArrayList<>();
 
     static {
+        RELEASES.add(new Release("2.11.1  (PATCH · 明明音乐资源嗅探音源)",
+                "新增「明明音乐」音源：嗅探网页前端鉴权流程，替代栖弦脚本里已失效的老接口",
+                "栖弦脚本的 music.lzmhhh.com 老接口返回 NEED_PASS；嗅探其网页前端发现真实流程",
+                "先 GET /api/music-pass 取 mm_pass Cookie（7 天有效），再 POST /api/music/url 换直链",
+                "Cookie 进程内缓存，遇 401 自动刷新重试一次，与网页端行为一致",
+                "QQ mid 换真实 QQ 音乐直链，时长严格校验，可在设置 → 音源管理单独开关"));
         RELEASES.add(new Release("2.11.0  (MINOR · 接入栖弦社区音源)",
                 "新增「栖弦·迟言」音源：洛雪社区音源的 Java 适配，加入多源竞速池",
                 "栖弦 Dev1.1.2 蛊（橘子版）是洛雪/MusicFree 的 JS 自定义源，只提供 musicUrl（歌曲 ID 换直链）",

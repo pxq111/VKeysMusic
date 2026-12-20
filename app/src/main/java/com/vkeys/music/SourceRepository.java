@@ -90,6 +90,9 @@ public class SourceRepository {
         // 栖弦 Dev1.1.2 蛊（橘子版）：洛雪社区音源的 Java 适配，走迟言接口换 QQ 真实直链。
         // 只在竞速中参与，失效时由其他音源接管，不影响已有播放路径。
         sources.add(new QixianSource());
+        // 明明音乐：资源嗅探其网页前端得到的接口（mm_pass Cookie + /api/music/url），
+        // 栖弦脚本里那个老接口已 NEED_PASS，这个是目前能用的替代。
+        sources.add(new LzmMusicSource());
         return sources;
     }
 

@@ -1,5 +1,17 @@
 # VKeys Music 2.0 — 项目交接文档
 
+> **2026-12-20 更新：资源嗅探明明音乐音源（2.11.1 / versionCode 50）**
+> 1. 用户建议对 `music.lzmhhh.com` 做资源嗅探：栖弦脚本里的老接口
+>    `POST /api/music/url?type=qq&id=...` 返回 `401 NEED_PASS`。
+> 2. 嗅探网页前端（App 2.0，bundle `assets/music-BQlxhOu3.js`）挖到真实流程：
+>    `GET /api/music-pass` 下发 `mm_pass` Cookie（7 天有效，另有 deviceId）；
+>    之后 `POST /api/music/url`（form: `id`/`type`/`name`）带该 Cookie 即返回
+>    `{"code":1,"data":"https://aqqmusic.tc.qq.com/...mp3?..."}`。401 时刷新 Cookie 重试。
+> 3. 新增 `LzmMusicSource.java`：进程内缓存 mm_pass，401 自动刷新重试一次；
+>    form POST 自己实现（Http.postForm 不返回 Set-Cookie）；QQ mid 换直链，host 白名单 +
+>    时长严格校验。加入 `SourceRepository` 竞速池，设置 → 音源管理可单独开关。
+> 4. `clean :app:assembleDebug` 成功；versionCode=50 / 2.11.1，已安装到手机并核对版本。
+
 > **2026-12-20 更新：接入栖弦社区音源（2.11.0 / versionCode 49）**
 > 1. 用户提供洛雪社区音源「栖弦 Dev1.1.2 蛊（橘子版）」（Gitee `wandaoyouyan/lx-music`
 >    的 `栖弦Dev1.1.2蛊.js`，2181 行 JS）。它只提供 `musicUrl` action（歌曲 ID 换直链），

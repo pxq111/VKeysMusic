@@ -107,8 +107,10 @@ android {
         //         可全网搜索，知名歌手进入仿 QQ 音乐的歌手主页。
         //   2.11.0 MINOR: 接入「栖弦 Dev1.1.2 蛊（橘子版）」洛雪社区音源 —— 静态复刻其仍可用的
         //         迟言子源（cyapi.top，QQ mid 换真实直链），加入多源竞速池；不执行任意 JS。
-        versionCode 49
-        versionName "2.11.0"
+        //   2.11.1 PATCH: 资源嗅探 music.lzmhhh.com 网页前端，新增 LzmMusicSource —— 先取
+        //         mm_pass Cookie 再 POST /api/music/url，替代栖弦脚本里已 NEED_PASS 的老接口。
+        versionCode 50
+        versionName "2.11.1"
         resConfigs "zh", "en"
     }
 
