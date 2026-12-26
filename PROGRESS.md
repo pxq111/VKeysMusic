@@ -1,5 +1,12 @@
 # VKeys Music 2.0 — 项目交接文档
 
+> **2026-12-26 更新（同版本 3.4.3 / 82）：启动自动弹群公告**
+> - 新增 `OfficialGroup.java`：统一群号/直链/公告弹窗（标签「官方公告」+ 标题 + 可点击复制的群号胶囊 + 四条公告卡片 +
+>   主题色「加入群聊」主按钮 + 「暂不加入」）。`MineActivity` 入口改为调用 `OfficialGroup.show(this)`。
+> - `MainActivity.onPostCreate`（仅全新启动）延迟 700ms 调 `OfficialGroup.maybeShowOnLaunch(this)`：本地记录
+>   `official_group.last_shown_ms`，从未弹过或距上次超过 3 天（`INTERVAL_MS`）才弹一次。
+> - 版本号保持 3.4.3 / 82（按用户要求不迭代）；已装机（清掉 official_group.xml 后冷启动验证：弹窗触发并写入时间戳，无崩溃），已推 GitHub main 并强制更新 tag v3.4.3。
+
 > **2026-12-26 更新：官方群入口（3.4.3 / versionCode 82）**
 > - `activity_mine.xml` 在「关于」分组顶部新增 `mineGroup` 行「加入官方群聊 · 反馈 BUG / 群号 1141702161」，图标 `ic_group`。
 > - `MineActivity.showOfficialGroup()`：AppDialog 展示群公告（欢迎进群、反馈 BUG、更新公告、欢迎传播推荐），

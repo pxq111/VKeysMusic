@@ -202,6 +202,10 @@ public class MainActivity extends Activity {
         if (savedInstanceState != null) return;
         maybeShowSupportReminder();
         maybeAutoResume();
+        // 官方群公告：从未弹过或距上次超过 3 天，冷启动后弹一次。
+        mainHandler.postDelayed(() -> {
+            if (!isFinishing() && !isDestroyed()) OfficialGroup.maybeShowOnLaunch(this);
+        }, 700L);
     }
 
     /**
