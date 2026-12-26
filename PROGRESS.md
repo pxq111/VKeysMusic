@@ -1,5 +1,16 @@
 # VKeys Music 2.0 — 项目交接文档
 
+> **2026-12-26 更新：队列面板/歌词换行/双 Tab 公告（3.4.4 / versionCode 83）**
+> - **播放队列面板透底重叠**：`panel_queue.xml` 改用新建的实色 `bg_sheet_solid.xml`（surface 实底 + 顶部圆角 + 1dp 描边），
+>   `PlayerActivity.showQueuePanel()` 的 `setDimAmount` 0.28 → 0.55，不再透出底层播放器控件。
+> - **全屏歌词超长行换行**：`LyricsView` 非紧凑模式重写 `onDraw`：按当前行最大字号（24sp）预折行 `ensureWrap`/`wrapText`
+>   （中文按字、英文尽量按空格断词），行块高度纳入 `blockUnits` / `centerPos` 平滑锚点；多行居中、去掉 `TextUtils.ellipsize`，
+>   逐字高亮 `drawKaraokeLine` 按折行 `charStart` 沿用原时间轴；译文同步折行。紧凑内联预览保持原单行省略。
+> - **公告改双 Tab**：`OfficialGroup` 重写为「宣群公告」（随机两张 `notice_01..04` 配图 + 群号胶囊 + 公告要点 + 加入群聊）
+>   与「分享应用」（`share_qr.png` 二维码指向 `https://github.com/pxq111/VKeysMusic/releases/latest` + 链接胶囊 + 分享给朋友/复制链接/打开最新版本）；
+>   启动自动弹仍按 3 天间隔。
+> - 版本 3.4.4/83；新增 GitHub Release `v3.4.4`（附 APK 资产），发布链接即最新版。
+
 > **2026-12-26 更新（同版本 3.4.3 / 82）：启动自动弹群公告**
 > - 新增 `OfficialGroup.java`：统一群号/直链/公告弹窗（标签「官方公告」+ 标题 + 可点击复制的群号胶囊 + 四条公告卡片 +
 >   主题色「加入群聊」主按钮 + 「暂不加入」）。`MineActivity` 入口改为调用 `OfficialGroup.show(this)`。

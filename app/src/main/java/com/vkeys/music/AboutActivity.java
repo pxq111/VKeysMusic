@@ -61,6 +61,8 @@ public class AboutActivity extends Activity {
     private static final List<Release> RELEASES = new ArrayList<>();
 
     static {
+        RELEASES.add(new Release("3.4.4  (PATCH · 队列面板与歌词换行)",
+                "修复播放队列面板半透明透出底层控件；全屏歌词超长行自动换行居中；公告改双 Tab 并加入分享应用二维码"));
         RELEASES.add(new Release("3.4.3  (PATCH · 官方群入口)",
                 "「我的」页新增加入官方群聊入口，可一键进群反馈 BUG、获取更新公告"));
         RELEASES.add(new Release("3.4.2  (PATCH · 开屏图池更新)",

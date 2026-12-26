@@ -73,6 +73,14 @@ public class LyricsView extends View {
     private float lineHeight;
     /** Compact rendering for the inline preview on the player page. */
     private boolean compact = false;
+
+    // 全屏歌词换行布局：超长行自动折成多行居中显示（不再用省略号截断），时间轴与高亮逻辑不变。
+    private float wrapWidth = -1f;
+    private List<List<String>> wrapRows;
+    private List<List<Integer>> wrapStarts;
+    private List<List<String>> wrapTrans;
+    private float[] blockUnits = new float[0];
+    private float[] centerPos = new float[0];
     /**
      * User-selected lyric face (null = the platform sans-serif). Applied live: the picker calls
      * this on both lyric views the moment a face is chosen, so the change is visible while the
@@ -83,6 +91,7 @@ public class LyricsView extends View {
     /** Applies the user's lyric font. {@code null} restores the system sans-serif. */
     public void setLyricTypeface(Typeface typeface) {
         this.baseTypeface = typeface;
+        wrapRows = null;
         invalidate();
     }
 
@@ -121,6 +130,7 @@ public class LyricsView extends View {
         this.compact = compact;
         // QQ Music's sung line sits ~44-48dp from its neighbours; 46dp is inside that band.
         lineHeight = dp(compact ? 31 : 50);
+        wrapRows = null;
         requestLayout();
         invalidate();
     }
@@ -135,6 +145,7 @@ public class LyricsView extends View {
         currentIndex = -1;
         linePosition = 0f;
         scrollPosition = 0f;
+        wrapRows = null;
         invalidate();
     }
 
@@ -234,6 +245,7 @@ public class LyricsView extends View {
         if (width <= 0 || height <= 0) return;
 
         if (lines.isEmpty()) {
+            paint.setShader(null);
             paint.setTypeface(typefaceFor(false));
             paint.setTextSize(sp(compact ? 13 : 15));
             paint.setColor(0xB3FFFFFF);
@@ -250,95 +262,179 @@ public class LyricsView extends View {
 
         float centerY = height / 2f + dp(2);
         float position = manualScroll ? scrollPosition : linePosition;
-        // The inline preview shows the active line plus one neighbour on each side.
         int window = compact ? 1 : 3;
         int start = Math.max(0, (int) Math.floor(position) - window);
         int end = Math.min(lines.size() - 1, (int) Math.ceil(position) + window + 1);
         float maxWidth = width - dp(compact ? 24 : 48);
-
-        // Keep the outermost line inside the canvas: without this the line above the window is
-        // drawn partly outside the view and its glyphs bleed over the header, which read as the
-        // lyrics "overlapping the top bar".
         float topGuard = dp(8);
         float bottomGuard = height - dp(8);
+
+        if (compact) {
+            drawCompact(canvas, width, centerY, position, start, end, maxWidth, topGuard, bottomGuard);
+            return;
+        }
+
+        ensureWrap(maxWidth);
+        // 以「行块中心」为单位做平滑锚点：动画过程中换行块与单行块的相对位移都连续。
+        float clamped = Math.max(0f, Math.min(lines.size() - 1, position));
+        int a = (int) Math.floor(clamped);
+        int b = Math.min(lines.size() - 1, a + 1);
+        float frac = clamped - a;
+        float anchor = centerPos[a] + (centerPos[b] - centerPos[a]) * frac;
+        float contStep = lineHeight * 0.72f;
 
         for (int i = start; i <= end; i++) {
             LrcLine line = lines.get(i);
             if (line.text == null || line.text.trim().isEmpty()) continue;
-            // Manual mode shows a flat, neutral text: no active line, no accent highlight.
             boolean active = !manualScroll && i == currentIndex;
             float distance = Math.abs(i - position);
-            // Continuous emphasis instead of two hard states: focus is 1 on the line being sung and
-            // reaches 0 one line away, so size, colour and opacity all travel together.
             float focus = Math.max(0f, 1f - Math.min(1f, distance));
-            float eased = focus * focus * (3f - 2f * focus); // smoothstep: soft at both ends
+            float eased = focus * focus * (3f - 2f * focus);
 
             int alpha;
             if (manualScroll) {
                 alpha = 205;
             } else {
-                // Farther lines fade further out, but the neighbour stays legible rather than
-                // turning into a watermark (the old ramp bottomed out at 140 for all of them).
                 int floor = compact ? 150 : 105;
                 alpha = Math.round(floor + (255 - floor) * eased);
             }
             if (compact && !active) alpha = Math.min(alpha, 185);
 
+            applyLinePaint(line, active, eased, alpha, manualScroll, width, maxWidth);
+
+            float u = blockUnits[i];
+            float blockTop = centerY + (centerPos[i] - anchor) * lineHeight - u * lineHeight / 2f;
+            float blockBottom = blockTop + u * lineHeight;
+            if (blockBottom < topGuard || blockTop > bottomGuard) continue;
+
+            canvas.save();
+            canvas.clipRect(0f, topGuard, width, bottomGuard);
+
+            List<String> rows = wrapRows.get(i);
+            List<Integer> starts = wrapStarts.get(i);
+            boolean karaoke = active && line.chars != null && !manualScroll;
+            Paint.FontMetrics fm = paint.getFontMetrics();
+            for (int r = 0; r < rows.size(); r++) {
+                String rowText = rows.get(r);
+                if (rowText.isEmpty()) continue;
+                float rowCenterY = blockTop + lineHeight / 2f + r * contStep;
+                float baseline = rowCenterY - (fm.ascent + fm.descent) / 2f;
+                if (karaoke) {
+                    drawKaraokeLine(canvas, line, rowText, starts.get(r), baseline,
+                            width / 2f, alpha, eased);
+                } else {
+                    canvas.drawText(rowText, width / 2f, baseline, paint);
+                }
+            }
+            paint.setShader(null);
+
+            // 译文跟着折行，画在歌词块下方，不用省略号截断。
+            if (active && !manualScroll) {
+                List<String> tr = wrapTrans.get(i);
+                if (!tr.isEmpty()) {
+                    float savedSize = paint.getTextSize();
+                    int savedAlpha = paint.getAlpha();
+                    int savedColor = paint.getColor();
+                    paint.setTextSize(sp(12f));
+                    paint.setTypeface(typefaceFor(false));
+                    paint.setColor(blendColor(0xFFA5A5A5, 0xFFFFFFFF, eased * 0.7f));
+                    paint.setAlpha(Math.round(190 * eased) + 40);
+                    float ty = blockTop + lineHeight / 2f
+                            + (rows.size() - 1) * contStep + sp(18f);
+                    for (int t = 0; t < tr.size(); t++) {
+                        canvas.drawText(tr.get(t), width / 2f, ty + t * sp(16f), paint);
+                    }
+                    paint.setTextSize(savedSize);
+                    paint.setAlpha(savedAlpha);
+                    paint.setColor(savedColor);
+                }
+            }
+            canvas.restore();
+        }
+    }
+
+    /** 当前行/邻近行的字号、字重、颜色与流光渐变（与换行前保持同一套视觉）。 */
+    private void applyLinePaint(LrcLine line, boolean active, float eased, int alpha,
+                                boolean manual, int width, float maxWidth) {
+        paint.setShader(null);
+        paint.setTypeface(typefaceFor(!manual && eased > 0.62f));
+        paint.setTextSize(sp(12.5f + 3.5f * eased));
+        // 全屏模式按设计稿 15.5→24sp；这里统一以下方基准计算（与旧版一致）。
+        paint.setTextSize(sp(15.5f + 8.5f * eased));
+        if (manual) {
+            paint.setColor(0xFFB4BCCE);
+        } else {
+            int inactive = 0xFFCDD4E4;
+            int themeAccent = ThemeColors.accent(getContext());
+            int themeAccent2 = blendColor(themeAccent, 0xFF7C5CFF, 0.70f);
+            int focused = blendColor(0xFFFFFFFF, themeAccent, 0.14f);
+            paint.setColor(blendColor(inactive, focused, eased));
+            if (eased > 0.55f) {
+                float half = maxWidth / 2f;
+                float cx = width / 2f;
+                paint.setShader(new LinearGradient(cx - half, 0,
+                        cx + half, 0,
+                        new int[]{blendColor(focused, themeAccent, eased * 0.85f),
+                                blendColor(focused, themeAccent2, eased * 0.55f)},
+                        null, Shader.TileMode.CLAMP));
+            }
+        }
+        paint.setAlpha(alpha);
+    }
+
+    /** 播放页内联预览（紧凑模式）：维持单行省略的原样式。 */
+    private void drawCompact(Canvas canvas, int width, float centerY, float position,
+                             int start, int end, float maxWidth, float topGuard,
+                             float bottomGuard) {
+        for (int i = start; i <= end; i++) {
+            LrcLine line = lines.get(i);
+            if (line.text == null || line.text.trim().isEmpty()) continue;
+            boolean active = !manualScroll && i == currentIndex;
+            float distance = Math.abs(i - position);
+            float focus = Math.max(0f, 1f - Math.min(1f, distance));
+            float eased = focus * focus * (3f - 2f * focus);
+            int alpha;
+            if (manualScroll) {
+                alpha = 205;
+            } else {
+                alpha = Math.round(150 + (255 - 150) * eased);
+            }
+            if (!active) alpha = Math.min(alpha, 185);
             paint.setShader(null);
             paint.setTypeface(typefaceFor(!manualScroll && eased > 0.62f));
-            // VKeys Flow：当前行放大到 24sp，其余行克制地缩小淡出；内联预览用 12.5→16sp。
-            paint.setTextSize(sp(compact ? 12.5f + 3.5f * eased : 15.5f + 8.5f * eased));
+            paint.setTextSize(sp(12.5f + 3.5f * eased));
             if (manualScroll) {
                 paint.setColor(0xFFB4BCCE);
             } else {
-                int inactive = compact ? 0xFFC6CEDF : 0xFFCDD4E4;
+                int inactive = 0xFFC6CEDF;
                 int themeAccent = ThemeColors.accent(getContext());
-                int themeAccent2 = blendColor(themeAccent, 0xFF7C5CFF, 0.70f);
                 int focused = blendColor(0xFFFFFFFF, themeAccent, 0.14f);
                 paint.setColor(blendColor(inactive, focused, eased));
-                if (eased > 0.55f) {
-                    // 当前行：从主题色到邻近色的横向流光渐变（Paint 的 shader 对文字生效）。
-                    float half = maxWidth / 2f;
-                    paint.setShader(new LinearGradient(width / 2f - half, 0,
-                            width / 2f + half, 0,
-                            new int[]{blendColor(focused, themeAccent, eased * 0.85f),
-                                    blendColor(focused, themeAccent2, eased * 0.55f)},
-                            null, Shader.TileMode.CLAMP));
-                }
             }
             paint.setAlpha(alpha);
-
             CharSequence text = TextUtils.ellipsize(line.text, paint, maxWidth,
                     TextUtils.TruncateAt.END);
             float y = centerY + (i - position) * lineHeight;
             Paint.FontMetrics fm = paint.getFontMetrics();
             float baseline = y - (fm.ascent + fm.descent) / 2f;
-            // Skip the outer lines entirely once their glyph box would cross the canvas edge,
-            // and clip the rest so a tall resized line cannot bleed past it either.
             float glyphTop = baseline + fm.ascent;
             float glyphBottom = baseline + fm.descent;
             if (glyphBottom < topGuard || glyphTop > bottomGuard) continue;
             canvas.save();
             canvas.clipRect(0f, topGuard, width, bottomGuard);
-            if (active && line.chars != null && !manualScroll && !compact) {
-                drawKaraokeLine(canvas, line, text.toString(), baseline, width / 2f, alpha, eased);
-            } else {
-                canvas.drawText(text.toString(), width / 2f, baseline, paint);
-            }
+            canvas.drawText(text.toString(), width / 2f, baseline, paint);
             paint.setShader(null);
-            // 译文：只在当前行下方画一行小字，不参与逐字高亮。
             if (active && line.translation != null && !line.translation.isEmpty()
                     && !manualScroll) {
                 float savedSize = paint.getTextSize();
                 int savedAlpha = paint.getAlpha();
                 int savedColor = paint.getColor();
-                paint.setTextSize(sp(compact ? 10f : 12f));
+                paint.setTextSize(sp(10f));
                 paint.setColor(blendColor(0xFFA5A5A5, 0xFFFFFFFF, eased * 0.7f));
                 paint.setAlpha(Math.round(190 * eased) + 40);
                 String translated = TextUtils.ellipsize(line.translation, paint, maxWidth,
                         TextUtils.TruncateAt.END).toString();
-                canvas.drawText(translated, width / 2f, baseline + sp(compact ? 15f : 20f),
-                        paint);
+                canvas.drawText(translated, width / 2f, baseline + sp(15f), paint);
                 paint.setTextSize(savedSize);
                 paint.setAlpha(savedAlpha);
                 paint.setColor(savedColor);
@@ -347,14 +443,105 @@ public class LyricsView extends View {
         }
     }
 
+    /** 按最大字号（当前行 24sp）预先折行，保证字号变化时行块位置稳定、不抖动。 */
+    private void ensureWrap(float maxWidth) {
+        if (wrapRows != null && Math.abs(wrapWidth - maxWidth) < 0.6f) return;
+        wrapWidth = maxWidth;
+        wrapRows = new ArrayList<>();
+        wrapStarts = new ArrayList<>();
+        wrapTrans = new ArrayList<>();
+        TextPaint titlePaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+        titlePaint.setTypeface(typefaceFor(true));
+        titlePaint.setTextSize(sp(24f));
+        TextPaint transPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+        transPaint.setTypeface(typefaceFor(false));
+        transPaint.setTextSize(sp(12f));
+        float transStep = sp(16f);
+        int n = lines.size();
+        blockUnits = new float[n];
+        centerPos = new float[n];
+        float acc = 0f;
+        for (int i = 0; i < n; i++) {
+            LrcLine line = lines.get(i);
+            List<String> rows = new ArrayList<>();
+            List<Integer> starts = new ArrayList<>();
+            wrapText(line.text == null ? "" : line.text.trim(), titlePaint, maxWidth, rows, starts);
+            List<String> trRows = new ArrayList<>();
+            List<Integer> trStarts = new ArrayList<>();
+            if (line.translation != null && !line.translation.trim().isEmpty()) {
+                wrapText(line.translation.trim(), transPaint, maxWidth, trRows, trStarts);
+            }
+            wrapRows.add(rows);
+            wrapStarts.add(starts);
+            wrapTrans.add(trRows);
+            float u = 1f + Math.max(0, rows.size() - 1) * 0.72f;
+            if (!trRows.isEmpty()) u += 0.18f + trRows.size() * (transStep * 1.05f / lineHeight);
+            blockUnits[i] = u;
+            centerPos[i] = acc + u / 2f;
+            acc += u;
+        }
+    }
+
+    /** 贪心折行：尽量在空格处断开英文单词，中文按字折行，居中显示；不产生省略号。 */
+    private static void wrapText(String text, Paint p, float maxWidth,
+                                 List<String> outRows, List<Integer> outStarts) {
+        if (text == null) text = "";
+        if (text.isEmpty()) {
+            outRows.add("");
+            outStarts.add(0);
+            return;
+        }
+        int len = text.length();
+        int start = 0;
+        int guard = 0;
+        while (start < len && guard++ < 80) {
+            int s = start;
+            while (s < len && (text.charAt(s) == ' ' || text.charAt(s) == '\u3000')) s++;
+            if (s >= len) break;
+            int end = s;
+            int lastSpace = -1;
+            while (end < len) {
+                char c = text.charAt(end);
+                if (c == ' ') lastSpace = end;
+                float w = p.measureText(text, s, end + 1);
+                if (w > maxWidth && end > s) break;
+                end++;
+            }
+            if (end <= s) end = Math.min(len, s + 1);
+            if (end < len && lastSpace > s
+                    && isAsciiWord(text.charAt(end - 1)) && isAsciiWord(text.charAt(end))) {
+                end = lastSpace;
+            }
+            String row = text.substring(s, end).trim();
+            if (row.isEmpty()) {
+                start = Math.max(end, s + 1);
+                continue;
+            }
+            outRows.add(row);
+            outStarts.add(s);
+            start = end;
+        }
+        if (outRows.isEmpty()) {
+            outRows.add(text.trim());
+            outStarts.add(0);
+        }
+    }
+
+    private static boolean isAsciiWord(char c) {
+        return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+                || (c >= '0' && c <= '9') || c == '\'';
+    }
+
     /**
-     * 逐字高亮：已唱到的字用主题强调色，未唱的字保持当前行的白色。
-     * 按字符逐个绘制，起点由每字的中点居中累加得出，保证整行仍然居中。
+     * 逐字高亮：已唱到的字用主题强调色，未唱的字保持冷白。
+     * 按字符逐个绘制，起点由每字的中点累加得出，保证整行仍然居中。
+     * charStart 是该折行首字在原歌词里的下标，用于沿用同一时间轴判断已唱位置。
      */
-    private void drawKaraokeLine(Canvas canvas, LrcLine line, String text,
+    private void drawKaraokeLine(Canvas canvas, LrcLine line, String text, int charStart,
                                  float baseline, float centerX, int alpha, float eased) {
         if (text.isEmpty()) return;
         paint.setShader(null);
+        // 逐字宽度：Paint 是居中绘制，所以每个字画在「该字中心」上。
         float[] widths = new float[text.length()];
         float total = 0f;
         for (int i = 0; i < text.length(); i++) {
@@ -362,20 +549,20 @@ public class LyricsView extends View {
             total += widths[i];
         }
         if (total <= 0f) return;
-        int sung = 0;
-        for (int i = 0; i < text.length(); i++) {
-            if (i < line.chars.size() && currentPositionMs >= line.charEnd(i)) sung = i + 1;
-        }
-        float x = centerX - total / 2f;
         int accent = ThemeColors.accent(getContext());
         int accent2 = blendColor(accent, 0xFF7C5CFF, 0.70f);
+        float x = centerX - total / 2f;
         for (int i = 0; i < text.length(); i++) {
-            // 已唱到的字从主题色渐变到邻近色，未唱的字保持冷白。
-            paint.setColor(i < sung
+            int gi = charStart + i;
+            boolean sung = false;
+            if (line.chars != null && gi < line.chars.size()) {
+                sung = currentPositionMs >= line.charEnd(gi);
+            }
+            paint.setColor(sung
                     ? blendColor(accent, accent2, (float) i / Math.max(1, text.length() - 1))
                     : blendColor(0xFFD0D7E6, 0xFFFFFFFF, eased));
-            paint.setAlpha(i < sung ? alpha : Math.max(160, alpha - 40));
-            canvas.drawText(text, i, i + 1, x, baseline, paint);
+            paint.setAlpha(sung ? alpha : Math.max(160, alpha - 40));
+            canvas.drawText(text, i, i + 1, x + widths[i] / 2f, baseline, paint);
             x += widths[i];
         }
         paint.setAlpha(alpha);
