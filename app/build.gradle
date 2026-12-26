@@ -171,8 +171,9 @@ android {
         //   3.3.4 PATCH: 更新下载改为多镜像并发竞速（jsDelivr 各节点 / GitHub 代理 / Raw / workers），
         //         先连上的线路直接下载，状态实时显示「正在下载 x%」；新增「后台下载」，完成后通知栏点击安装；
         //         清单来源补充 ghproxy.net、jsd.onmicrosoft.cn、gcore/testingcf。
-        versionCode 75
-        versionName "3.3.4"
+        //   3.3.5 PATCH: 更新下载线路补充与体验收尾（验证应用内更新的目标版本）。
+        versionCode 76
+        versionName "3.3.5"
         resConfigs "zh", "en"
     }
 
