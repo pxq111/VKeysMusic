@@ -1,5 +1,12 @@
 # VKeys Music 2.0 — 项目交接文档
 
+> **2026-12-26 更新：开屏图池与诗句扩充（3.4.1 / versionCode 80）**
+> - 开屏图池 12 → 47 张：新增 31 张少女图（18 张韩系/ins 真人 + 13 张二次元萌系，来源 Bing 图片搜索的公开壁纸站/元气壁纸/堆糖/新浪图库）
+>   + 4 张风景（椰影弯月、粉蓝云霞、海滩日落、飞鸟剪影），统一 720x1280 JPEG q76，位于 `drawable-nodpi/splash_13..47.jpg`。
+> - 开屏诗句池 16 → 114 句（新增 105 句古诗词，保留原有现代句）。
+> - 候选原图与预览：`C:/Users/user/WorkBuddy/2026-12-26-16-29-47/splash-final-candidates/`（preview.html + sheet_1..3.jpg）。
+> - APK 17.3MB（接近 jsDelivr 20MB 单文件上限，后续再加图需注意）。已发布 tag v3.4.1 并安装到手机。
+
 > **2026-12-26 更新：开屏动画 + 榜单乐器插画（3.4.0 / versionCode 79）**
 > - **开屏**：新增 `SplashActivity`（manifest 的 LAUNCHER 改为它，`MainActivity` exported=false）。
 >   12 张用户提供图片压缩为 `drawable-nodpi/splash_01..12.jpg`（720 宽 JPEG），每次冷启动随机一张 + 随机诗句（16 句），
