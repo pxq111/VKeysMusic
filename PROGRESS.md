@@ -1,5 +1,11 @@
 # VKeys Music 2.0 — 项目交接文档
 
+> **2026-12-26 更新：官方群入口（3.4.3 / versionCode 82）**
+> - `activity_mine.xml` 在「关于」分组顶部新增 `mineGroup` 行「加入官方群聊 · 反馈 BUG / 群号 1141702161」，图标 `ic_group`。
+> - `MineActivity.showOfficialGroup()`：AppDialog 展示群公告（欢迎进群、反馈 BUG、更新公告、欢迎传播推荐），
+>   「加入群聊」打开 QQ 群分享直链（`OFFICIAL_GROUP_URL`，失败则复制链接+群号）；长按该行复制群号。
+> - 版本 3.4.3/82，已推 GitHub main + tag v3.4.3，并安装到手机。
+
 > **2026-12-26 更新：开屏图池回滚为用户精选 31 张（3.4.2 / versionCode 81）**
 > - 移除上一轮外部搜图的 35 张（splash_13..47 及全部旧 splash 文件），开屏池替换为用户提供的 31 张图
 >   （少女/动漫/少量风景，720 宽 JPEG q80，splash_01..31.jpg）；诗句池保持 114 句古诗词。

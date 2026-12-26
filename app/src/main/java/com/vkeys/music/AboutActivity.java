@@ -61,6 +61,8 @@ public class AboutActivity extends Activity {
     private static final List<Release> RELEASES = new ArrayList<>();
 
     static {
+        RELEASES.add(new Release("3.4.3  (PATCH · 官方群入口)",
+                "「我的」页新增加入官方群聊入口，可一键进群反馈 BUG、获取更新公告"));
         RELEASES.add(new Release("3.4.2  (PATCH · 开屏图池更新)",
                 "开屏随机池换成精选的 31 张少女/动漫/风景图，诗句保持 114 句古诗词"));
         RELEASES.add(new Release("3.4.1  (PATCH · 开屏图池与诗句扩充)",

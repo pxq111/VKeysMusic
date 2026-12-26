@@ -49,6 +49,21 @@ public class MineActivity extends Activity {
         findViewById(R.id.mineFont).setOnClickListener(v -> chooseFont());
         findViewById(R.id.mineCache).setOnClickListener(v -> showCacheDialog());
         findViewById(R.id.mineAudioFx).setOnClickListener(v -> showAudioFxDialog());
+        View groupRow = findViewById(R.id.mineGroup);
+        if (groupRow != null) {
+            groupRow.setOnClickListener(v -> showOfficialGroup());
+            groupRow.setOnLongClickListener(v -> {
+                android.content.ClipboardManager cm =
+                        (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                if (cm != null) {
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText(
+                            "VKeys 官方群号", OFFICIAL_GROUP_NUMBER));
+                    Toast.makeText(this, "已复制群号 " + OFFICIAL_GROUP_NUMBER,
+                            Toast.LENGTH_SHORT).show();
+                }
+                return true;
+            });
+        }
         findViewById(R.id.mineAbout).setOnClickListener(v ->
                 startActivity(new Intent(this, AboutActivity.class)));
         findViewById(R.id.mineSupport).setOnClickListener(v ->
@@ -59,6 +74,47 @@ public class MineActivity extends Activity {
                 startActivity(new Intent(this, AuthActivity.class)));
         findViewById(R.id.mineAi).setOnClickListener(v ->
                 startActivity(new Intent(this, AiActivity.class)));
+    }
+
+    /** 官方群号与入群直链（QQ 群官方分享链接）。 */
+    static final String OFFICIAL_GROUP_NUMBER = "1141702161";
+    static final String OFFICIAL_GROUP_URL =
+            "https://qun.qq.com/universal-share/share?ac=1"
+                    + "&authKey=tMTEX8wFl8iubWTQAOvVBSQDUIcuLKM1mXOqsNNHbG5HDW8ped%2BewejoHAwb%2F6p%2F"
+                    + "&busi_data=eyJncm91cENvZGUiOiIxMTQxNzAyMTYxIiwidG9rZW4iOiJ1cjNwSW96cyt1L3c4S1VBenR5SmZyOXRYM0JOTTBmYjUyMnZpZlFwS0NraTBwTHI3VjF1SkdsWWJFTzB6OVBPIiwidWluIjoiODExNDQ4MzIzIn0%3D"
+                    + "&data=UPLjfvBjQafWfZdPEufMe8hrIWo9W-6XXdDEHYDT2CgxuD-SSVBdU0P6iHS48xfJJoqPz2IOThSe1qrr372vEg"
+                    + "&svctype=4&tempid=h5_group_info";
+
+    /** 官方群公告 + 一键入群。 */
+    private void showOfficialGroup() {
+        if (isFinishing()) return;
+        String notice = "官方群号：" + OFFICIAL_GROUP_NUMBER + "\n\n"
+                + "【群公告】\n"
+                + "欢迎加入 VKeys 音乐官方群！\n"
+                + "· 使用中遇到 BUG、播放失败或界面问题，欢迎直接进群反馈，我们会尽快处理；\n"
+                + "· 新版本发布、功能预告和更新公告会在群里第一时间通知；\n"
+                + "· 也欢迎来群里点歌、聊音乐、提功能建议。\n"
+                + "如果觉得 VKeys 音乐好用，希望你能把它推荐给身边的朋友，让更多人听到喜欢的歌。\n"
+                + "感谢每一份支持与传播！";
+        AppDialog.confirm(this, "VKeys 音乐官方群", notice, "加入群聊", this::openOfficialGroup);
+    }
+
+    /** 用系统浏览器 / QQ 打开入群直链；打不开就复制链接并提示。 */
+    private void openOfficialGroup() {
+        try {
+            Intent intent = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(OFFICIAL_GROUP_URL));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+        } catch (Exception e) {
+            android.content.ClipboardManager cm =
+                    (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(android.content.ClipData.newPlainText(
+                        "VKeys 官方群链接", OFFICIAL_GROUP_URL));
+            }
+            Toast.makeText(this, "没有可打开链接的应用，已复制入群链接和群号 "
+                    + OFFICIAL_GROUP_NUMBER, Toast.LENGTH_LONG).show();
+        }
     }
 
     /** Shows whether the 豆包 session behind the background flow is ready. */
