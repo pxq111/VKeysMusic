@@ -168,8 +168,11 @@ android {
         //         下载后校验 APK versionCode，镜像缓存旧包时自动换下一个镜像。
         //   3.3.3 PATCH: 更新包下载优先走「版本 tag 固定」的 jsDelivr 镜像（按 versionName 推导），
         //         workers.dev 仅作最后兜底；下载后仍校验 versionCode。
-        versionCode 74
-        versionName "3.3.3"
+        //   3.3.4 PATCH: 更新下载改为多镜像并发竞速（jsDelivr 各节点 / GitHub 代理 / Raw / workers），
+        //         先连上的线路直接下载，状态实时显示「正在下载 x%」；新增「后台下载」，完成后通知栏点击安装；
+        //         清单来源补充 ghproxy.net、jsd.onmicrosoft.cn、gcore/testingcf。
+        versionCode 75
+        versionName "3.3.4"
         resConfigs "zh", "en"
     }
 

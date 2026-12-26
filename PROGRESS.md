@@ -1,5 +1,14 @@
 # VKeys Music 2.0 — 项目交接文档
 
+> **2026-12-26 更新：更新下载体验（3.3.4 / versionCode 75）**
+> - 下载改为多镜像并发建连竞速（`openFastest`）：jsDelivr 各节点 @v<ver> / ghproxy.net / gh-proxy.com / Raw / workers
+>   同时连，谁先吐出第一块数据谁流式写盘，其余立刻关闭；中途断了按顺序换剩余线路。状态实时显示「正在下载 x%」。
+> - 进度弹窗新增「后台下载」：关闭弹窗后下载继续，完成后若在前台直接拉起安装，否则发通知（点击安装），
+>   回到「关于/首页」时 `resumePendingInstall` 也会自动续装。
+> - 清单来源补充 ghproxy.net、jsd.onmicrosoft.cn、gcore/testingcf jsDelivr 节点；单源超时 4s。
+> - `VKeysApp` 生命周期回调维护前台 Activity（`Updater.onActivityResumed/Paused`）。
+> - 手机已安装 3.3.4/75；随后发布 3.3.5/76 作为验证应用内更新的目标版本。
+
 > **2026-12-26 更新：更新下载线路（3.3.3 / versionCode 74）**
 > - `Updater.fetchOne` 按 `versionName` 推导 tag 固定镜像 `fastly/cdn.jsdelivr.net/gh/pxq111/VKeysMusic@v<versionName>/update-site/app.apk`
 >   并排在最前；`startDownload` 改为镜像优先、workers.dev 最后兜底；下载后仍校验 versionCode。

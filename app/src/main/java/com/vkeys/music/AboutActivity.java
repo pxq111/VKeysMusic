@@ -61,6 +61,8 @@ public class AboutActivity extends Activity {
     private static final List<Release> RELEASES = new ArrayList<>();
 
     static {
+        RELEASES.add(new Release("3.3.4  (PATCH · 更新下载体验)",
+                "更新下载多线路并发竞速，不再卡在「正在连接服务器」；支持后台下载，完成后通知栏点击安装"));
         RELEASES.add(new Release("3.3.3  (PATCH · 更新下载线路)",
                 "更新包下载优先走按版本号固定的镜像地址，国内可直连且不会拿到旧包"));
         RELEASES.add(new Release("3.3.2  (PATCH · 更新可靠性)",
