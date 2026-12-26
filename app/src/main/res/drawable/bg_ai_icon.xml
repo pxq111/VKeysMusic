@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Small round icon well on the AI card: the generated-cover mark lives inside it. -->
+<!-- AI 卡片图标容器：蓝 → 紫 → 青 流光渐变圆角方块 -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
-    <solid android:color="@color/accent_soft" />
-    <corners android:radius="16dp" />
+    <corners android:radius="18dp" />
+    <gradient android:angle="315"
+        android:startColor="@color/accent"
+        android:centerColor="@color/accent_2"
+        android:endColor="@color/accent_3" />
 </shape>

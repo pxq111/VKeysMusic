@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- VKeys Flow 圆角刻度：大圆角是玻璃语言骨架，但层级克制（卡片 24 / 行 20 / 胶囊全圆）。 -->
+<resources>
+    <dimen name="radius_small">16dp</dimen>
+    <dimen name="radius_row">20dp</dimen>
+    <dimen name="radius_card">24dp</dimen>
+    <dimen name="radius_sheet">30dp</dimen>
+    <dimen name="radius_pill">999dp</dimen>
+</resources>

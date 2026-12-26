@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 叠在深色沉浸底上的圆形玻璃按钮（播放页顶栏） -->
+<ripple xmlns:android="http://schemas.android.com/apk/res/android" android:color="#2EFFFFFF">
+    <item>
+        <layer-list>
+            <item>
+                <shape android:shape="oval">
+                    <gradient android:angle="315" android:startColor="#3DFFFFFF" android:endColor="#0DFFFFFF" />
+                </shape>
+            </item>
+            <item android:left="1dp" android:top="1dp" android:right="1dp" android:bottom="1dp">
+                <shape android:shape="oval">
+                    <solid android:color="#14FFFFFF" />
+                </shape>
+            </item>
+        </layer-list>
+    </item>
+</ripple>

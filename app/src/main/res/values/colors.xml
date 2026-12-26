@@ -1,36 +1,47 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <!--
-      Global palette: dark mode.
+<!--
+  VKeys Flow · 日间色板（Day Glass）
 
-      Two layers of depth keep a dark UI from looking like a flat black sheet:
-        • canvas   #121212 - the app background, never pure black;
-        • surfaces #1E1E1E / #242424 - cards and rows that sit on the canvas.
-      Text is a light neutral with three levels of emphasis, and the single accent stays orange.
-    -->
-    <color name="bg">#FF121212</color>
-    <color name="bg_deep">#FF0D0D0D</color>
-    <color name="surface">#FF1E1E1E</color>
-    <color name="surface_high">#FF242424</color>
-    <color name="stroke">#FF2E2E2E</color>
-    <!-- Hairline between dark rows: a faint lift, not a visible line. -->
-    <color name="stroke_hairline">#1AFFFFFF</color>
-    <color name="text_primary">#FFF2F3F5</color>
-    <color name="text_secondary">#FFB2B6BE</color>
-    <color name="text_muted">#FF7E838C</color>
-    <color name="accent">#FFFF6B35</color>
-    <color name="accent_deep">#FFFF8457</color>
-    <color name="accent_soft">#FF2A1C14</color>
-    <color name="mint">#FF12B886</color>
-    <color name="mint_soft">#FF14261F</color>
-    <color name="danger">#FFFF6B6B</color>
-    <color name="icon_bg">#FF242424</color>
+  资源命名遵循 Android 标准：values = 日间，values-night = 夜间。
+  默认主题模式为夜间（见 Appearance），日间是同一套语汇的“晨雾玻璃”：
+  半透明白色玻璃 + 冷调极光底（蓝 / 紫 / 青）+ 墨色文字。
+  强调色三元组：accent 极光蓝 → accent_2 星河紫 → accent_3 薄荷青。
+-->
+<resources>
+    <color name="bg">#FFF2F5FC</color>
+    <color name="bg_deep">#FFE8EDF8</color>
+    <color name="surface">#FFFCFCFF</color>
+    <color name="surface_high">#FFF0F3FB</color>
+    <color name="stroke">#1F101828</color>
+    <color name="stroke_hairline">#0F101828</color>
+    <color name="text_primary">#FF12151F</color>
+    <color name="text_secondary">#FF4A5066</color>
+    <color name="text_muted">#FF7C8399</color>
+    <color name="accent">#FF3D8BFF</color>
+    <color name="accent_deep">#FF2B6FE0</color>
+    <color name="accent_soft">#FFE3EEFF</color>
+    <color name="accent_2">#FF7C5CFF</color>
+    <color name="accent_3">#FF12B5A0</color>
+    <color name="mint">#FF12B5A0</color>
+    <color name="mint_soft">#FFDDF5F1</color>
+    <color name="danger">#FFE5485C</color>
+    <color name="icon_bg">#FFEBEFF9</color>
     <color name="white">#FFFFFFFF</color>
     <color name="black">#FF000000</color>
-    <!-- Deep warm charcoal used before the artwork tint arrives. Never pure black. -->
-    <color name="immersive_fallback">#FF15171C</color>
-    <!-- Inactive lyric line on the dark canvas: readable, not a watermark. -->
-    <color name="lyric_inactive">#B3B9C2CC</color>
-    <!-- Bottom navigation surface: slightly lifted from the canvas. -->
-    <color name="nav_surface">#FF161616</color>
+    <color name="immersive_fallback">#FFE9EDF8</color>
+    <color name="lyric_inactive">#B34C5368</color>
+    <color name="nav_surface">#E6FFFFFF</color>
+
+    <!-- 液态玻璃面板：上亮下透的白色填充 + 上亮下隐的高光边 -->
+    <color name="glass_top">#C2FFFFFF</color>
+    <color name="glass_bottom">#73FFFFFF</color>
+    <color name="glass_edge_outer">#E6FFFFFF</color>
+    <color name="glass_edge_inner">#40FFFFFF</color>
+    <color name="glass_nav">#F0FFFFFF</color>
+    <color name="glass_panel">#FAFFFFFF</color>
+    <color name="glass_input">#8CFFFFFF</color>
+    <color name="chip_bg">#8CFFFFFF</color>
+    <color name="chip_stroke">#C4FFFFFF</color>
+    <color name="scrim_soft">#0F0F1A2E</color>
+    <color name="scrim_strong">#660F1626</color>
 </resources>

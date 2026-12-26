@@ -84,7 +84,8 @@ final class Appearance {
     }
 
     static int themeMode(Context context) {
-        int mode = prefs(context).getInt(KEY_THEME_MODE, MODE_SYSTEM);
+        // 液态玻璃主视觉是夜间色板：首次启动默认深色，用户可在外观里切浅色或跟随系统。
+        int mode = prefs(context).getInt(KEY_THEME_MODE, MODE_DARK);
         return (mode == MODE_DARK || mode == MODE_LIGHT) ? mode : MODE_SYSTEM;
     }
 
@@ -93,15 +94,17 @@ final class Appearance {
     }
 
     /**
-     * Applies the chosen theme mode to an Activity.
+     * Applies the chosen theme mode to the whole application.
      *
-     * <p>{@code MODE_NIGHT_NO} forces the light resources and {@code MODE_NIGHT_YES} the dark ones;
-     * {@code MODE_NIGHT_FOLLOW_SYSTEM} hands the decision back to the OS. Called before
-     * {@code super.onCreate} by each activity so the very first frame is already correct.</p>
+     * <p>资源遵循 Android 标准命名：values = 日间（Day Glass），values-night = 夜间（Night Glass）。
+     * 所以 {@code MODE_NIGHT_NO} = 浅色、{@code MODE_NIGHT_YES} = 深色、
+     * {@code MODE_NIGHT_FOLLOW_SYSTEM} = 跟随系统。{@link VKeysApp} 启动时与外观页切换时调用；
+     * setApplicationNightMode 是 API 31+ 能力，旧系统保持默认（日间）资源。</p>
      */
-    static void applyThemeMode(android.app.Activity activity) {
-        if (activity == null) return;
-        int mode = themeMode(activity);
+    static void applyThemeMode(Context context) {
+        if (context == null) return;
+        Context app = context.getApplicationContext();
+        int mode = themeMode(app);
         int night = mode == MODE_LIGHT
                 ? android.app.UiModeManager.MODE_NIGHT_NO
                 : mode == MODE_DARK
@@ -109,8 +112,7 @@ final class Appearance {
                 : android.app.UiModeManager.MODE_NIGHT_AUTO;
         try {
             android.app.UiModeManager manager =
-                    (android.app.UiModeManager) activity.getSystemService(
-                            Context.UI_MODE_SERVICE);
+                    (android.app.UiModeManager) app.getSystemService(Context.UI_MODE_SERVICE);
             if (manager != null) manager.setApplicationNightMode(night);
         } catch (Throwable ignored) {
             // setApplicationNightMode is API 31+; older devices simply keep the manifest theme.

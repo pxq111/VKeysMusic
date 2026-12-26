@@ -36,7 +36,7 @@ final class ImmersiveBackground {
      * Value channel the tint is pushed to. 10% is dark but still reads as a colour; below that
      * the artwork's hue disappears entirely and the page turns into plain black.
      */
-    private static final float TARGET_VALUE = 0.13f;
+    private static final float TARGET_VALUE = 0.15f;
     /** Lower bound on the final luminance so the canvas never reads as pure black. */
     private static final int MIN_LUMA = 20;
     /** Upper bound so a pale cover can never produce a bright page behind light text. */
@@ -46,7 +46,7 @@ final class ImmersiveBackground {
      * brighten the page (which would break the light-on-dark contract), while the tint is
      * carried by the colour itself rather than by black.
      */
-    private static final int SCRIM_ALPHA = 0xD9;
+    private static final int SCRIM_ALPHA = 0xC8;
     /** Fallback tint when no artwork or no usable palette colour: deep cool slate, never #000. */
     static final int FALLBACK_TINT = 0xFF1B1E24;
 

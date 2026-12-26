@@ -48,6 +48,8 @@ final class VinylDiscView extends View {
     private ValueAnimator spin;
     private ValueAnimator armAnim;
     private boolean playing;
+    /** 主色：唱片外圈光晕、标签环、唱臂轴心跟着它染色（默认取主题强调色）。 */
+    private int accent;
 
     public VinylDiscView(Context context) {
         super(context);
@@ -75,6 +77,14 @@ final class VinylDiscView extends View {
         armLightPaint.setStyle(Paint.Style.STROKE);
         armLightPaint.setStrokeCap(Paint.Cap.ROUND);
         spindlePaint.setStyle(Paint.Style.FILL);
+        accent = getContext().getColor(R.color.accent);
+    }
+
+    /** 主色：给唱片外圈光晕、标签环与唱臂轴心染色。 */
+    void setAccent(int color) {
+        if (color == 0 || color == accent) return;
+        accent = color;
+        invalidate();
     }
 
     /** New artwork for the centre label. */
@@ -150,16 +160,26 @@ final class VinylDiscView extends View {
         final float r = Math.min(w, h) / 2f * 0.82f;
         if (r <= 0) return;
 
+        drawHalo(canvas, cx, cy, r);
         drawRecord(canvas, cx, cy, r);
         drawArtwork(canvas, cx, cy, r);
         drawSpindle(canvas, cx, cy, r);
         drawTonearm(canvas, cx, cy, r);
     }
 
+    /** 唱片外圈的柔光：主色向外散开，让黑胶像悬浮在光里。 */
+    private void drawHalo(Canvas canvas, float cx, float cy, float r) {
+        recordPaint.setShader(new RadialGradient(cx, cy, r * 1.22f,
+                new int[]{withAlpha(accent, 0), withAlpha(accent, 52), withAlpha(accent, 0)},
+                new float[]{0.70f, 0.84f, 1f}, Shader.TileMode.CLAMP));
+        canvas.drawCircle(cx, cy, r * 1.22f, recordPaint);
+        recordPaint.setShader(null);
+    }
+
     /** The black disc: radial body, fine grooves, rotating specular sheen. */
     private void drawRecord(Canvas canvas, float cx, float cy, float r) {
         recordPaint.setShader(new RadialGradient(cx, cy, r,
-                0xFF232326, 0xFF050506, Shader.TileMode.CLAMP));
+                0xFF20242F, 0xFF07080D, Shader.TileMode.CLAMP));
         canvas.drawCircle(cx, cy, r, recordPaint);
         recordPaint.setShader(null);
 
@@ -180,23 +200,28 @@ final class VinylDiscView extends View {
         canvas.rotate(rotation, cx, cy);
         tmpRect.set(cx - r, cy - r, cx + r, cy + r);
         sheenPaint.setStyle(Paint.Style.FILL);
-        sheenPaint.setColor(0x14FFFFFF);
+        sheenPaint.setColor(0x1FFFFFFF);
         canvas.drawArc(tmpRect, -52f, 34f, true, sheenPaint);
-        sheenPaint.setColor(0x0AFFFFFF);
+        sheenPaint.setColor(0x0FFFFFFF);
         canvas.drawArc(tmpRect, 128f, 26f, true, sheenPaint);
+        sheenPaint.setColor(withAlpha(accent, 38));
+        canvas.drawArc(tmpRect, 36f, 30f, true, sheenPaint);
         canvas.restore();
 
-        // Outer rim: a thin bright edge lifts the disc off the background.
-        ringPaint.setStrokeWidth(dp(1.2f));
-        ringPaint.setColor(0x22FFFFFF);
-        canvas.drawCircle(cx, cy, r - dp(0.6f), ringPaint);
+        // Outer rim: 主色细环 + 白色高光，让唱片从背景里浮起来。
+        ringPaint.setStrokeWidth(dp(1.6f));
+        ringPaint.setColor(withAlpha(accent, 105));
+        canvas.drawCircle(cx, cy, r - dp(0.8f), ringPaint);
+        ringPaint.setStrokeWidth(dp(0.8f));
+        ringPaint.setColor(0x59FFFFFF);
+        canvas.drawCircle(cx, cy, r - dp(0.8f), ringPaint);
     }
 
     /** Circular album art in the middle, rotating with the disc. */
     private void drawArtwork(Canvas canvas, float cx, float cy, float r) {
         // 0.38 keeps the printed label well inside the groove band, so the needle at 0.81r never
         // lands on top of the artwork (the previous 0.46 did).
-        final float artR = r * 0.38f;
+        final float artR = r * 0.40f;
         canvas.save();
         canvas.rotate(rotation, cx, cy);
         clipPath.reset();
@@ -222,13 +247,13 @@ final class VinylDiscView extends View {
         }
         canvas.restore();
 
-        // Ring around the label, then a darker ring separating label from grooves.
-        ringPaint.setStrokeWidth(dp(1.4f));
-        ringPaint.setColor(0x66FFFFFF);
-        canvas.drawCircle(cx, cy, artR, ringPaint);
-        ringPaint.setStrokeWidth(dp(3f));
-        ringPaint.setColor(0xFF0A0A0C);
-        canvas.drawCircle(cx, cy, artR + dp(2f), ringPaint);
+        // 标签外圈：主色光环 + 细白高光，像被玻璃包住的宝石。
+        ringPaint.setStrokeWidth(dp(2.2f));
+        ringPaint.setColor(withAlpha(accent, 190));
+        canvas.drawCircle(cx, cy, artR + dp(1.3f), ringPaint);
+        ringPaint.setStrokeWidth(dp(1f));
+        ringPaint.setColor(0x73FFFFFF);
+        canvas.drawCircle(cx, cy, artR + dp(3.6f), ringPaint);
     }
 
     private void drawSpindle(Canvas canvas, float cx, float cy, float r) {
@@ -236,8 +261,8 @@ final class VinylDiscView extends View {
         canvas.drawCircle(cx, cy, r * 0.055f, spindlePaint);
         spindlePaint.setColor(0xFFD9DBE0);
         canvas.drawCircle(cx, cy, r * 0.030f, spindlePaint);
-        spindlePaint.setColor(0xFF8A8D94);
-        canvas.drawCircle(cx, cy, r * 0.012f, spindlePaint);
+        spindlePaint.setColor(accent);
+        canvas.drawCircle(cx, cy, r * 0.014f, spindlePaint);
     }
 
     /**
@@ -268,11 +293,11 @@ final class VinylDiscView extends View {
 
         // Pivot housing
         canvas.drawCircle(pivotX, pivotY, r * 0.115f, spindlePaint);
-        spindlePaint.setColor(0xFF1B1B1F);
+        spindlePaint.setColor(0xFF141826);
         canvas.drawCircle(pivotX, pivotY, r * 0.115f, spindlePaint);
-        spindlePaint.setColor(0xFF3A3B40);
+        spindlePaint.setColor(0xFF272D45);
         canvas.drawCircle(pivotX, pivotY, r * 0.085f, spindlePaint);
-        spindlePaint.setColor(0xFFC9CCD2);
+        spindlePaint.setColor(accent);
         canvas.drawCircle(pivotX, pivotY, r * 0.042f, spindlePaint);
 
         // Arm: a dark underlay for depth, a light body, and a thin highlight on top.
@@ -283,7 +308,7 @@ final class VinylDiscView extends View {
                 armDarkPaint);
 
         armPaint.setStrokeWidth(w);
-        armPaint.setColor(0xFFB9BCC4);
+        armPaint.setColor(0xFFC3C9DA);
         canvas.drawLine(pivotX, pivotY, tipX, tipY, armPaint);
 
         armLightPaint.setStrokeWidth(w * 0.34f);
@@ -294,11 +319,11 @@ final class VinylDiscView extends View {
         float headAngle = (float) Math.toDegrees(angle);
         canvas.save();
         canvas.rotate(headAngle, tipX, tipY);
-        spindlePaint.setColor(0xFF9EA1A8);
+        spindlePaint.setColor(0xFFC3C9DA);
         tmpRect.set(tipX - r * 0.075f, tipY - r * 0.048f,
                 tipX + r * 0.075f, tipY + r * 0.048f);
         canvas.drawRoundRect(tmpRect, dp(3), dp(3), spindlePaint);
-        spindlePaint.setColor(0xFF3C3D42);
+        spindlePaint.setColor(0xFF1A1E2C);
         tmpRect.set(tipX - r * 0.030f, tipY - r * 0.020f,
                 tipX + r * 0.030f, tipY + r * 0.020f);
         canvas.drawRoundRect(tmpRect, dp(2), dp(2), spindlePaint);
@@ -307,6 +332,10 @@ final class VinylDiscView extends View {
 
     private float dp(float value) {
         return value * getResources().getDisplayMetrics().density;
+    }
+
+    private static int withAlpha(int color, int alpha) {
+        return ((Math.max(0, Math.min(255, alpha))) << 24) | (color & 0x00FFFFFF);
     }
 
     @Override

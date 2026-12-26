@@ -1,5 +1,48 @@
 # VKeys Music 2.0 — 项目交接文档
 
+> **2026-12-26 更新：VKeys Flow 冷调液态玻璃 UI 重置（3.0.0 / versionCode 63，纯静态交付）**
+>
+> **背景**：首版 3.0.0（vc62）激进重排布局（改播放页结构、引入默认玻璃封面并藏掉黑胶、全局暖橙极光）
+> 经主人反馈存在问题（歌词看不到、原有功能观感被削弱、页面臃肿、色调单一、与次要页面不协调），
+> **已整树回滚到 2.15.2 基线重做**。本版原则：**只做资源层与绘制层升级 + 属性级布局微调，
+> 不删任何视图、不改任何约束链、不改播放/歌词/手势逻辑**（`PlaybackService` 等核心零改动）。
+>
+> **设计语言**：
+> - 冷调动态色板：`values` = 日间 Day Glass、`values-night` = 夜间 Night Glass（标准命名）；
+>   `Appearance` 默认 `MODE_DARK`，`VKeysApp.onCreate` 调 `applyThemeMode(Context)`（API 31+）；
+>   修正主题映射：`MODE_LIGHT→NIGHT_NO`、`MODE_DARK→NIGHT_YES`、`SYSTEM→AUTO`（浅色真正生效）。
+> - 强调色三元组改为冷调：`accent 极光蓝 #5AA7FF → accent_2 星河紫 #7C5CFF → accent_3 薄荷青 #2ED3B7`；
+>   `ThemeColors` 预设改为 极光蓝(默认)/星河紫/薄荷青/活力橙/樱花粉/日落金（暖色仍可选）。
+> - 玻璃资产：2 层结构（1px 高光描边 + 上亮下透填充），卡片 24dp / 行 20dp / 小 16dp / 弹窗 30dp；
+>   覆盖 `bg_card(_ripple/_small/_shadow)`、`bg_chip(_dark/_active)`、`bg_dialog`、`bg_edittext`、
+>   `bg_button_*`、`bg_fab`、`bg_icon_button`、`bg_search`、`bg_tile_ripple`、`bg_font_row(_selected)`、
+>   `bg_tag`、`bg_ai_*` 等；新增 `bg_screen`（静态冷调极光底，所有次要页面根背景 + 窗口背景）、
+>   `bg_glass_circle_dark/_soft`、`bg_mini_play`、`bg_nav_dock`、`bg_nav_pill`、`bg_tab_active`。
+> - 自绘层：`AuroraView`（首页铺底 / 播放页 overlay，30fps 节流，主光斑跟随主题色或封面主色，
+>   其余三团固定冷调）；`FluidSeekBar`（继承 SeekBar，仅换绘制：胶囊轨道 + accent→邻近色渐变 +
+>   呼吸光晕滑块）；`AccentDrawable` 光球；`VinylDiscView` 加主色光晕 / 玻璃边 / 轴心染色；
+>   `LyricsView` 当前行 24sp + 主色→邻近色流光渐变（触摸、滚动、跳转逻辑完全未动）。
+> - 布局仅属性级修改：`activity_main`（玻璃搜索胶囊/设置圆键、Tab 改 14sp 极光胶囊选中态、
+>   底部导航改悬浮玻璃坞 + 选中胶囊、移除无引用的 `navDivider`、加 `homeAurora`）、
+>   `view_mini_player`（72dp 胶囊 + 42dp 渐变播放键）、`page_player`（顶栏 5 键圆形玻璃底、
+>   标题/歌手字号、`SeekBar` 换 `FluidSeekBar`、**其余结构与约束原样**）、
+>   `view_player_controls`（上一首/下一首圆形玻璃底）、`page_lyrics`（胶囊内边距/字号）、
+>   `activity_player`（加 `playerAurora` 叠层）。**逐布局比对 ID 集合：除 `navDivider` 外零删除，
+>   只新增 `homeAurora` / `playerAurora`。**
+> - `HomeFeedAdapter`：横幅卡片不再用纯色覆盖玻璃背景（保留 `bg_card_shadow` 玻璃框）。
+> - `AppearanceActivity`：硬编码深色色值改为语义色资源，浅色模式下可读。
+> - `ImmersiveBackground`：`TARGET_VALUE 0.13→0.15`、`SCRIM_ALPHA 0xD9→0xC8`（封面透出更多颜色）。
+> - 补 `values(-night)/bools.xml` 的 `light_system_bars`，主题用 `@bool` 自动反转系统栏图标。
+>
+> **版本**：`versionName 3.0.0` / `versionCode 63`（vc62 为回滚掉的试验构建，同版本名更高 code 以覆盖安装）；
+> `AboutActivity` 更新日志已同步。
+>
+> **验证（纯静态，未触碰设备）**：`clean :app:assembleDebug` BUILD SUCCESSFUL；aapt2 dump badging
+> 核对 versionCode=63 / versionName=3.0.0；APK 约 12.5 MB；无未跟踪的源文件遗漏。
+>
+> **已知边界**：API < 31 设备 `setApplicationNightMode` 无效，默认走日间（Day Glass）色板；
+> 播放页 / 歌词页按原有设计始终为深色沉浸底（文字硬编码浅色），不受日/夜色板影响。
+
 > **2026-12-20 更新：修复点歌词跳到第一句（2.15.2 / versionCode 61）**
 > 2.15.1 修好了"点了没反应"，但点任意行都跳到第一句。根因：`PlayerActivity` 点歌词发
 > `ACTION_SEEK` 时误用 `EXTRA_POSITION_MS`（=state_position，状态广播 key），而 service 的

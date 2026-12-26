@@ -12,6 +12,19 @@
     android:background="@color/immersive_fallback"
     android:fitsSystemWindows="true">
 
+    <!-- 流动极光叠层：压在模糊封面之上、内容之下，只加冷调光不铺底 -->
+    <com.vkeys.music.AuroraView
+        android:id="@+id/playerAurora"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        app:auroraOverlay="true"
+        app:auroraAlpha="0.85"
+        app:auroraSpeed="0.7"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
+
     <androidx.viewpager2.widget.ViewPager2
         android:id="@+id/playerPager"
         android:layout_width="0dp"

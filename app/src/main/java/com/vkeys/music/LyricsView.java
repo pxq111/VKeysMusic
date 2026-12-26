@@ -3,7 +3,9 @@ package com.vkeys.music;
 import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.LinearGradient;
 import android.graphics.Paint;
+import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.text.TextPaint;
 import android.text.TextUtils;
@@ -104,7 +106,7 @@ public class LyricsView extends View {
     public LyricsView(Context context, AttributeSet attrs, int defStyleAttr) {
         super(context, attrs, defStyleAttr);
         density = getResources().getDisplayMetrics().density;
-        lineHeight = dp(46);
+        lineHeight = dp(50);
         touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
         paint.setTextAlign(Paint.Align.CENTER);
         paint.setTypeface(typefaceFor(false));
@@ -118,7 +120,7 @@ public class LyricsView extends View {
     public void setCompact(boolean compact) {
         this.compact = compact;
         // QQ Music's sung line sits ~44-48dp from its neighbours; 46dp is inside that band.
-        lineHeight = dp(compact ? 30 : 46);
+        lineHeight = dp(compact ? 31 : 50);
         requestLayout();
         invalidate();
     }
@@ -282,18 +284,27 @@ public class LyricsView extends View {
             }
             if (compact && !active) alpha = Math.min(alpha, 185);
 
+            paint.setShader(null);
             paint.setTypeface(typefaceFor(!manualScroll && eased > 0.62f));
-            // QQ Music metrics: 15sp for a normal line, 22sp for the active one (1.47x), measured
-            // from the real player. Compact inline preview keeps a tighter 12→15sp ramp.
-            paint.setTextSize(sp(compact ? 12f + 3f * eased : 15f + 7f * eased));
+            // VKeys Flow：当前行放大到 24sp，其余行克制地缩小淡出；内联预览用 12.5→16sp。
+            paint.setTextSize(sp(compact ? 12.5f + 3.5f * eased : 15.5f + 8.5f * eased));
             if (manualScroll) {
-                paint.setColor(0xFFA5A5A5);
+                paint.setColor(0xFFB4BCCE);
             } else {
-                // Inactive grey → white for the sung line (QQ uses #A5A5A5 / #FFFFFF), with a
-                // faint tint of the user's accent so the theme colour still reads on the lyric.
-                int inactive = 0xFFA5A5A5;
-                int focused = blendColor(0xFFFFFFFF, ThemeColors.accent(getContext()), 0.22f);
+                int inactive = compact ? 0xFFC6CEDF : 0xFFCDD4E4;
+                int themeAccent = ThemeColors.accent(getContext());
+                int themeAccent2 = blendColor(themeAccent, 0xFF7C5CFF, 0.70f);
+                int focused = blendColor(0xFFFFFFFF, themeAccent, 0.14f);
                 paint.setColor(blendColor(inactive, focused, eased));
+                if (eased > 0.55f) {
+                    // 当前行：从主题色到邻近色的横向流光渐变（Paint 的 shader 对文字生效）。
+                    float half = maxWidth / 2f;
+                    paint.setShader(new LinearGradient(width / 2f - half, 0,
+                            width / 2f + half, 0,
+                            new int[]{blendColor(focused, themeAccent, eased * 0.85f),
+                                    blendColor(focused, themeAccent2, eased * 0.55f)},
+                            null, Shader.TileMode.CLAMP));
+                }
             }
             paint.setAlpha(alpha);
 
@@ -314,6 +325,7 @@ public class LyricsView extends View {
             } else {
                 canvas.drawText(text.toString(), width / 2f, baseline, paint);
             }
+            paint.setShader(null);
             // 译文：只在当前行下方画一行小字，不参与逐字高亮。
             if (active && line.translation != null && !line.translation.isEmpty()
                     && !manualScroll) {
@@ -342,6 +354,7 @@ public class LyricsView extends View {
     private void drawKaraokeLine(Canvas canvas, LrcLine line, String text,
                                  float baseline, float centerX, int alpha, float eased) {
         if (text.isEmpty()) return;
+        paint.setShader(null);
         float[] widths = new float[text.length()];
         float total = 0f;
         for (int i = 0; i < text.length(); i++) {
@@ -354,10 +367,13 @@ public class LyricsView extends View {
             if (i < line.chars.size() && currentPositionMs >= line.charEnd(i)) sung = i + 1;
         }
         float x = centerX - total / 2f;
-        int accent = blendColor(0xFFFFFFFF, ThemeColors.accent(getContext()),
-                Math.max(0.55f, eased));
+        int accent = ThemeColors.accent(getContext());
+        int accent2 = blendColor(accent, 0xFF7C5CFF, 0.70f);
         for (int i = 0; i < text.length(); i++) {
-            paint.setColor(i < sung ? accent : blendColor(0xFFA5A5A5, 0xFFFFFFFF, eased));
+            // 已唱到的字从主题色渐变到邻近色，未唱的字保持冷白。
+            paint.setColor(i < sung
+                    ? blendColor(accent, accent2, (float) i / Math.max(1, text.length() - 1))
+                    : blendColor(0xFFD0D7E6, 0xFFFFFFFF, eased));
             paint.setAlpha(i < sung ? alpha : Math.max(160, alpha - 40));
             canvas.drawText(text, i, i + 1, x, baseline, paint);
             x += widths[i];

@@ -82,6 +82,9 @@ public class MainActivity extends Activity {
     private PlaylistStore playlistStore;
     private SourceRepository sourceRepository;
 
+    // 极光背景
+    private AuroraView homeAurora;
+
     // Tab rail
     private LinearLayout tabContainer;
     private int selectedTab = TAB_RECOMMEND;
@@ -255,23 +258,28 @@ public class MainActivity extends Activity {
         navRecent = findViewById(R.id.navRecent);
         navMine = findViewById(R.id.navMine);
         createPlaylistButton = findViewById(R.id.createPlaylistButton);
+        homeAurora = findViewById(R.id.homeAurora);
+        if (homeAurora != null) homeAurora.setAccent(ThemeColors.accent(this));
     }
 
-    /** Horizontal category rail; the selected tab is bold, larger and accent-coloured. */
+    /** 分类 Tab：选中项是一枚极光蓝玻璃胶囊（字号不变避免跳动），未选中是安静的文字。 */
     private void buildTabs() {
         tabContainer.removeAllViews();
         for (int i = 0; i < TABS.length; i++) {
             final int index = i;
             TextView tab = new TextView(this);
             tab.setText(TABS[i]);
+            tab.setGravity(Gravity.CENTER);
             tab.setClickable(true);
             tab.setFocusable(true);
-            tab.setPadding(dp(2), dp(6), dp(2), dp(8));
+            tab.setIncludeFontPadding(false);
+            tab.setLetterSpacing(0.01f);
+            tab.setPadding(dp(14), dp(8), dp(14), dp(8));
             tab.setOnClickListener(v -> selectTab(index));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT);
-            lp.rightMargin = dp(22);
+            lp.rightMargin = dp(6);
             tabContainer.addView(tab, lp);
         }
         selectTab(0);
@@ -286,10 +294,19 @@ public class MainActivity extends Activity {
             boolean active = i == index;
             // Keep the selected tab centred in the rail so it never sits half off-screen.
             if (active) tabContainer.post(() -> centreTab(tab));
-            tab.setTextSize(TypedValue.COMPLEX_UNIT_SP, active ? 18 : 15);
-            tab.setTextColor(getColor(active ? R.color.text_primary : R.color.text_muted));
+            tab.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
             tab.setTypeface(Typeface.create("sans-serif", active
                     ? Typeface.BOLD : Typeface.NORMAL));
+            tab.setBackgroundResource(active ? R.drawable.bg_tab_active : 0);
+            if (active) {
+                tab.setTextColor(getColor(R.color.text_primary));
+                tab.setAlpha(0.55f);
+                tab.animate().alpha(1f).setDuration(220L).start();
+            } else {
+                tab.animate().cancel();
+                tab.setAlpha(1f);
+                tab.setTextColor(getColor(R.color.text_muted));
+            }
         }
         ensureTabData(index);
         // The create-playlist pill belongs to 我的歌单 only; every other tab stays uncluttered.
@@ -817,10 +834,16 @@ public class MainActivity extends Activity {
         for (int i = 0; i < items.length; i++) {
             boolean on = i == active;
             int color = getColor(on ? R.color.accent : R.color.text_muted);
+            // 选中项在悬浮玻璃导航坞里亮起一枚柔和的极光胶囊。
+            items[i].setBackgroundResource(on ? R.drawable.bg_nav_pill : 0);
             ImageView icon = items[i].findViewById(icons[i]);
             TextView label = items[i].findViewById(labels[i]);
             if (icon != null) icon.setColorFilter(color);
-            if (label != null) label.setTextColor(color);
+            if (label != null) {
+                label.setTextColor(color);
+                label.setTypeface(Typeface.create("sans-serif",
+                        on ? Typeface.BOLD : Typeface.NORMAL));
+            }
         }
     }
 

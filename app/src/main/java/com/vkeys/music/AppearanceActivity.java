@@ -32,7 +32,7 @@ import android.widget.Toast;
 public class AppearanceActivity extends Activity {
 
     private LinearLayout container;
-    private static final int ACCENT = 0xFFFF6B35;
+    private static final int ACCENT = 0xFF5AA7FF;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -89,7 +89,7 @@ public class AppearanceActivity extends Activity {
     private void sectionLabel(String text) {
         TextView view = new TextView(this);
         view.setText(text);
-        view.setTextColor(0xFFF2F3F5);
+        view.setTextColor(getColor(R.color.text_primary));
         view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         view.setTypeface(android.graphics.Typeface.create(
                 android.graphics.Typeface.SANS_SERIF, android.graphics.Typeface.BOLD));
@@ -104,7 +104,7 @@ public class AppearanceActivity extends Activity {
     private void sectionHint(String text) {
         TextView view = new TextView(this);
         view.setText(text);
-        view.setTextColor(0xFF7E838C);
+        view.setTextColor(getColor(R.color.text_muted));
         view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         view.setLineSpacing(dp(3), 1f);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -128,10 +128,11 @@ public class AppearanceActivity extends Activity {
             chip.setGravity(Gravity.CENTER);
             chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
             boolean selected = current == mode;
-            chip.setTextColor(selected ? 0xFF121214 : 0xFFB2B6BE);
+            chip.setTextColor(selected ? 0xFFFFFFFF : getColor(R.color.text_secondary));
             GradientDrawable bg = new GradientDrawable();
-            bg.setCornerRadius(dp(18));
-            bg.setColor(selected ? ThemeColors.accent(this) : 0xFF232428);
+            bg.setCornerRadius(dp(22));
+            bg.setColor(selected ? ThemeColors.accent(this) : getColor(R.color.chip_bg));
+            bg.setStroke(dp(1), getColor(R.color.chip_stroke));
             chip.setBackground(bg);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(38), 1f);
             lp.rightMargin = dp(8);
@@ -205,14 +206,14 @@ public class AppearanceActivity extends Activity {
 
         TextView name = new TextView(this);
         name.setText("播放页底图");
-        name.setTextColor(0xFFF2F3F5);
+        name.setTextColor(getColor(R.color.text_primary));
         name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         texts.addView(name);
 
         TextView detail = new TextView(this);
         boolean has = CustomBackdrop.hasImage(this);
         detail.setText(has ? "已设置 · 点击更换或长按清除" : "用你自己的图片替换封面取色的背景");
-        detail.setTextColor(0xFF7E838C);
+        detail.setTextColor(getColor(R.color.text_muted));
         detail.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         detail.setPadding(0, dp(3), 0, 0);
         texts.addView(detail);
@@ -280,7 +281,7 @@ public class AppearanceActivity extends Activity {
 
         TextView title = new TextView(this);
         title.setText(label);
-        title.setTextColor(0xFFF2F3F5);
+        title.setTextColor(getColor(R.color.text_primary));
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         title.setLayoutParams(new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -459,7 +460,7 @@ public class AppearanceActivity extends Activity {
 
     private GradientDrawable cardBackground() {
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0xFF1E1E1E);
+        bg.setColor(getColor(R.color.surface));
         bg.setCornerRadius(dp(14));
         bg.setStroke(dp(1), 0x14FFFFFF);
         return bg;

@@ -1,6 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Ripple variant of the AI card surface, so the card responds to touch. -->
-<ripple xmlns:android="http://schemas.android.com/apk/res/android"
-    android:color="#22FF6B35">
-    <item android:drawable="@drawable/bg_ai_card" />
+<!-- AI 专属卡片：玻璃底 + 蓝→紫流光描边，一眼区分“为你生成” -->
+<ripple xmlns:android="http://schemas.android.com/apk/res/android" android:color="#1FFFFFFF">
+    <item>
+        <layer-list>
+            <item>
+                <shape android:shape="rectangle">
+                    <corners android:radius="24dp" />
+                    <gradient android:angle="315"
+                        android:startColor="@color/accent"
+                        android:centerColor="@color/accent_2"
+                        android:endColor="#4D2ED3B7" />
+                </shape>
+            </item>
+            <item android:left="1.5dp" android:top="1.5dp" android:right="1.5dp" android:bottom="1.5dp">
+                <shape android:shape="rectangle">
+                    <corners android:radius="22.5dp" />
+                    <gradient android:angle="270"
+                        android:startColor="@color/glass_top"
+                        android:endColor="@color/glass_nav" />
+                </shape>
+            </item>
+        </layer-list>
+    </item>
 </ripple>

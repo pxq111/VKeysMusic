@@ -542,7 +542,7 @@ final class HomeFeedAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
                     ImageLoader.load(banner.cover, cover);
                 }
             }
-            card.setBackgroundColor(banner.tintColor);
+            // 卡片外框保留 bg_card_shadow 的玻璃描边；不再用纯色覆盖背景（避免方角色块）。
             card.setOnClickListener(v -> listener.onBannerClick(banner));
             rail.addView(card);
         }

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <declare-styleable name="AuroraView">
+        <!-- true：只画流动光斑，不铺底色（叠在模糊封面之上用）。 -->
+        <attr name="auroraOverlay" format="boolean" />
+        <!-- 整体不透明度 0..1，默认 1。 -->
+        <attr name="auroraAlpha" format="float" />
+        <!-- 光斑流动速度倍率，默认 1。 -->
+        <attr name="auroraSpeed" format="float" />
+    </declare-styleable>
+</resources>

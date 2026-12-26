@@ -8,27 +8,27 @@
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="62dp"
+    android:layout_height="72dp"
     android:background="@drawable/bg_mini_player"
     android:clickable="true"
     android:focusable="true"
     android:foreground="?android:attr/selectableItemBackground"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:paddingLeft="8dp"
+    android:paddingLeft="10dp"
     android:paddingTop="8dp"
     android:paddingRight="6dp"
     android:paddingBottom="8dp">
 
     <!-- Circular artwork. -->
     <FrameLayout
-        android:layout_width="46dp"
-        android:layout_height="46dp">
+        android:layout_width="48dp"
+        android:layout_height="48dp">
 
         <com.vkeys.music.CoverImageView
             android:id="@+id/miniCover"
-            android:layout_width="46dp"
-            android:layout_height="46dp"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
             android:contentDescription="封面" />
 
         <!-- Small playing indicator ring, shown only while audio is running. -->
@@ -44,7 +44,7 @@
     <LinearLayout
         android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:layout_marginLeft="10dp"
+        android:layout_marginLeft="12dp"
         android:layout_weight="1"
         android:orientation="vertical">
 
@@ -54,6 +54,7 @@
             android:layout_height="wrap_content"
             android:ellipsize="marquee"
             android:fontFamily="sans-serif-medium"
+            android:includeFontPadding="false"
             android:marqueeRepeatLimit="marquee_forever"
             android:scrollHorizontally="true"
             android:singleLine="true"
@@ -65,7 +66,8 @@
             android:id="@+id/miniArtist"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
+            android:layout_marginTop="3dp"
+            android:includeFontPadding="false"
             android:ellipsize="end"
             android:maxLines="1"
             android:text="搜索一首歌开始"
@@ -85,11 +87,12 @@
 
     <ImageButton
         android:id="@+id/miniPlay"
-        android:layout_width="40dp"
-        android:layout_height="40dp"
-        android:background="?android:attr/selectableItemBackgroundBorderless"
+        android:layout_width="42dp"
+        android:layout_height="42dp"
+        android:background="@drawable/bg_mini_play"
         android:contentDescription="播放或暂停"
-        android:padding="10dp"
+        android:padding="12dp"
+        android:scaleType="fitCenter"
         android:src="@drawable/ic_play_white"
         android:tint="@color/text_primary" />
 

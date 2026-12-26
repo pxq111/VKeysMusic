@@ -1,9 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Bottom scrim so overlaid white text stays readable over any artwork. -->
+<!-- 横幅底部压暗，让白字在任意封面上可读 -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
-    <gradient
-        android:angle="90"
-        android:endColor="#B3000000"
+    <gradient android:angle="270"
         android:startColor="#00000000"
-        android:type="linear" />
+        android:centerColor="#59050812"
+        android:endColor="#CC050812" />
 </shape>

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 悬浮底部导航坞：一整块液态玻璃胶囊 -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:top="8dp" android:left="20dp" android:right="20dp">
+        <shape android:shape="rectangle">
+            <corners android:radius="40dp" />
+            <solid android:color="@color/scrim_strong" />
+        </shape>
+    </item>
+    <item android:bottom="3dp">
+        <shape android:shape="rectangle">
+            <corners android:radius="34dp" />
+            <gradient android:angle="315"
+                android:startColor="@color/glass_edge_outer"
+                android:endColor="@color/glass_edge_inner" />
+        </shape>
+    </item>
+    <item android:left="1dp" android:top="1dp" android:right="1dp" android:bottom="4dp">
+        <shape android:shape="rectangle">
+            <corners android:radius="33dp" />
+            <gradient android:angle="270"
+                android:startColor="@color/glass_top"
+                android:centerColor="@color/glass_nav"
+                android:endColor="@color/glass_bottom" />
+        </shape>
+    </item>
+</layer-list>

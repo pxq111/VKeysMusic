@@ -20,18 +20,18 @@ final class ThemeColors {
     private static final String PREFS = "theme";
     private static final String KEY_ACCENT = "accent_argb";
 
-    /** Named presets shown in the settings chooser. */
+    /** Named presets shown in the settings chooser: 冷调为主，暖色保留为可选。 */
     static final String[] NAMES = {
-            "活力橙（VKeys）", "清新绿（QQ音乐）", "天空蓝", "星云紫", "樱花粉", "青碧"
+            "极光蓝（VKeys）", "星河紫", "薄荷青", "活力橙", "樱花粉", "日落金"
     };
 
     static final int[] COLORS = {
-            0xFFFF6B35, // VKeys orange (default)
-            0xFF5CC979, // QQ Music green
-            0xFF4A9EFF, // sky blue
-            0xFFA06BFF, // nebula purple
-            0xFFFF6B9D, // sakura pink
-            0xFF00C2C7  // teal
+            0xFF5AA7FF, // aurora blue (default)
+            0xFF7C5CFF, // nebula violet
+            0xFF19C8B2, // mint teal
+            0xFFFF7A45, // sunset orange (optional warm)
+            0xFFFF6FA5, // sakura pink
+            0xFFFFB547  // golden hour
     };
 
     private ThemeColors() {

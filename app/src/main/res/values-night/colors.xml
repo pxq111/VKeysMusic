@@ -1,34 +1,46 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Light palette.
+  VKeys Flow · 夜间色板（Night Glass，主视觉）
 
-  Same token names as values/colors.xml, so no layout or Java has to know which theme is active:
-  switching 深色 / 浅色 / 跟随系统 only changes which file the resource system picks. The values
-  here are the light-mode counterparts of the dark tokens, keeping the same relationships
-  (canvas < surface < surface_high, three text weights).
+  墨蓝夜空（非纯黑）#070910 上悬浮冷白玻璃：填充只有 4%–9% 白，只靠 1px 高光描边与
+  背景里缓慢流动的冷调极光（极光蓝 / 星河紫 / 薄荷青）撑出层次；文字三级冷白。
+  强调色三元组：accent 极光蓝 #5AA7FF → accent_2 星河紫 #7C5CFF → accent_3 薄荷青 #2ED3B7。
 -->
 <resources>
-    <color name="bg">#FFF7F7F9</color>
-    <color name="bg_deep">#FFEFEFF2</color>
-    <color name="surface">#FFFFFFFF</color>
-    <color name="surface_high">#FFF2F2F5</color>
-    <color name="stroke">#FFE2E2E8</color>
-    <!-- Hairline between light rows: a faint shadow line rather than a visible border. -->
-    <color name="stroke_hairline">#14000000</color>
-    <color name="text_primary">#FF14161A</color>
-    <color name="text_secondary">#FF5A6068</color>
-    <color name="text_muted">#FF8B9099</color>
-    <color name="accent">#FFFF6B35</color>
-    <color name="accent_deep">#FFE85A28</color>
-    <color name="accent_soft">#FFFFEFE8</color>
-    <color name="mint">#FF0FA97D</color>
-    <color name="mint_soft">#FFE7F6F1</color>
-    <color name="danger">#FFE5484D</color>
-    <color name="icon_bg">#FFF2F2F5</color>
+    <color name="bg">#FF070910</color>
+    <color name="bg_deep">#FF04060B</color>
+    <color name="surface">#FF10131C</color>
+    <color name="surface_high">#FF191D2A</color>
+    <color name="stroke">#26FFFFFF</color>
+    <color name="stroke_hairline">#14FFFFFF</color>
+    <color name="text_primary">#FFF5F7FC</color>
+    <color name="text_secondary">#FFC2C9DA</color>
+    <color name="text_muted">#FF868EA6</color>
+    <color name="accent">#FF5AA7FF</color>
+    <color name="accent_deep">#FF3D8BFF</color>
+    <color name="accent_soft">#FF14243C</color>
+    <color name="accent_2">#FF7C5CFF</color>
+    <color name="accent_3">#FF2ED3B7</color>
+    <color name="mint">#FF2EE6C5</color>
+    <color name="mint_soft">#FF0E2A2C</color>
+    <color name="danger">#FFFF5F70</color>
+    <color name="icon_bg">#FF161B28</color>
     <color name="white">#FFFFFFFF</color>
     <color name="black">#FF000000</color>
-    <color name="immersive_fallback">#FFEDEEF2</color>
-    <!-- Inactive lyric line on a light canvas: readable, not a watermark. -->
-    <color name="lyric_inactive">#B3595F68</color>
-    <color name="nav_surface">#FFFFFFFF</color>
+    <color name="immersive_fallback">#FF0A0D16</color>
+    <color name="lyric_inactive">#B3C0C8DC</color>
+    <color name="nav_surface">#E6101420</color>
+
+    <!-- 液态玻璃面板 -->
+    <color name="glass_top">#17FFFFFF</color>
+    <color name="glass_bottom">#08FFFFFF</color>
+    <color name="glass_edge_outer">#3DFFFFFF</color>
+    <color name="glass_edge_inner">#0FFFFFFF</color>
+    <color name="glass_nav">#EB0F131E</color>
+    <color name="glass_panel">#F7131722</color>
+    <color name="glass_input">#14FFFFFF</color>
+    <color name="chip_bg">#14FFFFFF</color>
+    <color name="chip_stroke">#2EFFFFFF</color>
+    <color name="scrim_soft">#26000000</color>
+    <color name="scrim_strong">#99000000</color>
 </resources>

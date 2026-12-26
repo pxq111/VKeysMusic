@@ -110,6 +110,7 @@ public class PlayerActivity extends Activity {
     private View playerRoot;
     private View dotPlayer;
     private View dotLyrics;
+    private AuroraView playerAurora;
     private PagerAdapter pagerAdapter;
 
     private String resolvedSourceName = "";
@@ -175,6 +176,7 @@ public class PlayerActivity extends Activity {
         playerRoot = findViewById(R.id.playerRoot);
         dotPlayer = findViewById(R.id.dotPlayer);
         dotLyrics = findViewById(R.id.dotLyrics);
+        playerAurora = findViewById(R.id.playerAurora);
     }
 
     /** Inflates both pages once and wires the pager. */
@@ -474,8 +476,11 @@ public class PlayerActivity extends Activity {
         if (isFinishing() || result == null) return;
         Drawable drawable = result.drawable;
         playerRoot.setBackground(drawable);
-        // The disc and the progress bar inherit the artwork accent so the page feels cohesive.
+        // 主键光球、进度条、极光叠层与黑胶光环都继承封面主色，整页色调统一。
         playButton.setBackground(AccentDrawable.of(this, result.accent));
+        if (playerAurora != null) playerAurora.setAccent(result.accent);
+        if (seekBar instanceof FluidSeekBar) ((FluidSeekBar) seekBar).setAccent(result.accent);
+        if (vinyl != null) vinyl.setAccent(result.accent);
     }
 
     // ---------------------------------------------------------------------------------
