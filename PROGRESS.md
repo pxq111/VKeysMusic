@@ -1,5 +1,45 @@
 # VKeys Music 2.0 — 项目交接文档
 
+> **2026-12-26 更新：预补全 + 整单播放 + 修复点歌闪退（3.1.3 / versionCode 68）**
+> - 首页启动即后台预补全 AI 推荐列表：`MainActivity` 冷启动与收到推荐广播时都调 `ensureAiCompletion()`（`aiCompleting` 防重入），滑到「AI 推荐」页时歌名/封面/时长已对应好。
+> - `AiActivity` 补全后广播 `ACTION_AI_RECOMMENDATION_READY`；`ResolvingPlayback.completeInBackground` 改用调用方 context（Activity 而不是应用 applicationContext）调 `PlaybackLauncher.play`，修复 Android 10+ 用 Application Context 启动 Activity 抛异常导致点歌闪退。
+> - `PlaybackLauncher.play`：非 Activity 的 Context 自动加 `FLAG_ACTIVITY_NEW_TASK` 再 startActivity（并 catch 异常）。
+> - 修复 AI 推荐只能播一首：点 AI 列表歌曲时队列改为整份推荐列表并定位当前歌；`AiActivity` 过滤已听过的歌。
+> - `versionCode 68` / `versionName "3.1.3"`，`AboutActivity.RELEASES` 已补 3.1.3、3.1.2 条目，`update-site/latest.json` 同步 68/3.1.3，APK（app-debug.apk / update-site/app.apk）与手机端均为 3.1.3/68。
+
+> **2026-12-26 更新：曲库补全改用 VKeys 接口（3.1.2 / versionCode 67）**
+> - `SongResolver` 主通道改为 `https://api.vkeys.cn/v2/music/tencent`（与 App 搜索页同一接口，`word`+`num=20`），按歌名+歌手取候选并要求歌手也对上才采用；歌名+歌手没命中时再按纯歌名搜一次。
+> - 旧 QQ 网页搜索（`c.y.qq.com/soso/fcgi-bin/client_search_cp`）返回 HTTP 500 只保留作兜底，不再让曲库补全整体落到 B 站随机视频兜底。
+> - 首页「AI 推荐」后台补全可拿到真实 mid、专辑封面与时长并自动刷新列表。
+> - `versionCode 67` / `versionName "3.1.2"`，`AboutActivity.RELEASES` 已补 3.1.2 条目。
+
+> **2026-12-26 更新：首页去重 AI 入口 + AI 列表自动补全 + 曲库匹配修复（3.1.1 / versionCode 66）**
+> - `MainActivity`「推荐」标签页移除顶部 `HomeFeedAdapter.Item.aiCard(aiCard())`，AI 入口只保留底部最右「AI 推荐」标签；「AI 推荐」标签仍保留入口卡 + 列表。
+> - `MainActivity.ensureAiCompletion()`：进入 AI 标签或收到 `ACTION_AI_RECOMMENDATION_READY` 时，若 `AiLibraryStore` 列表有缺 mid 的歌，后台 `ResolvingPlayback.completeInBackground` 自动补全（先 `SongResolver.attach`），完成后写回 `AiLibraryStore` 并广播刷新；之前只有 `AiActivity` 会补全，首页/自动推荐列表一直没封面没身份。
+> - `SongResolver` 匹配修复：`search()` 先按「歌名 + 歌手」搜，无命中再纯歌名兜底；`parseFirst()` 要求同名候选的歌手也对得上（`artistMatches` 归一化含包含比对，支持 G.E.M.邓紫棋↔邓紫棋、A/B 合唱），只有同名但歌手不对时返回 null，不再把翻唱/同名不同人的录音挂到 AI 歌名上（此前取第一条同名结果导致"对不上"）。
+> - 版本：`versionCode 66` / `versionName 3.1.1`，`AboutActivity.RELEASES` 已补 3.1.1 条目，`update-site/latest.json` 同步 66/3.1.1；APK 已通过 adb 覆盖安装到手机（versionCode=66）并核对。线上 Cloudflare Worker 仍未重新上传。
+
+> **2026-12-26 更新：应用内自动更新 + AI 推荐优化（3.1.0 / versionCode 65）**
+>
+> **应用内自动更新（新文件 `Updater.java`）**
+> - 清单 `https://vkeys-update.811448323.workers.dev/latest.json`（Cloudflare Worker 静态资产，与 `update-site/latest.json` 一致）。
+> - `Updater.fetchLatest()` 走现有 `Http.request`（HttpURLConnection，无 OkHttp）读取 JSON，校验 versionCode / http(s) apkUrl。
+> - 冷启动：`MainActivity.onCreate` → `Updater.maybeAutoCheck`，**每次打开都无条件请求清单，线上 versionCode 更新就弹确认（已去掉 12h 节流与"同版本只弹一次"）**；失败静默；`MainActivity.onResume` / `AboutActivity.onResume` 负责「安装未知应用」授权返回后继续安装。
+> - 手动入口：「关于」页版本号下方新增 `aboutCheckUpdate` 按钮（`bg_button_ghost` + `@color/accent`），始终联网检查并弹结果。
+> - 流程：AppDialog 确认 → 进度弹窗（可取消）→ 下载到 `getExternalFilesDir(null)/update/VKeysMusic-<version>.apk`（先 .part，校验 PK 头与总长度）→ FileProvider `${applicationId}.fileprovider`（`res/xml/file_paths.xml` 只暴露 `update/`）→ `ACTION_VIEW` 拉起系统安装器；Android 8+ 未授权时跳 `ACTION_MANAGE_UNKNOWN_APP_SOURCES`，返回自动续装。
+> - Manifest 新增 `REQUEST_INSTALL_PACKAGES` 权限与 FileProvider；Android 23+ 全兼容，无新增 Gradle 依赖。
+>
+> **AI 推荐优化（`AiRecommender.java` / `DoubaoPrompt.java` / `AiActivity.java`）**
+> - 提示词重写并只保留一份（删除未使用的 `SYSTEM_PROMPT`）：列出常听歌手、喜欢的歌、风格偏好；要求约 70% 相似 + 30% 拓展、真实可搜、同一歌手最多 3 首、跳过已列歌曲及翻唱/伴奏/DJ/加速/Live 版本、歌名不带《》与括号后缀、理由 ≤24 字、按贴合度排序。
+> - 豆包网页附加契约 `DoubaoPrompt.OUTPUT_CONTRACT` 精简为「直接给答案、不联网搜索、只输出 JSON」+ 动态首数，避免与主提示词冲突。
+> - 解析增强：兼容中文键名（歌名/歌手/歌手名/推荐理由等）、artist 数组拍平、` - ` 后缀清理、归一化去重、过滤翻唱/伴奏/纯音乐等非正式版本；`AiActivity` 再按 `AiRecommender.isKnown()` 过滤掉用户已听/已收藏的歌。
+>
+> **版本与构建**：`app/build.gradle` → `versionCode 65` / `versionName "3.1.0"`，`AboutActivity.RELEASES` 顶部已补 3.1.0 条目。
+> `:app:compileDebugJavaWithJavac`、资源处理、dex 全部成功（`clean` 在本次会话被文件锁拦截，手动清空 `app/build` 后执行 `:app:assembleDebug`）。
+> 因本机会话 `packageDebug` 写入 0 字节 APK（zipflinger 报 EOCD，属环境问题），最终 APK 由构建中间产物（`resources-debug.ap_` + dex + assets + base.jar）经 Python zip 组装，再 `zipalign -p 4` + `apksigner`（`.android-home/debug.keystore`，与旧包同一证书 2ec7f8b8…）签名；`apksigner verify` v1/v2/v3 全部通过；`aapt2 dump badging` 核对 versionCode=65 / versionName=3.1.0。APK 11,817,791 字节，已复制到 `app-debug.apk`、`update-site/app.apk`，`update-site/latest.json` 已更新为 65/3.1.0。
+> **待办**：把新的 `update-site/app.apk` 与 `update-site/latest.json` 重新上传到 Cloudflare Worker `vkeys-update`（本机代理已关闭，未在线验证）。
+> **未做真机安装/截图验证（按 MD 默认不 adb）**。
+
 > **2026-12-26 更新：VKeys Flow 冷调液态玻璃 UI 重置（3.0.0 / versionCode 63，纯静态交付）**
 >
 > **背景**：首版 3.0.0（vc62）激进重排布局（改播放页结构、引入默认玻璃封面并藏掉黑胶、全局暖橙极光）

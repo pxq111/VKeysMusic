@@ -98,6 +98,8 @@ public class MainActivity extends Activity {
     private final List<HomeFeedAdapter.Tile> genreTiles = new ArrayList<>();
     private boolean artistsRequested = false;
     private boolean aiCardWarm = false;
+    /** 首页 AI 标签页正在后台补全曲库信息，避免每次 buildFeed 重复启动。 */
+    private boolean aiCompleting = false;
 
     // Mini player
     private TextView miniTitle;
@@ -147,6 +149,8 @@ public class MainActivity extends Activity {
             if (intent == null) return;
             if (ACTION_AI_RECOMMENDATION_READY.equals(intent.getAction())) {
                 if (homeFeed != null) buildFeed();
+                // 新的 AI 列表落地后立即后台补全曲库信息（不要求用户先打开 AI 标签页）。
+                ensureAiCompletion();
                 return;
             }
             updatePlaybackUi(intent);
@@ -175,6 +179,11 @@ public class MainActivity extends Activity {
         loadChart();
         // 当天还没做过 AI 推荐且已登录时，后台静默自动跑一次；失败不标记，下次冷启动再试。
         AiAutoPusher.maybePush(this);
+        // 一进首页就在后台把缓存里的 AI 推荐补全好（歌名 → 曲库 mid/封面/时长），
+        // 这样用户滑到「AI 推荐」页时直接就是对应好的歌，不用当场等待或点开才补。
+        ensureAiCompletion();
+        // 每次冷启动都静默检查应用更新：线上有更新才弹确认卡片，失败不打扰。
+        Updater.maybeAutoCheck(this);
     }
 
     /**
@@ -507,14 +516,13 @@ public class MainActivity extends Activity {
             }
             case TAB_AI: {
                 ensureAiPreview();
+                ensureAiCompletion();
                 return buildAiItems();
             }
             case TAB_RECOMMEND:
             default: {
-                // 推荐: what the user was just listening to, the AI entry, then the daily mix.
-                // 猜你喜欢 used to repeat the very same chart songs under a second heading, so it
-                // is gone; 最近播放 is real, local, and changes every day.
-                items.add(HomeFeedAdapter.Item.aiCard(aiCard()));
+                // 推荐: what the user was just listening to, then the daily mix. The AI entry card
+                // is no longer duplicated here — the right-most 「AI 推荐」tab is the only entry.
                 List<Song> recent = recentSongs();
                 if (!recent.isEmpty()) {
                     items.add(HomeFeedAdapter.Item.section("最近播放", "全部"));
@@ -671,6 +679,37 @@ public class MainActivity extends Activity {
                 if (selectedTab == TAB_AI || selectedTab == TAB_RECOMMEND) buildFeed();
             });
         });
+    }
+
+    /**
+     * 首页「AI 推荐」标签页：只要缓存里有缺 mid 的歌，就在后台自动搜索曲库补全（歌名→歌曲身份/封面/时长），
+     * 补完写回 {@link AiLibraryStore} 并广播刷新列表。之前只有进 AI 页面才会补全，首页看到的永远是一堆
+     * 没封面的纯文字歌名，点击时也容易对不上曲库。
+     */
+    private void ensureAiCompletion() {
+        if (aiCompleting) return;
+        AiLibraryStore.Snapshot snap = AiLibraryStore.load(this);
+        if (snap == null || snap.songs.isEmpty() || snap.pending() == 0) return;
+        aiCompleting = true;
+        SongResolver.attach(this);
+        final int expected = snap.songs.size();
+        final String source = snap.source;
+        final String message = snap.message;
+        ResolvingPlayback.completeInBackground(new ArrayList<>(snap.songs),
+                new ResolvingPlayback.Progress() {
+                    @Override
+                    public void onProgress(int done, int total) {
+                    }
+
+                    @Override
+                    public void onDone(List<Song> resolved) {
+                        aiCompleting = false;
+                        if (resolved == null || resolved.size() != expected) return;
+                        AiLibraryStore.save(MainActivity.this, resolved, source, message);
+                        sendBroadcast(new Intent(ACTION_AI_RECOMMENDATION_READY)
+                                .setPackage(getPackageName()));
+                    }
+                });
     }
 
     /** First 30 songs of the chart, the "每日 30 首" queue. */
@@ -885,9 +924,13 @@ public class MainActivity extends Activity {
         @Override
         public void onSongClick(HomeFeedAdapter.Item item) {
             if (item.song == null) return;
-            List<Song> queue = sourceFor(item.song);
-            play(queue, Math.max(0, queue.indexOf(item.song)));
-            toast("正在匹配 " + item.song.title + "…");
+            List<Song> queue = queueFor(item.song);
+            int index = indexOfSong(queue, item.song);
+            if (index < 0) index = 0;
+            play(queue, index);
+            if (!item.song.hasMid()) {
+                toast("正在匹配 " + item.song.title + "…");
+            }
         }
 
         @Override
@@ -1063,6 +1106,40 @@ public class MainActivity extends Activity {
     }
 
     /** Queue a tapped row belongs to: the chart when present, otherwise the row alone. */
+    /**
+     * Queue a tapped feed row should play in. On the 「AI 推荐」tab the whole current AI list is the
+     * queue (previously it fell through to a single-song queue, so playback stopped after one track);
+     * chart rows keep using the full chart, everything else stays single.
+     */
+    private List<Song> queueFor(Song song) {
+        if (selectedTab == TAB_AI) {
+            AiLibraryStore.Snapshot snap = AiLibraryStore.load(this);
+            if (snap != null && !snap.songs.isEmpty() && indexOfSong(snap.songs, song) >= 0) {
+                return new ArrayList<>(snap.songs);
+            }
+        }
+        return sourceFor(song);
+    }
+
+    /** Finds a song by mid first, then by normalized title + artist (AI rows may lack a mid). */
+    private static int indexOfSong(List<Song> queue, Song target) {
+        if (queue == null || target == null) return -1;
+        String mid = target.mid == null ? "" : target.mid.trim();
+        if (!mid.isEmpty()) {
+            for (int i = 0; i < queue.size(); i++) {
+                Song s = queue.get(i);
+                if (s != null && mid.equals(s.mid)) return i;
+            }
+        }
+        String key = SongMatch.norm(target.title) + "|" + SongMatch.norm(target.artist);
+        for (int i = 0; i < queue.size(); i++) {
+            Song s = queue.get(i);
+            if (s == null) continue;
+            if (key.equals(SongMatch.norm(s.title) + "|" + SongMatch.norm(s.artist))) return i;
+        }
+        return -1;
+    }
+
     private List<Song> sourceFor(Song song) {
         for (Song candidate : chartSongs) {
             if (candidate.mid.equals(song.mid)) return chartSongs;
@@ -1394,6 +1471,7 @@ public class MainActivity extends Activity {
         // Favourites can be changed from the player screen while this activity is paused, and a
         // playlist can be created or deleted in its detail page, so the feed is re-read here.
         if (homeFeed != null) buildFeed();
+        Updater.resumePendingInstall(this);
     }
 
     @Override

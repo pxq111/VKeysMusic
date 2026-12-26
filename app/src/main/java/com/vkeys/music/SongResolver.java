@@ -31,6 +31,8 @@ final class SongResolver {
     private static final String TAG = "VKeysResolver";
     private static final String QQ_SEARCH =
             "https://c.y.qq.com/soso/fcgi-bin/client_search_cp";
+    /** 和 App 内搜索同一套曲库接口（api.vkeys.cn）；QQ 旧版网页搜索已整体返回 HTTP 500。 */
+    private static final String VKEYS_SEARCH = "https://api.vkeys.cn/v2/music/tencent";
 
     /** Process-lifetime cache: "title|artist" -> resolved song fields, or "" for a miss. */
     private static final java.util.Map<String, Song> CACHE = new java.util.HashMap<>();
@@ -116,6 +118,91 @@ final class SongResolver {
 
     /** One QQ web search; returns the first hit that carries a {@code songmid}. */
     private static Song search(Song song) {
+        // 主通道：VKeys 曲库搜索（App 搜索页同款接口）。旧 QQ 网页接口已挂，只作兜底。
+        Song viaVKeys = searchVKeys(song);
+        if (viaVKeys == null && song.artist != null && !song.artist.trim().isEmpty()) {
+            // 歌名+歌手没匹配上时，再按纯歌名搜一次（歌手留空，只认歌名完全一致的结果）。
+            viaVKeys = searchVKeys(new Song("", "", song.title, "", song.album, "",
+                    "", "", song.durationSec));
+        }
+        if (viaVKeys != null) return viaVKeys;
+        Song first = searchOnce(song);
+        // 「歌名 + 歌手」没命中时，再用纯歌名搜一次；只有歌手信息不影响命中率，但能少漏掉一批
+        // AI 推荐里译名/写法不同的歌（如 G.E.M.邓紫棋 vs 邓紫棋）。
+        if (first == null && song.artist != null && !song.artist.trim().isEmpty()) {
+            Song byTitle = searchOnce(new Song("", "", song.title, "", song.album, "",
+                    "", "", song.durationSec));
+            if (byTitle != null) {
+                Log.i(TAG, "「" + song.title + "」按歌手没命中，纯歌名兜底命中 mid=" + byTitle.mid);
+                return byTitle;
+            }
+        }
+        return first;
+    }
+
+    /** VKeys 曲库搜索：按歌名 + 歌手搜 20 条，再按「同名 + 歌手对得上」挑最稳的一条。 */
+    private static Song searchVKeys(Song song) {
+        String keyword = SongMatch.searchKeyword(song.title, song.artist);
+        if (keyword.isEmpty()) keyword = song.title;
+        try {
+            String url = VKEYS_SEARCH + "?word=" + Http.encode(keyword) + "&num=20";
+            String body = Http.getJson(url, "", "", 8000, 12000);
+            JSONObject root = new JSONObject(body);
+            if (root.optInt("code", -1) != 200) {
+                Log.i(TAG, "VKeys search code=" + root.optInt("code", -1) + " for 「" + keyword + "」");
+                return null;
+            }
+            JSONArray array = root.optJSONArray("data");
+            List<Song> candidates = new ArrayList<>();
+            if (array != null) {
+                for (int i = 0; i < array.length(); i++) {
+                    Song s = Song.fromVKeys(array.optJSONObject(i));
+                    if (s != null && s.hasMid()) candidates.add(s);
+                }
+            }
+            Song best = pickBest(candidates, song);
+            if (best == null) {
+                Log.i(TAG, "VKeys 「" + keyword + "」 " + candidates.size()
+                        + " 条结果里没有歌名+歌手都对得上的");
+            } else {
+                Log.i(TAG, "「" + keyword + "」 -> " + best.title + " / " + best.artist
+                        + " mid=" + best.mid);
+            }
+            return best;
+        } catch (Exception e) {
+            Log.w(TAG, "VKeys search failed for 「" + keyword + "」: " + e.getMessage());
+            return null;
+        }
+    }
+
+    /** 从候选里挑：歌名归一化相等且歌手对得上优先；同名但歌手不对的不要。 */
+    private static Song pickBest(List<Song> candidates, Song requested) {
+        if (candidates == null || candidates.isEmpty()) return null;
+        String wanted = SongMatch.norm(requested.title);
+        boolean requireArtist = requested.artist != null && !requested.artist.trim().isEmpty();
+        Song firstWithMid = null;
+        Song titleMatch = null;
+        for (Song candidate : candidates) {
+            if (candidate == null || !candidate.hasMid()) continue;
+            if (firstWithMid == null) firstWithMid = candidate;
+            if (!wanted.isEmpty() && SongMatch.norm(candidate.title).equals(wanted)) {
+                if (titleMatch == null) titleMatch = candidate;
+                if (!requireArtist || artistMatches(requested.artist, candidate.artist)) {
+                    return candidate;
+                }
+            }
+        }
+        if (titleMatch != null) return requireArtist ? null : titleMatch;
+        // 歌名写法有细微差别（标点/译名）：只有歌手对得上才接受第一条，否则宁可暂不补全。
+        if (firstWithMid != null && requireArtist
+                && !artistMatches(requested.artist, firstWithMid.artist)) {
+            return null;
+        }
+        return firstWithMid;
+    }
+
+    /** One QQ web search; returns the best hit that carries a {@code songmid}. */
+    private static Song searchOnce(Song song) {
         String keyword = SongMatch.searchKeyword(song.title, song.artist);
         if (keyword.isEmpty()) keyword = song.title;
         try {
@@ -201,20 +288,56 @@ final class SongResolver {
             JSONArray list = node == null ? null : node.optJSONArray("list");
             if (list == null) return null;
             Song firstWithMid = null;
+            Song titleMatch = null;
             String wanted = SongMatch.norm(requested.title);
+            boolean requireArtist = requested.artist != null
+                    && !requested.artist.trim().isEmpty();
             for (int i = 0; i < list.length(); i++) {
                 Song candidate = Song.fromQQ(list.optJSONObject(i));
                 if (candidate == null || !candidate.hasMid()) continue;
                 if (firstWithMid == null) firstWithMid = candidate;
                 if (!wanted.isEmpty() && SongMatch.norm(candidate.title).equals(wanted)) {
-                    return candidate;
+                    if (titleMatch == null) titleMatch = candidate;
+                    // 歌名相同 + 歌手对得上才是同一首；歌手不对的（翻唱/同名不同人）跳过继续找。
+                    if (!requireArtist || artistMatches(requested.artist, candidate.artist)) {
+                        return candidate;
+                    }
                 }
+            }
+            if (titleMatch != null) {
+                // 只有同名、没有一个歌手对得上：宁可返回 null 让上层走兜底/保持未补全，
+                // 也不把别人的录音挂到这个歌手上（这正是之前“对不太上”的根因）。
+                return requireArtist ? null : titleMatch;
+            }
+            // 歌名写法略有差异（标点/译名）时：只有歌手对得上才收第一条，否则也宁缺毋滥。
+            if (firstWithMid != null && requireArtist
+                    && !artistMatches(requested.artist, firstWithMid.artist)) {
+                return null;
             }
             return firstWithMid;
         } catch (Exception e) {
             Log.w(TAG, "parse failed: " + e.getMessage());
             return null;
         }
+    }
+
+    /** 歌手是否对得上：任一方歌手名归一化后相等或互相包含（处理译名前缀、feat. 合唱等）。 */
+    private static boolean artistMatches(String requested, String candidate) {
+        String c = SongMatch.norm(candidate);
+        if (c.isEmpty()) return false;
+        String cn = SongMatch.norm(SongMatch.mainArtist(candidate));
+        for (String part : SongMatch.splitArtists(requested)) {
+            String n = SongMatch.norm(part);
+            if (n.isEmpty()) continue;
+            if (sameName(n, c) || sameName(n, cn)) return true;
+        }
+        return false;
+    }
+
+    private static boolean sameName(String a, String b) {
+        if (a.isEmpty() || b.isEmpty()) return false;
+        if (a.equals(b)) return true;
+        return a.length() >= 2 && b.length() >= 2 && (a.contains(b) || b.contains(a));
     }
 
     /**

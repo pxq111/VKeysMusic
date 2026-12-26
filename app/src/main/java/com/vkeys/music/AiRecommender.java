@@ -128,6 +128,17 @@ final class AiRecommender {
         return new Taste(new ArrayList<>(artists), new ArrayList<>(songs), genres);
     }
 
+    /** 推荐结果是否就是用户已经常听/收藏的歌（模型偶尔忽略提示词时兜底过滤）。 */
+    static boolean isKnown(Taste taste, Song song) {
+        if (taste == null || song == null) return false;
+        String key = normalizeKey(cleanTitle(song.title));
+        if (key.isEmpty()) return false;
+        for (String known : taste.songs) {
+            if (key.equals(normalizeKey(cleanTitle(known)))) return true;
+        }
+        return false;
+    }
+
     /** Splits "A / B" and "A&B" credit strings and drops obvious non-names. */
     private static void addArtistNames(Set<String> out, String credit) {
         if (credit == null) return;
@@ -144,40 +155,52 @@ final class AiRecommender {
     // Prompt
     // ---------------------------------------------------------------------------
 
+    /** 推荐理由的字数上限，写进提示词也用于解析后的裁剪。 */
+    static final int REASON_MAX_CHARS = 24;
+
+    /**
+     * 给豆包网页端的问题。
+     *
+     * <p>规则只在这里写一份（旧的 SYSTEM_PROMPT 已移除，避免两处约束不一致）：
+     * 口味快照 → 可执行的数量/多样性约束 → 可解析的输出格式。要求里写死了「真实存在、
+     * 三个主流平台能搜到、同一歌手最多 3 首、跳过已听和翻唱版本」，是为了让模型直接返回
+     * 能被后面曲库补全命中的条目，而不是一堆冷门或编造的歌。</p>
+     */
     static String buildPrompt(Taste taste) {
         StringBuilder sb = new StringBuilder();
-        sb.append("我是一个喜欢听");
-        List<String> subjects = new ArrayList<>();
-        for (String artist : taste.artists) subjects.add(artist);
-        for (String song : taste.songs) {
-            subjects.add("《" + song + "》");
+        sb.append("我想听一些和我口味相似、但我可能还没怎么听过的歌。\n\n我的口味：\n");
+        if (!taste.artists.isEmpty()) {
+            sb.append("- 常听歌手：").append(String.join("、", taste.artists)).append('\n');
         }
-        if (subjects.isEmpty()) {
-            sb.append("华语流行音乐");
-        } else {
-            sb.append("（");
-            sb.append(String.join("、", subjects));
-            sb.append("）");
+        if (!taste.songs.isEmpty()) {
+            sb.append("- 喜欢的歌：");
+            for (int i = 0; i < taste.songs.size(); i++) {
+                if (i > 0) sb.append("、");
+                sb.append("《").append(taste.songs.get(i)).append("》");
+            }
+            sb.append('\n');
         }
-        sb.append("的用户，请给我推荐 ").append(MAX_RECOMMENDATIONS)
-                .append(" 首风格相似的歌，用 JSON 格式返回歌名和歌手。");
         if (!taste.genres.isEmpty()) {
-            sb.append("\n额外偏好：").append(String.join("、", taste.genres));
+            sb.append("- 风格偏好：").append(String.join("、", taste.genres)).append('\n');
         }
-        sb.append("\n输出要求：严格只输出 JSON，不要解释，格式为 ")
-                .append("{\"songs\":[{\"title\":\"歌名\",\"artist\":\"歌手\",\"reason\":\"理由\"}]}，")
-                .append("共 ").append(MAX_RECOMMENDATIONS).append(" 首。");
+        if (taste.isEmpty()) {
+            sb.append("- 暂无听歌记录：请按华语流行里旋律耐听的经典与热门歌曲来选。\n");
+        }
+        sb.append("\n请按下面要求推荐 ").append(MAX_RECOMMENDATIONS).append(" 首歌：\n");
+        sb.append("1. 约 70% 围绕我的常听歌手和喜欢的歌找同风格作品，约 30% 做适度拓展")
+                .append("（同语种、同年代、同曲风的其他歌手），让歌单有新鲜感；\n");
+        sb.append("2. 只要真实发行、在 QQ 音乐 / 网易云音乐 / 酷我音乐能搜到的正式版本，")
+                .append("歌手名写常用中文名（外文歌手用最常见的中文译名或通称），不要编造；\n");
+        sb.append("3. 同一位歌手最多 3 首；不要包含上面已经列出的歌，也不要推荐它们的翻唱、伴奏、")
+                .append("DJ 版、加速版、Live 版或不同版本；\n");
+        sb.append("4. 歌名用官方原名，不带《》、括号注释或「 - 歌手」后缀；\n");
+        sb.append("5. 每首给一句 ").append(REASON_MAX_CHARS).append(" 字以内的推荐理由，说清它和我的口味哪里像；\n");
+        sb.append("6. 按贴合度从高到低排序。\n");
+        sb.append("只输出一个 JSON 对象，不要解释、前后缀或 Markdown 代码块，格式：")
+                .append("{\"songs\":[{\"title\":\"歌名\",\"artist\":\"歌手\",\"reason\":\"理由\"}]}，共 ")
+                .append(MAX_RECOMMENDATIONS).append(" 首。");
         return sb.toString();
     }
-
-    private static final String SYSTEM_PROMPT =
-            "你是专业的音乐推荐助手。请严格只输出一个 JSON 对象，不要输出任何解释、前缀或 Markdown 代码块。\n"
-                    + "格式：{\"songs\":[{\"title\":\"歌名\",\"artist\":\"歌手\",\"reason\":\"一句话推荐理由\"}]}\n"
-                    + "要求：\n"
-                    + "1. 必须返回 20 首真实存在的歌曲，优先中文歌名与中文歌手名；\n"
-                    + "2. 不要重复用户已经提到的歌曲，也不要推荐同一首歌的不同版本；\n"
-                    + "3. 歌名不要带《》、专辑后缀或括号注释；\n"
-                    + "4. reason 不超过 18 个字。";
 
     // ---------------------------------------------------------------------------
     // Request
@@ -429,13 +452,9 @@ final class AiRecommender {
         for (int i = 0; i < array.length(); i++) {
             JSONObject item = array.optJSONObject(i);
             if (item == null) continue;
-            String title = Song.str(item, "title");
-            if (title.isEmpty()) title = Song.str(item, "song");
-            if (title.isEmpty()) title = Song.str(item, "name");
-            String artist = Song.str(item, "artist");
-            if (artist.isEmpty()) artist = Song.str(item, "singer");
-            if (artist.isEmpty()) artist = Song.str(item, "artists");
-            String reason = Song.str(item, "reason");
+            String title = firstString(item, "title", "song", "name", "歌名", "歌曲", "歌曲名", "音乐");
+            String artist = firstString(item, "artist", "singer", "artists", "歌手", "歌手名", "演唱者");
+            String reason = firstString(item, "reason", "理由", "推荐理由", "why");
             title = cleanTitle(title);
             artist = cleanArtist(artist);
             if (title.isEmpty()) continue;
@@ -445,10 +464,20 @@ final class AiRecommender {
                 Log.d(TAG_PARSE, "跳过模板条目: " + title + "/" + artist);
                 return new ArrayList<>();
             }
-            String dedupe = title + "|" + artist;
+            if (isJunkVersion(title)) {
+                Log.d(TAG_PARSE, "跳过翻唱/伴奏等非正式版本: " + title + "/" + artist);
+                continue;
+            }
+            // 去重按「歌名 + 歌手」归一化后比较，避免大小写、空格不同导致同一首进两次。
+            String dedupe = normalizeKey(title) + "|" + normalizeKey(artist);
             if (!seen.add(dedupe)) continue;
             songs.add(new Song("", "", title, artist, "", "", "", 0));
-            if (!reason.isEmpty()) AI_REASONS.put(title + "|" + artist, reason);
+            if (!reason.isEmpty()) {
+                if (reason.length() > REASON_MAX_CHARS) {
+                    reason = reason.substring(0, REASON_MAX_CHARS) + "…";
+                }
+                AI_REASONS.put(title + "|" + artist, reason);
+            }
             if (songs.size() >= MAX_RECOMMENDATIONS) break;
         }
         return songs;
@@ -465,12 +494,67 @@ final class AiRecommender {
                 || "title".equalsIgnoreCase(t) || "artist".equalsIgnoreCase(a);
     }
 
+    /** 取第一个非空字段：兼容英文键、中文键（豆包偶尔会照模板直译键名）和数组值。 */
+    private static String firstString(JSONObject item, String... keys) {
+        for (String key : keys) {
+            Object value = item.opt(key);
+            if (value == null || value == JSONObject.NULL) continue;
+            if (value instanceof JSONArray) {
+                // artist 有时是 ["A","B"] 这样的数组，拍平成 A/B 交给 cleanArtist。
+                JSONArray array = (JSONArray) value;
+                StringBuilder joined = new StringBuilder();
+                for (int i = 0; i < array.length(); i++) {
+                    String part = array.optString(i, "").trim();
+                    if (part.isEmpty()) continue;
+                    if (joined.length() > 0) joined.append('/');
+                    joined.append(part);
+                }
+                if (joined.length() > 0) return joined.toString();
+                continue;
+            }
+            String text = String.valueOf(value).trim();
+            if (!text.isEmpty() && !"null".equalsIgnoreCase(text)) return text;
+        }
+        return "";
+    }
+
+    /** 归一化比较用：去空白、统一小写、去掉常见中英文标点。 */
+    private static String normalizeKey(String value) {
+        if (value == null) return "";
+        StringBuilder sb = new StringBuilder();
+        String lower = value.toLowerCase(java.util.Locale.ROOT);
+        for (int i = 0; i < lower.length(); i++) {
+            char c = lower.charAt(i);
+            if (Character.isWhitespace(c)) continue;
+            if (c == '《' || c == '》' || c == '“' || c == '”' || c == '"' || c == '\''
+                    || c == '（' || c == '）' || c == '(' || c == ')' || c == '·' || c == '-') {
+                continue;
+            }
+            sb.append(c);
+        }
+        return sb.toString();
+    }
+
+    /** 翻唱、伴奏、DJ 版、加速版等非正式版本：曲库难命中且不是用户想要的推荐。 */
+    private static boolean isJunkVersion(String title) {
+        String lower = title == null ? "" : title.toLowerCase(java.util.Locale.ROOT);
+        String[] junk = {"伴奏", "翻唱", "纯音乐", "dj版", "dj 版", "加速版", "降调版",
+                "升调版", "0.8x", "1.2x", "remix", "(live", "（live", "[live", "现场版"};
+        for (String word : junk) {
+            if (lower.contains(word)) return true;
+        }
+        return false;
+    }
+
     /** Footer artefact some models append to the artist field ("林俊杰 - 修炼爱情"). */
     private static String cleanArtist(String artist) {
         String value = artist == null ? "" : artist.trim();
-        int dash = value.indexOf(" - ");
-        if (dash > 0) value = value.substring(0, dash).trim();
-        return value;
+        for (String sep : new String[]{" - ", " – ", " — ", "－"}) {
+            int dash = value.indexOf(sep);
+            if (dash > 0) value = value.substring(0, dash).trim();
+        }
+        // 多歌手直接用斜杠连接的保留；"A、B" 统一成 "A/B"，方便后续拆作者。
+        return value.replace("、", "/").trim();
     }
 
     /**
@@ -482,33 +566,17 @@ final class AiRecommender {
 
     private static String cleanTitle(String title) {
         String value = title == null ? "" : title.trim();
-        value = value.replace("《", "").replace("》", "");
-        return value.trim();
-    }
-
-    /** Extracts the first balanced {@code {...}} block so trailing prose cannot break parsing. */
-    private static String firstJsonObject(String text) {
-        int depth = 0;
-        boolean inString = false;
-        boolean escaped = false;
-        for (int i = 0; i < text.length(); i++) {
-            char c = text.charAt(i);
-            if (inString) {
-                if (escaped) escaped = false;
-                else if (c == '\\') escaped = true;
-                else if (c == '"') inString = false;
-                continue;
-            }
-            if (c == '"') {
-                inString = true;
-            } else if (c == '{') {
-                depth++;
-            } else if (c == '}') {
-                depth--;
-                if (depth == 0) return text.substring(0, i + 1);
-            }
+        value = value.replace("《", "").replace("》", "").trim();
+        // 去掉模型偶尔追加的 " - 歌手" 后缀（只处理两侧都有空格的横线，避免误伤歌名本身）。
+        int dash = value.indexOf(" - ");
+        if (dash > 0) {
+            // 只有当前面是「歌名」时才截断；若像 "A - B" 这样的正式歌名极少见，按常见输出处理。
+            value = value.substring(0, dash).trim();
         }
-        return text;
+        while (value.startsWith("\"") && value.endsWith("\"") && value.length() > 2) {
+            value = value.substring(1, value.length() - 1).trim();
+        }
+        return value;
     }
 
     // ---------------------------------------------------------------------------

@@ -90,6 +90,7 @@ final class ResolvingPlayback {
             return;
         }
         toast(appContext, "正在补全 " + missing + " 首歌的曲库信息…");
+        final Context origin = context;
         completeInBackground(queue, new Progress() {
             @Override
             public void onProgress(int done, int total) {
@@ -98,7 +99,9 @@ final class ResolvingPlayback {
             @Override
             public void onDone(List<Song> resolved) {
                 if (resolved.isEmpty()) return;
-                PlaybackLauncher.play(appContext, resolved, Math.min(index, resolved.size() - 1));
+                // 用调用方的 context（通常是 Activity）打开播放页，避免 Application Context
+                // 直接 startActivity 在 Android 10+ 抛异常导致点歌闪退。
+                PlaybackLauncher.play(origin, resolved, Math.min(index, resolved.size() - 1));
             }
         });
     }

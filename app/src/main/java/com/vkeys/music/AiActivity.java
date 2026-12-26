@@ -270,9 +270,14 @@ public class AiActivity extends Activity {
         // Guard against a wrong answer reaching the list: a song titled "歌名" is the schema
         // template, never a real recommendation.
         List<Song> filtered = new ArrayList<>();
+        AiRecommender.Taste taste = AiRecommender.taste(this);
         for (Song song : outcome.songs) {
             if (isPlaceholder(song)) {
                 Log.w("DoubaoParse", "丢弃模板占位条目: " + song.title + "/" + song.artist);
+                continue;
+            }
+            if (AiRecommender.isKnown(taste, song)) {
+                Log.d("DoubaoParse", "跳过已经听过的歌: " + song.title);
                 continue;
             }
             filtered.add(song);
@@ -322,6 +327,8 @@ public class AiActivity extends Activity {
     private void startCompletion(List<Song> queue) {
         if (completing || queue.isEmpty()) return;
         completing = true;
+        // B 站兜底记得住 cookie 需要 context；首页和 AI 页共用同一套补全线程/缓存。
+        SongResolver.attach(this);
         ResolvingPlayback.completeInBackground(new ArrayList<>(queue),
                 new ResolvingPlayback.Progress() {
                     @Override
@@ -349,6 +356,12 @@ public class AiActivity extends Activity {
         songs.addAll(resolved);
         adapter.notifyDataSetChanged();
         AiLibraryStore.save(this, songs, currentSource, storedMessage);
+        // 通知首页刷新并同步补全结果：AI 页和首页看的是同一份 AiLibraryStore。
+        try {
+            sendBroadcast(new android.content.Intent(MainActivity.ACTION_AI_RECOMMENDATION_READY)
+                    .setPackage(getPackageName()));
+        } catch (Exception ignored) {
+        }
         updateCompletionStatus();
     }
 

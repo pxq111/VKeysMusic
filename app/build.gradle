@@ -147,8 +147,14 @@ android {
         //         VinylDiscView 主色光环、LyricsView 当前行蓝→紫渐变与更大字号层级。
         //         仅属性级调整原布局（不改约束、不删视图、不改播放/歌词/手势逻辑）；
         //         修正主题模式映射并默认深色，外观页硬编码色改为语义色。
-        versionCode 63
-        versionName "3.0.0"
+        //   3.1.0 MINOR: 应用内自动更新（latest.json 比对 versionCode → 下载 APK → FileProvider 拉起安装；
+        //         首页每次冷启动静默检查 + 关于页手动检查）与 AI 推荐提示词/解析优化。
+        //   3.1.1 PATCH: 首页「推荐」去掉顶部重复的 AI 专属推荐卡片（只留最右 AI 推荐标签）；
+        //         AI 列表自动后台补全曲库信息；曲库匹配要求歌手也对得上，修正挂错歌。
+        //   3.1.2 PATCH: 曲库补全主通道改用 VKeys 接口（QQ 旧网页搜索 HTTP 500 导致全部落到 B 站兜底）。
+        //   3.1.3 PATCH: 首页启动即预补全 AI 列表；AI 页补全后广播同步；修复点歌闪退与只能播一首。
+        versionCode 68
+        versionName "3.1.3"
         resConfigs "zh", "en"
     }
 

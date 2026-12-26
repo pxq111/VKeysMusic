@@ -61,6 +61,33 @@ public class AboutActivity extends Activity {
     private static final List<Release> RELEASES = new ArrayList<>();
 
     static {
+        RELEASES.add(new Release("3.1.3  (PATCH · 预补全 + 整单播放 + 修复点歌闪退)",
+                "进首页就提前把 AI 推荐曲库对应好；AI 页与首页共享同一份补全结果；点歌崩溃修复",
+                "启动首页即后台预补全 AI 推荐列表（不再等打开 AI 标签或点歌时才补），滑到「AI 推荐」页时歌曲/封面已对应好",
+                "AI 页面补全完成后广播刷新首页列表，两边读写同一份 AiLibraryStore，不再各补各的",
+                "修复点歌闪退：补全回调里用 Application Context 启动播放页在 Android 10+ 会抛异常，现改为携带 NEW_TASK 或沿用原 Activity",
+                "修复 AI 推荐只能播一首：点「AI 推荐」列表里的歌时，播放队列改为整份 AI 推荐列表，并正确按 mid/歌名定位当前歌曲"));
+        RELEASES.add(new Release("3.1.2  (PATCH · 曲库补全改用 VKeys 接口，修复全部对不上)",
+                "QQ 旧版网页搜索已返回 HTTP 500，补全逻辑被兜底到 B 站随机视频；改用与搜索页同源的 VKeys 曲库接口",
+                "原因定位：c.y.qq.com/soso/fcgi-bin/client_search_cp 整体返回 HTTP 500，曲库补全全部失败后落到 B 站热度兜底，选中的是无关视频",
+                "SongResolver 主通道改为 api.vkeys.cn/v2/music/tencent（与 App 搜索页同一接口），按歌名 + 歌手取候选后要求歌手对得上才采用",
+                "歌名 + 歌手没命中时再按纯歌名搜一次；旧 QQ 接口只保留作兜底，不再把 B 站随机视频当成 AI 推荐的歌",
+                "首页「AI 推荐」后台补全现在能真正拿到 mid、专辑封面和时长，列表自动刷新为真实曲库信息"));
+        RELEASES.add(new Release("3.1.1  (PATCH · 首页去重 AI 入口与曲库自动补全修复)",
+                "去掉首页顶部重复的 AI 专属推荐卡片；AI 推荐列表自动补全歌曲信息、修正对不上歌的问题",
+                "「推荐」标签页不再在顶部塞「AI 专属推荐」大卡片，AI 入口只保留底部最右侧的「AI 推荐」标签",
+                "首页「AI 推荐」标签打开后自动在后台补全每首歌的曲库信息（歌名→真实歌曲、封面、时长），补完自动刷新列表",
+                "每日自动推荐生成后也立刻后台补全，不用先点进 AI 页面；之前只有 AI 页会补全，首页一直是一堆没封面的纯歌名",
+                "修正曲库匹配：同名候选必须歌手也对得上才采用（翻唱/同名不同人直接跳过），歌手写法不同时再用纯歌名兜底搜索",
+                "歌手名做归一化比对（支持 G.E.M.邓紫棋↔邓紫棋、A/B 合唱等写法），宁可暂未补全也不挂错歌"));
+        RELEASES.add(new Release("3.1.0  (MINOR · 应用内自动更新与 AI 推荐优化)",
+                "应用内检查更新并直接下载安装；AI 推荐更懂口味、解析更稳",
+                "新增应用内自动更新：读取 Cloudflare 托管的 latest.json 比对 versionCode，发现新版本弹出确认后下载 APK 并拉起系统安装",
+                "首页每次冷启动都会静默检查一次，发现新版本就弹确认；「关于」页新增「检查更新」按钮可随时手动检查",
+                "下载过程显示进度并可取消；Android 8+ 未授权「安装未知应用」时先引导授权，返回后自动继续安装",
+                "AI 推荐提示词重写：常听歌手 + 红心歌曲 + 风格偏好一起给，要求 70% 相似 / 30% 拓展、同一歌手最多 3 首、跳过已听歌曲与翻唱版本",
+                "AI 解析兼容中文键名（歌名/歌手/推荐理由）与更多字段别名，清理歌名里的书名号、后缀和多余空格，去重更严格",
+                "移除未使用的旧系统提示词，提示词规则只保留一份，避免两处要求互相冲突"));
         RELEASES.add(new Release("3.0.0  (MAJOR · 液态玻璃 UI 重置)",
                 "VKeys Flow：冷调液态玻璃，在完整保留原有功能的前提下整体换新",
                 "全新冷调动态色板：夜间 Night Glass / 日间 Day Glass 双色板，默认夜间；强调色由暖橙改为极光蓝 → 星河紫 → 薄荷青，暖色保留为可选预设",
@@ -413,11 +440,39 @@ public class AboutActivity extends Activity {
         detail.setText("versionCode " + BuildConfig.VERSION_CODE
                 + " · 语义化版本 SemVer");
 
+        TextView checkUpdate = findViewById(R.id.aboutCheckUpdate);
+        checkUpdate.setOnClickListener(v -> {
+            checkUpdate.setEnabled(false);
+            checkUpdate.setText("正在检查更新…");
+            Updater.checkManually(this, (release, error) -> {
+                if (isFinishing()) return;
+                checkUpdate.setEnabled(true);
+                checkUpdate.setText("检查更新");
+                if (error != null) {
+                    if ("正在检查，请稍候".equals(error)) return;
+                    AppDialog.info(this, "检查更新失败",
+                            error + "\n请检查网络后重试。", null);
+                } else if (release == null) {
+                    AppDialog.info(this, "已是最新版本",
+                            "当前版本 " + BuildConfig.VERSION_NAME
+                                    + "（versionCode " + BuildConfig.VERSION_CODE + "）已是最新。",
+                            null);
+                }
+            });
+        });
+
         LinearLayout changelog = findViewById(R.id.aboutChangelog);
         buildChangelog(changelog);
 
         TextView licenses = findViewById(R.id.aboutLicenses);
         licenses.setText(LICENSES);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // 用户去系统设置授予「安装未知应用」后返回，权限已给则继续安装。
+        Updater.resumePendingInstall(this);
     }
 
     private void buildChangelog(LinearLayout container) {

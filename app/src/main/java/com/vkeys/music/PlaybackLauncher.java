@@ -31,7 +31,15 @@ public final class PlaybackLauncher {
         sendPlay(context, queue, index);
         Intent player = new Intent(context, PlayerActivity.class);
         player.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        context.startActivity(player);
+        // 补全回调里可能只剩 Application Context（没人持有 Activity 时）：Android 10+ 要求
+        // 非 Activity 上下文启动页面必须带 NEW_TASK，否则直接抛 AndroidRuntimeException 闪退。
+        if (!(context instanceof android.app.Activity)) {
+            player.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        }
+        try {
+            context.startActivity(player);
+        } catch (Exception ignored) {
+        }
     }
 
     /** Builds and dispatches the ACTION_PLAY intent for one queue position. */
