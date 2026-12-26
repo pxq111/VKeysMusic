@@ -56,11 +56,12 @@ final class Updater {
      * GitHub Raw 上的同一份 update-site/latest.json，谁先返回合法清单用谁。
      */
     static final String[] MANIFEST_URLS = {
-            MANIFEST_URL,
+            // 国内可直连的镜像放前面，workers.dev 放最后（很多网络会 10s 超时）。
             "https://cdn.jsdelivr.net/gh/pxq111/VKeysMusic@main/update-site/latest.json",
             "https://fastly.jsdelivr.net/gh/pxq111/VKeysMusic@main/update-site/latest.json",
             "https://raw.githubusercontent.com/pxq111/VKeysMusic/main/update-site/latest.json",
-            "https://gh-proxy.com/https://raw.githubusercontent.com/pxq111/VKeysMusic/main/update-site/latest.json"
+            "https://gh-proxy.com/https://raw.githubusercontent.com/pxq111/VKeysMusic/main/update-site/latest.json",
+            MANIFEST_URL
     };
 
     private static final String PREFS = "app_update";

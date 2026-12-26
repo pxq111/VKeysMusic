@@ -163,8 +163,9 @@ android {
         //   3.3.0 MINOR: 新建歌单弹窗新增「从哔哩哔哩导入收藏夹」（已存 B 站 Cookie 时拉取自建/收藏
         //         收藏夹并整份导入为本地歌单）；检查更新改为多来源并发竞速（workers.dev / jsDelivr /
         //         GitHub Raw / 镜像）+ APK 镜像下载兜底，解决国内 workers.dev 超时。
-        versionCode 71
-        versionName "3.3.0"
+        //   3.3.1 PATCH: 检查更新优先走 GitHub / jsDelivr 镜像，workers.dev 仅作最后兜底。
+        versionCode 72
+        versionName "3.3.1"
         resConfigs "zh", "en"
     }
 

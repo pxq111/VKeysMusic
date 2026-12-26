@@ -61,6 +61,8 @@ public class AboutActivity extends Activity {
     private static final List<Release> RELEASES = new ArrayList<>();
 
     static {
+        RELEASES.add(new Release("3.3.1  (PATCH · 更新线路优化)",
+                "检查更新优先走国内可直连的镜像线路，workers.dev 只作最后兜底，更新更稳更快"));
         RELEASES.add(new Release("3.3.0  (MINOR · B站收藏夹导入与更新多源)",
                 "新建歌单可一键导入哔哩哔哩收藏夹；检查更新支持多线路并发与镜像下载，国内不再超时",
                 "新建歌单弹窗新增「从哔哩哔哩导入收藏夹 ›」：已登录 B 站时列出自建/收藏的收藏夹，点一下整份导入到本机",

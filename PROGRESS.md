@@ -1,5 +1,10 @@
 # VKeys Music 2.0 — 项目交接文档
 
+> **2026-12-26 更新：更新线路优化（3.3.1 / versionCode 72）**
+> - `Updater.MANIFEST_URLS` 顺序调整为：jsDelivr(cdn) → jsDelivr(fastly) → GitHub Raw → gh-proxy → workers.dev（仅最后兜底）。
+> - 发布 3.3.1/72 到 GitHub `update-site/`（latest.json + app.apk），jsDelivr/Raw 镜像实测返回 72；
+>   手机保持在 71 用于验证应用内检查更新 → 镜像下载 → 安装全链路。
+
 > **2026-12-26 更新：B站收藏夹导入 + 更新多来源竞速（3.3.0 / versionCode 71）**
 > - **B站收藏夹导入**：新增 `BiliPlaylistApi`（`x/v3/fav/folder/created/list-all` + `collected/list` + `fav/resource/list`，
 >   走 `CookieStore.BILIBILI` / `BiliCookieStore.sessData`，mid 从 `DedeUserID` 或 `nav` 接口取）。
