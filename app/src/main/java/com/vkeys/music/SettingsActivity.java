@@ -80,7 +80,7 @@ public class SettingsActivity extends Activity {
         aiDoubaoHint.setText(loggedIn
                 ? "已登录 · 后台推荐可以直接使用"
                 : "扫码或密码登录一次，Cookie 会被后台复用");
-        aiDoubaoHint.setTextColor(getColor(loggedIn ? R.color.accent : R.color.text_muted));
+        aiDoubaoHint.setTextColor((loggedIn ? ThemeColors.accent(this) : getColor(R.color.text_muted)));
     }
 
     @Override
@@ -102,7 +102,7 @@ public class SettingsActivity extends Activity {
             value.setTextColor(getColor(R.color.text_muted));
         } else {
             value.setText(base);
-            value.setTextColor(getColor(R.color.accent));
+            value.setTextColor(ThemeColors.accent(this));
         }
         renderPresetRow();
     }
@@ -184,12 +184,14 @@ public class SettingsActivity extends Activity {
             hint.setText(text.isEmpty()
                     ? "未选择预设 · 仅使用内置音源"
                     : "正在参与竞速：" + text);
-            hint.setTextColor(getColor(text.isEmpty() ? R.color.text_muted : R.color.accent));
+            hint.setTextColor(text.isEmpty() ? getColor(R.color.text_muted)
+                    : ThemeColors.accent(this));
         }
         TextView row = findViewById(R.id.customApiValuePresets);
         if (row == null) return;
         row.setText(text.isEmpty() ? "未选择 · 点此选择预设" : text);
-        row.setTextColor(getColor(text.isEmpty() ? R.color.text_muted : R.color.accent));
+        row.setTextColor(text.isEmpty() ? getColor(R.color.text_muted)
+                : ThemeColors.accent(this));
     }
 
     /** Repaints the source list after a preset change so the pool on screen matches the pool. */
@@ -435,7 +437,7 @@ public class SettingsActivity extends Activity {
 
             TextView tag = row.findViewById(R.id.sourceTag);
             tag.setText(enabled ? (source.fallback ? "兜底" : "启用") : "已关闭");
-            tag.setTextColor(getColor(enabled ? R.color.accent : R.color.text_muted));
+            tag.setTextColor((enabled ? ThemeColors.accent(this) : getColor(R.color.text_muted)));
             tag.setOnClickListener(v -> {
                 repository.setEnabled(source.id, !repository.isEnabled(source.id));
                 buildSourceList();

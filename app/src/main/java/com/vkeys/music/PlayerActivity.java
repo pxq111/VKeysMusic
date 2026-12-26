@@ -448,7 +448,7 @@ public class PlayerActivity extends Activity {
      * intentionally asynchronous, so the palette pass never stutters the pager.
      */
     private void applyImmersiveBackground(Bitmap artwork) {
-        final int accent = getColor(R.color.accent);
+        final int accent = ThemeColors.accent(this);
         // A user-chosen backdrop wins over the artwork tint: that is the whole point of picking it.
         if (CustomBackdrop.enabled(this)) {
             final Bitmap custom = CustomBackdrop.load(this);
@@ -500,7 +500,7 @@ public class PlayerActivity extends Activity {
     private void renderFavorite(boolean animate) {
         favoriteButton.setImageResource(
                 favorited ? R.drawable.ic_heart_fill : R.drawable.ic_heart_outline);
-        favoriteButton.setColorFilter(favorited ? getColor(R.color.accent) : 0xF2FFFFFF);
+        favoriteButton.setColorFilter(favorited ? ThemeColors.accent(this) : 0xF2FFFFFF);
         if (!animate) return;
         ObjectAnimator pop = ObjectAnimator.ofPropertyValuesHolder(favoriteButton,
                 PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.3f, 0.92f, 1f),
@@ -738,7 +738,7 @@ public class PlayerActivity extends Activity {
         if (playModeButton == null) return;
         playModeButton.setImageResource(iconForMode(playMode));
         playModeButton.setColorFilter(playMode == PlayMode.LOOP_ALL
-                ? 0xD9FFFFFF : getColor(R.color.accent));
+                ? 0xD9FFFFFF : ThemeColors.accent(this));
         playModeButton.setContentDescription(playMode.label);
     }
 
@@ -877,8 +877,8 @@ public class PlayerActivity extends Activity {
     private void renderQueueHeader(TextView modeChip, TextView meta) {
         if (modeChip != null) {
             modeChip.setText(playMode.label);
-            modeChip.setTextColor(getColor(
-                    playMode == PlayMode.LOOP_ALL ? R.color.text_secondary : R.color.accent));
+            modeChip.setTextColor(playMode == PlayMode.LOOP_ALL
+                    ? getColor(R.color.text_secondary) : ThemeColors.accent(this));
         }
         if (meta != null) {
             if (queueTitles.isEmpty()) {
@@ -909,9 +909,9 @@ public class PlayerActivity extends Activity {
         public void onBindViewHolder(Holder holder, int position) {
             boolean current = position == queueIndex;
             holder.index.setText(current ? "▶" : String.valueOf(position + 1));
-            holder.index.setTextColor(getColor(current ? R.color.accent : R.color.text_muted));
+            holder.index.setTextColor((current ? ThemeColors.accent(PlayerActivity.this) : getColor(R.color.text_muted)));
             holder.title.setText(queueTitles.get(position));
-            holder.title.setTextColor(getColor(current ? R.color.accent : R.color.text_primary));
+            holder.title.setTextColor((current ? ThemeColors.accent(PlayerActivity.this) : getColor(R.color.text_primary)));
             holder.artist.setText(position < queueArtists.size() ? queueArtists.get(position) : "");
             holder.now.setVisibility(current ? View.VISIBLE : View.GONE);
         }
@@ -968,9 +968,9 @@ public class PlayerActivity extends Activity {
             TextView artist = row.findViewById(R.id.queueItemArtist);
             TextView now = row.findViewById(R.id.queueItemNow);
             index.setText(current ? "▶" : String.valueOf(position + 1));
-            index.setTextColor(getColor(current ? R.color.accent : R.color.text_muted));
+            index.setTextColor((current ? ThemeColors.accent(PlayerActivity.this) : getColor(R.color.text_muted)));
             title.setText(queueTitles.get(position));
-            title.setTextColor(getColor(current ? R.color.accent : R.color.text_primary));
+            title.setTextColor((current ? ThemeColors.accent(PlayerActivity.this) : getColor(R.color.text_primary)));
             artist.setText(position < queueArtists.size() ? queueArtists.get(position) : "");
             now.setVisibility(current ? View.VISIBLE : View.GONE);
             return row;
@@ -1149,7 +1149,7 @@ public class PlayerActivity extends Activity {
                     ArtistPages.open(PlayerActivity.this, target);
                 }
             }, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            spannable.setSpan(new ForegroundColorSpan(getColor(R.color.accent)),
+            spannable.setSpan(new ForegroundColorSpan(ThemeColors.accent(this)),
                     start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             cursor = end;
         }
@@ -1175,8 +1175,8 @@ public class PlayerActivity extends Activity {
             TextView row = new TextView(this);
             row.setText(speed == 1.0f ? "1.0x  正常" : speed + "x");
             row.setTextSize(14);
-            row.setTextColor(getColor(Math.abs(speed - playbackSpeed) < 0.01f
-                    ? R.color.accent : R.color.text_primary));
+            row.setTextColor(Math.abs(speed - playbackSpeed) < 0.01f
+                    ? ThemeColors.accent(this) : getColor(R.color.text_primary));
             row.setPadding(dp(18), dp(13), dp(18), dp(13));
             row.setBackgroundResource(R.drawable.bg_font_row);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -1391,12 +1391,12 @@ public class PlayerActivity extends Activity {
         boolean overlayLocked = state.getBooleanExtra(PlaybackService.EXTRA_OVERLAY_LOCKED, false);
         overlayLabel.setText(overlayOn ? "桌面歌词 · 开" : "桌面歌词");
         overlayLabel.setTextColor(overlayOn
-                ? getColor(R.color.accent) : 0xCCFFFFFF);
+                ? ThemeColors.accent(this) : 0xCCFFFFFF);
         overlayButton.setAlpha(overlayOn ? 1f : 0.7f);
         overlayLockLabel.setVisibility(overlayOn ? View.VISIBLE : View.GONE);
         overlayLockLabel.setText(overlayLocked ? "已锁定" : "锁定");
         overlayLockLabel.setTextColor(overlayLocked
-                ? getColor(R.color.accent) : 0xCCFFFFFF);
+                ? ThemeColors.accent(this) : 0xCCFFFFFF);
 
         if (state.hasExtra(PlaybackService.EXTRA_LYRICS)) {
             String lrc = state.getStringExtra(PlaybackService.EXTRA_LYRICS);

@@ -202,7 +202,7 @@ public class DiscoverActivity extends Activity {
             holder.tag.setVisibility(View.VISIBLE);
             if (managing) {
                 holder.tag.setText("删除");
-                holder.tag.setTextColor(getColor(R.color.accent));
+                holder.tag.setTextColor(ThemeColors.accent(DiscoverActivity.this));
                 holder.itemView.setOnClickListener(v -> confirmDelete(entry));
             } else {
                 holder.tag.setText(LocalLibrary.sizeLabel(entry.sizeBytes));

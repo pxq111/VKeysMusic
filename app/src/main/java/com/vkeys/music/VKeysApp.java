@@ -20,5 +20,15 @@ public class VKeysApp extends Application {
         Appearance.applyThemeMode(this);
         ImageLoader.attachContext(this);
         Foreground.register(this);
+        // 主题色全局生效：每个页面回到前台时把写死默认蓝的控件改成用户选的主题色。
+        registerActivityLifecycleCallbacks(new ActivityLifecycleCallbacks() {
+            @Override public void onActivityCreated(android.app.Activity a, android.os.Bundle b) { }
+            @Override public void onActivityStarted(android.app.Activity a) { }
+            @Override public void onActivityResumed(android.app.Activity a) { AccentSkin.apply(a); }
+            @Override public void onActivityPaused(android.app.Activity a) { }
+            @Override public void onActivityStopped(android.app.Activity a) { }
+            @Override public void onActivitySaveInstanceState(android.app.Activity a, android.os.Bundle b) { }
+            @Override public void onActivityDestroyed(android.app.Activity a) { }
+        });
     }
 }

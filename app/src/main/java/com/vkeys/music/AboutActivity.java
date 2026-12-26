@@ -61,6 +61,15 @@ public class AboutActivity extends Activity {
     private static final List<Release> RELEASES = new ArrayList<>();
 
     static {
+        RELEASES.add(new Release("3.2.1  (PATCH · 主题色、图标与搜索体验)",
+                "主题色全应用生效；全新冷调渐变图标；弹窗统一为应用内卡片；搜索更快更干净；修复检查更新",
+                "主题色现在会同步到按钮、选中态、图标、渐变背景与播放控件，不再只有个别页面变色",
+                "全新 App 图标：极光蓝→星河紫→薄荷青渐变 + 白色音符，关于页 Logo 与桌面图标保持一致",
+                "更新日志精简为每个版本一句话，不再堆砌技术细节",
+                "新建歌单、加入歌单、QQ 歌单导入等弹窗统一为应用内卡片风格",
+                "搜索去掉「曲库 N 首 · B站 N 首 · 点击卡片播放」这类无用提示，结果直接上屏",
+                "搜索改为曲库与 B站 并发请求，先返回的先显示，不再串行等待",
+                "修复检查更新：手动检查不再卡在「正在检查更新…」，清单请求禁用缓存"));
         RELEASES.add(new Release("3.2.0  (MINOR · 歌词多源竞速与界面修复)",
                 "歌词不再干等：可信源并发竞速，先到先显示，QQ 源回来再比对替换；顺手修了几处界面问题",
                 "歌词多源竞速：播歌即并发请求酷我/网易云/QQ 歌词，先到的有效歌词立即展示；QQ 源随后到达再比对，文本一致保留当前，差异明显才替换",
@@ -495,10 +504,8 @@ public class AboutActivity extends Activity {
     }
 
     /**
-     * One collapsible card: a header row (version + one-line summary + chevron) and a body with the
-     * bullets. Expansion is a plain visibility toggle - no animation machinery, because the About
-     * page only ever shows a handful of panels and a broken animator would be a worse bug than a
-     * missing one.
+     * One quiet card per release: version number + a single sentence. Detailed bullet lists are
+     * deliberately not shown - nobody reads a wall of changelog, the one-line summary is enough.
      */
     private View createPanel(Release release, boolean expanded) {
         LinearLayout panel = new LinearLayout(this);
@@ -508,66 +515,27 @@ public class AboutActivity extends Activity {
         panelParams.bottomMargin = dp(10);
         panel.setLayoutParams(panelParams);
         panel.setBackgroundResource(R.drawable.bg_card);
-
-        LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(dp(16), dp(14), dp(16), dp(14));
-        header.setClickable(true);
-        header.setFocusable(true);
-        header.setBackground(selectableBackground());
-
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        header.addView(texts, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        panel.setPadding(dp(16), dp(14), dp(16), dp(14));
 
         TextView heading = new TextView(this);
-        heading.setText(release.heading);
-        heading.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        // "3.2.0  (MINOR · ...)" -> "3.2.0"
+        String raw = release.heading == null ? "" : release.heading;
+        int cut = raw.indexOf("  (");
+        heading.setText(cut > 0 ? raw.substring(0, cut).trim() : raw.trim());
+        heading.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         heading.setTextColor(getColor(R.color.text_primary));
         heading.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
-        texts.addView(heading);
+        panel.addView(heading);
 
         TextView summary = new TextView(this);
         summary.setText(release.summary);
         summary.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         summary.setTextColor(getColor(R.color.text_secondary));
-        summary.setLineSpacing(dp(2), 1f);
+        summary.setLineSpacing(dp(3), 1f);
         LinearLayout.LayoutParams summaryParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        summaryParams.topMargin = dp(4);
-        texts.addView(summary, summaryParams);
-
-        TextView chevron = new TextView(this);
-        chevron.setText(expanded ? "\u2227" : "\u2228");
-        chevron.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        chevron.setTextColor(getColor(R.color.text_secondary));
-        chevron.setGravity(Gravity.CENTER);
-        chevron.setIncludeFontPadding(false);
-        LinearLayout.LayoutParams chevronParams =
-                new LinearLayout.LayoutParams(dp(28), dp(28));
-        chevronParams.leftMargin = dp(8);
-        header.addView(chevron, chevronParams);
-
-        panel.addView(header, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        TextView body = new TextView(this);
-        body.setText(join(release.bullets));
-        body.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        body.setTextColor(getColor(R.color.text_secondary));
-        body.setLineSpacing(dp(4), 1f);
-        body.setPadding(dp(16), 0, dp(16), dp(14));
-        body.setVisibility(expanded ? View.VISIBLE : View.GONE);
-        panel.addView(body, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        header.setOnClickListener(v -> {
-            boolean show = body.getVisibility() != View.VISIBLE;
-            body.setVisibility(show ? View.VISIBLE : View.GONE);
-            chevron.setText(show ? "\u2227" : "\u2228");
-        });
+        summaryParams.topMargin = dp(5);
+        panel.addView(summary, summaryParams);
         return panel;
     }
 

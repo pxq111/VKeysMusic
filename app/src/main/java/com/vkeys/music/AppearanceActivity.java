@@ -171,6 +171,7 @@ public class AppearanceActivity extends Activity {
                 Toast.makeText(this, "已切换为 " + ThemeColors.NAMES[index],
                         Toast.LENGTH_SHORT).show();
                 build();
+                AccentSkin.apply(this);
             });
             row.addView(dot);
         }
@@ -289,7 +290,7 @@ public class AppearanceActivity extends Activity {
 
         TextView readout = new TextView(this);
         readout.setText(String.format(java.util.Locale.US, "%.0fsp", value));
-        readout.setTextColor(ACCENT);
+        readout.setTextColor(ThemeColors.accent(this));
         readout.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         head.addView(readout);
         block.addView(head);
@@ -388,7 +389,7 @@ public class AppearanceActivity extends Activity {
 
         TextView readout = new TextView(this);
         readout.setText(value + "dp");
-        readout.setTextColor(ACCENT);
+        readout.setTextColor(ThemeColors.accent(this));
         readout.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         head.addView(readout);
         block.addView(head);
@@ -473,6 +474,7 @@ public class AppearanceActivity extends Activity {
                     ThemeColors.select(this, 0);
                     Toast.makeText(this, "已恢复默认", Toast.LENGTH_SHORT).show();
                     build();
+                    AccentSkin.apply(this);
                 });
     }
 

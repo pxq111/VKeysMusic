@@ -126,9 +126,17 @@ final class Updater {
 
     /** 手动检查（关于页按钮）：始终请求，结果通过回调回到主线程。 */
     static void checkManually(Activity activity, CheckListener listener) {
-        if (activity == null) return;
-        if (checking) {
-            if (listener != null) listener.onResult(null, "正在检查，请稍候");
+        checkManually(activity, listener, 0);
+    }
+
+    /**
+     * 若冷启动自动检查正在跑，手动检查不再直接报「正在检查，请稍候」把按钮晾着，
+     * 而是等它结束后自动续查（最多约 10 秒），保证按钮一定会恢复可点。
+     */
+    private static void checkManually(Activity activity, CheckListener listener, int attempt) {
+        if (activity == null || activity.isFinishing()) return;
+        if (checking && attempt < 20) {
+            MAIN.postDelayed(() -> checkManually(activity, listener, attempt + 1), 500L);
             return;
         }
         checking = true;
@@ -164,8 +172,13 @@ final class Updater {
 
     /** 拉取并校验 latest.json；任何字段不合法都抛异常，交由调用方走兜底。 */
     static Release fetchLatest() throws Exception {
-        Http.Response response = Http.request(MANIFEST_URL, null, true,
-                10000, 10000, 64 * 1024);
+        // 带时间戳并显式禁缓存：避免 CDN/Worker 边缘缓存把旧清单（低 versionCode）当成最新。
+        String url = MANIFEST_URL + "?t=" + System.currentTimeMillis();
+        java.util.Map<String, String> headers = new java.util.HashMap<>();
+        headers.put("Cache-Control", "no-cache");
+        headers.put("Pragma", "no-cache");
+        Http.Response response = Http.request(url, null, true,
+                10000, 10000, 64 * 1024, headers, null);
         if (response.code < 200 || response.code >= 300) {
             throw new IOException("服务器返回 HTTP " + response.code);
         }

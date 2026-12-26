@@ -77,7 +77,7 @@ final class VinylDiscView extends View {
         armLightPaint.setStyle(Paint.Style.STROKE);
         armLightPaint.setStrokeCap(Paint.Cap.ROUND);
         spindlePaint.setStyle(Paint.Style.FILL);
-        accent = getContext().getColor(R.color.accent);
+        accent = ThemeColors.accent(getContext());
     }
 
     /** 主色：给唱片外圈光晕、标签环与唱臂轴心染色。 */

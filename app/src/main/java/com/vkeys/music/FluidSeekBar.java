@@ -52,8 +52,8 @@ public class FluidSeekBar extends SeekBar {
         setThumbOffset(0);
         setSplitTrack(false);
         setMinimumHeight(Math.round(dp(26)));
-        accent = context.getColor(R.color.accent);
-        accent2 = context.getColor(R.color.accent_2);
+        accent = ThemeColors.accent(context);
+        accent2 = AccentSkin.lighten(accent, 0.30f);
         trackPaint.setColor(0x33FFFFFF);
         ringPaint.setStyle(Paint.Style.STROKE);
     }

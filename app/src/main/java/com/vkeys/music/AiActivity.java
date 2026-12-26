@@ -150,7 +150,7 @@ public class AiActivity extends Activity {
     private void renderHeader() {
         if (providerLabel == null || tasteLine == null) return;
         providerLabel.setText("AI 智能推荐");
-        providerLabel.setTextColor(getColor(R.color.accent));
+        providerLabel.setTextColor(ThemeColors.accent(this));
         AiRecommender.Taste taste = AiRecommender.taste(this);
         tasteLine.setText(taste.isEmpty()
                 ? "多听几首歌，推荐会更准"

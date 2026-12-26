@@ -1,1 +1,1 @@
-{"versionCode":69,"versionName":"3.2.0","apkUrl":"https://vkeys-update.811448323.workers.dev/app.apk","notes":"VKeys Music 3.2.0：歌词多源竞速先到先显示、QQ 到达比对替换；AI 卡片圆角冷调配色；AI 页静默自动加载；最近播放队列同步；纯音乐歌词桌面不显示；我的页返回按钮修复","force":false}
+{"versionCode": 70, "versionName": "3.2.1", "apkUrl": "https://vkeys-update.811448323.workers.dev/app.apk", "notes": "主题色全应用生效；全新冷调渐变图标；更新日志精简；弹窗统一为应用内卡片；搜索去掉无用计数并并发请求更快；修复检查更新。", "force": false}

@@ -66,7 +66,7 @@ public class MineActivity extends Activity {
         if (aiValue == null) return;
         boolean loggedIn = DoubaoBackground.get().hasSession();
         aiValue.setText(loggedIn ? "AI 助手 · 已登录" : "未登录");
-        aiValue.setTextColor(getColor(loggedIn ? R.color.accent : R.color.text_muted));
+        aiValue.setTextColor((loggedIn ? ThemeColors.accent(this) : getColor(R.color.text_muted)));
         if (aiHint != null) {
             aiHint.setText(loggedIn
                     ? "一键让 AI 助手按你的口味挑 20 首"
@@ -273,8 +273,8 @@ public class MineActivity extends Activity {
         final Runnable refreshLoud = () -> {
             boolean on = PlaybackService.readLoudnessEnabled(this);
             loudToggle.setText(on ? "响度归一化：开" : "响度归一化：关");
-            loudToggle.setTextColor(getResources().getColor(
-                    on ? R.color.accent : R.color.text_secondary));
+            loudToggle.setTextColor(on ? ThemeColors.accent(this)
+                    : getResources().getColor(R.color.text_secondary));
         };
         refreshLoud.run();
         loudToggle.setOnClickListener(v -> {

@@ -117,7 +117,7 @@ public class DoubaoWebActivity extends Activity {
         status.setText(loggedIn
                 ? "已登录 AI 助手，后台推荐可以直接使用 · " + hostOf(currentUrl)
                 : "还没登录 AI 助手 · 请在这里扫码或密码登录一次");
-        status.setTextColor(getColor(loggedIn ? R.color.accent : R.color.text_muted));
+        status.setTextColor((loggedIn ? ThemeColors.accent(this) : getColor(R.color.text_muted)));
     }
 
     /** Settings a modern chat SPA needs; everything else stays at the platform default. */

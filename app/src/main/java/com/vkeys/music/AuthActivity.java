@@ -255,7 +255,7 @@ public class AuthActivity extends Activity {
             }
             statusView.setText(label(platform) + "：已登录" + extra + "（"
                     + summarize(cookie) + "）");
-            statusView.setTextColor(getColor(R.color.accent));
+            statusView.setTextColor(ThemeColors.accent(this));
         } else {
             statusView.setText(label(platform) + "：仅匿名指纹，请点右上角头像完成登录后再保存");
             statusView.setTextColor(getColor(R.color.text_muted));

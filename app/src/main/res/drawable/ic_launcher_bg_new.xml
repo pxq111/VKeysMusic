@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Adaptive icon background: a deep charcoal plate with a subtle warm vignette at the lower right.
-  Kept as a vector so every density renders crisply and the APK carries no large PNGs.
+  Adaptive icon background: VKeys Flow cold aurora gradient (blue -> violet -> mint teal).
+  Matches the legacy PNG launcher icon (mipmap-*/ic_launcher.png) and the About page logo.
 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
@@ -9,19 +9,26 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <path
-        android:fillColor="#121216"
-        android:pathData="M0,0h108v108h-108z" />
-
-    <!-- Warm glow behind the record, so the plate is not a flat grey square. -->
     <path android:pathData="M0,0h108v108h-108z">
         <aapt:attr xmlns:aapt="http://schemas.android.com/aapt" name="android:fillColor">
             <gradient
-                android:centerX="76"
-                android:centerY="80"
-                android:gradientRadius="70"
-                android:startColor="#3AFF6B35"
-                android:endColor="#00121216"
+                android:angle="315"
+                android:startColor="#2F6BFF"
+                android:centerColor="#6C5CFF"
+                android:endColor="#2ED3B7"
+                android:type="linear" />
+        </aapt:attr>
+    </path>
+
+    <!-- Soft glass sheen at the upper-left, echoing the PNG icon highlight. -->
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr xmlns:aapt="http://schemas.android.com/aapt" name="android:fillColor">
+            <gradient
+                android:centerX="30"
+                android:centerY="26"
+                android:gradientRadius="62"
+                android:startColor="#33FFFFFF"
+                android:endColor="#00FFFFFF"
                 android:type="radial" />
         </aapt:attr>
     </path>

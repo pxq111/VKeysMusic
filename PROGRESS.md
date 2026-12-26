@@ -1,5 +1,26 @@
 # VKeys Music 2.0 — 项目交接文档
 
+> **2026-12-26 更新：主题色全局生效 / 新图标 / 弹窗统一 / 搜索加速（3.2.1 / versionCode 70）**
+> - **主题色全局生效**：新增 `AccentSkin.java`，`VKeysApp` 注册 `ActivityLifecycleCallbacks.onActivityResumed` 时遍历视图树，
+>   把仍为默认极光蓝的文字色、纯色/渐变背景（含 Ripple/Layer 包裹）替换为用户选中的主题色；Java 中所有
+>   `R.color.accent` 引用改为 `ThemeColors.accent(...)`（`FluidSeekBar`、`VinylDiscView`、`PlayerActivity` 等自定义绘制同步）；
+>   `AppDialog` 主按钮改为按主题色现算渐变；外观页切换主题色后立即 `AccentSkin.apply(this)`，其余页面回到前台自动同步。
+> - **全新 App 图标**：冷调渐变（极光蓝 #2F6BFF → 星河紫 #6C5CFF → 薄荷青 #2ED3B7）+ 白色音符；
+>   重生成 `mipmap-*/ic_launcher.png`、`ic_launcher_round.png`，自适应图标 `ic_launcher_bg_new.xml`（渐变）/
+>   `ic_launcher_fg_new.xml`（白音符）；`drawable-nodpi/app_logo.png` 换成同一图标，关于页与桌面图标一致。
+> - **更新日志精简**：`AboutActivity.createPanel` 每个版本只显示「版本号 + 一句话摘要」，不再展示子弹列表与折叠交互。
+> - **弹窗统一**：`AppDialog` 新增 `prompt()`（输入弹窗）与 `sheet()`（列表弹窗）；首页新建歌单弹窗、`PlaylistPicker`
+>   加入歌单/新建并添加、QQ 歌单导入列表全部改为 `bg_dialog` 卡片风格，不再用系统 AlertDialog。
+> - **搜索页**：去掉「曲库 N 首 · B站 N 首 · 点击卡片播放」状态文案（有结果时隐藏状态行）；`SearchActivity` 线程池改
+>   `newFixedThreadPool(2)`，曲库与 B 站**并发请求、先到先显示**（`onSearchPart`），两路都结束才判定无结果。
+> - **检查更新修复**：`Updater.fetchLatest` 加时间戳查询参数 + `Cache-Control: no-cache` 禁缓存；
+>   `checkManually` 遇到自动检查进行中改为延迟续查（最多约 10 秒），不再把「检查更新」按钮永久卡在「正在检查更新…」。
+> - 版本：`versionCode 70` / `versionName "3.2.1"`，`AboutActivity.RELEASES` 补 3.2.1 条目，`update-site/latest.json`
+>   同步 70/3.2.1，`update-site/app.apk` 与根目录 `app-debug.apk` 已更新；`clean :app:assembleDebug` BUILD SUCCESSFUL，
+>   aapt2 核对 versionCode=70 / versionName=3.2.1。
+> - **待办**：线上 Cloudflare Worker（vkeys-update.811448323.workers.dev）当前仍是 3.0.0 / versionCode 63 的旧清单，
+>   需把 `update-site/latest.json` 与 `update-site/app.apk` 重新上传后，应用内检查更新才会看到新版本。
+
 > **2026-12-26 更新：歌词多源竞速与界面修复（3.2.0 / versionCode 69）**
 > - **歌词多源竞速**（`PlaybackService`）：新增 `lyricExecutor` 线程池与 `lyricRaceToken`。song 开始即并发请求
 >   QQ（`VKeysMusicSource.lyricsFor`，失败退回 `ApiClient.getLyrics`）、酷我（`KuwoLyrics.fetch`：Kuwo 搜索 rid

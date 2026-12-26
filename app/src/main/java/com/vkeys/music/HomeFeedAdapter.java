@@ -579,8 +579,9 @@ final class HomeFeedAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
 
         boolean fav = Favorites.isFavorite(h.itemView.getContext(), song);
         favorite.setImageResource(fav ? R.drawable.ic_heart_fill : R.drawable.ic_heart_outline);
-        favorite.setColorFilter(h.itemView.getContext().getColor(
-                fav ? R.color.accent : R.color.text_muted));
+        favorite.setColorFilter(fav
+                ? ThemeColors.accent(h.itemView.getContext())
+                : h.itemView.getContext().getColor(R.color.text_muted));
 
         h.itemView.setOnClickListener(v -> listener.onSongClick(item));
         favorite.setOnClickListener(v -> listener.onSongFavorite(item, favorite));

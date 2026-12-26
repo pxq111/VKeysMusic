@@ -872,7 +872,7 @@ public class MainActivity extends Activity {
                 R.id.navMineLabel};
         for (int i = 0; i < items.length; i++) {
             boolean on = i == active;
-            int color = getColor(on ? R.color.accent : R.color.text_muted);
+            int color = (on ? ThemeColors.accent(this) : getColor(R.color.text_muted));
             // 选中项在悬浮玻璃导航坞里亮起一枚柔和的极光胶囊。
             items[i].setBackgroundResource(on ? R.drawable.bg_nav_pill : 0);
             ImageView icon = items[i].findViewById(icons[i]);
@@ -938,7 +938,7 @@ public class MainActivity extends Activity {
             if (item.song == null) return;
             boolean now = Favorites.toggle(MainActivity.this, item.song);
             button.setImageResource(now ? R.drawable.ic_heart_fill : R.drawable.ic_heart_outline);
-            button.setColorFilter(getColor(now ? R.color.accent : R.color.text_muted));
+            button.setColorFilter(now ? ThemeColors.accent(MainActivity.this) : getColor(R.color.text_muted));
             if (currentSong != null && item.song.mid.equals(currentSong.mid)) {
                 favorited = now;
                 renderMiniFavorite();
@@ -1021,88 +1021,21 @@ public class MainActivity extends Activity {
 
     /** "新建歌单" dialog: a single name field, stored locally through {@link PlaylistStore}. */
     private void showCreatePlaylistDialog() {
-        int pad = dp(20);
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(pad, dp(4), pad, 0);
-
-        TextView explanation = new TextView(this);
-        explanation.setText("歌单只保存在本机，不联网。创建后可以往里添加歌曲。");
-        explanation.setTextColor(getColor(R.color.text_secondary));
-        explanation.setTextSize(12);
-        explanation.setLineSpacing(dp(2), 1f);
-        box.addView(explanation);
-
-        EditText nameInput = new EditText(this);
-        nameInput.setHint("歌单名称，例如「通勤路上」");
-        nameInput.setSingleLine(true);
-        nameInput.setInputType(InputType.TYPE_CLASS_TEXT);
-        nameInput.setFilters(new InputFilter[]{new InputFilter.LengthFilter(40)});
-        nameInput.setTextColor(getColor(R.color.text_primary));
-        nameInput.setHintTextColor(getColor(R.color.text_muted));
-        nameInput.setBackgroundResource(R.drawable.bg_edittext);
-        nameInput.setPadding(dp(12), dp(10), dp(12), dp(10));
-        nameInput.setTextSize(13);
-        LinearLayout.LayoutParams inputLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        inputLp.topMargin = dp(14);
-        box.addView(nameInput, inputLp);
-
-        // Pull-in entry for the account's own QQ Music playlists. This sits right next to
-        // "新建" because that is where the user looks when they want a playlist to appear here:
-        // creating an empty one by hand and importing an existing one are the same intent.
-        TextView importButton = new TextView(this);
-        importButton.setText("从 QQ 音乐导入歌单 ›");
-        importButton.setTextSize(13);
-        importButton.setTextColor(getColor(R.color.accent));
-        importButton.setPadding(0, dp(16), 0, dp(4));
-        importButton.setClickable(true);
-        importButton.setFocusable(true);
-        LinearLayout.LayoutParams importLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        box.addView(importButton, importLp);
-
-        TextView importHint = new TextView(this);
-        importHint.setText("登录 QQ 音乐后，可直接把自己账号里建的、收藏的歌单整份拉进本地。");
-        importHint.setTextColor(getColor(R.color.text_muted));
-        importHint.setTextSize(11);
-        importHint.setLineSpacing(dp(2), 1f);
-        box.addView(importHint);
-
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("新建歌单")
-                .setView(box)
-                .setNegativeButton("取消", null)
-                .setPositiveButton("创建", null)
-                .create();
-        dialog.setOnShowListener(d -> {
-            // Wired here (not before show) so dismissing the dialog from the button is safe.
-            importButton.setOnClickListener(v -> {
-                dialog.dismiss();
-                showQqPlaylists();
-            });
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE)
-                    .setTextColor(getColor(R.color.text_primary));
-            dialog.getButton(AlertDialog.BUTTON_NEGATIVE)
-                    .setTextColor(getColor(R.color.text_secondary));
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-                String name = nameInput.getText().toString().trim();
-                if (name.isEmpty()) {
-                    nameInput.setError("请输入歌单名称");
-                    return;
-                }
-                Playlist created = playlistStore.create(name);
-                if (created == null) {
-                    nameInput.setError("歌单名称无效");
-                    return;
-                }
-                dialog.dismiss();
-                selectTab(TAB_SCENES);
-                if (homeFeed != null) homeFeed.smoothScrollToPosition(0);
-                toast("已创建「" + created.name + "」");
-            });
-        });
-        dialog.show();
+        // 统一走 AppDialog 的卡片弹窗（bg_dialog + 主题色主按钮），不再用系统 AlertDialog。
+        AppDialog.prompt(this, "新建歌单",
+                "歌单只保存在本机，不联网。创建后可以往里添加歌曲。",
+                "歌单名称，例如「通勤路上」", "创建", 40,
+                "从 QQ 音乐导入歌单 ›", this::showQqPlaylists,
+                name -> {
+                    Playlist created = playlistStore.create(name);
+                    if (created == null) {
+                        toast("歌单名称无效");
+                        return;
+                    }
+                    selectTab(TAB_SCENES);
+                    if (homeFeed != null) homeFeed.smoothScrollToPosition(0);
+                    toast("已创建「" + created.name + "」");
+                });
     }
 
     /** Queue a tapped row belongs to: the chart when present, otherwise the row alone. */
@@ -1203,14 +1136,10 @@ public class MainActivity extends Activity {
             AppDialog.info(this, "QQ " + uin, message, null);
             return;
         }
-        final AlertDialog picker = new AlertDialog.Builder(this)
-                .setTitle("QQ " + uin + " 的歌单")
-                .setNegativeButton("关闭", null)
-                .create();
-        LinearLayout list = new LinearLayout(this);
-        list.setOrientation(LinearLayout.VERTICAL);
-        int pad = dp(12);
-        list.setPadding(pad, dp(4), pad, dp(4));
+        final AppDialog.Sheet picker = AppDialog.sheet(this, "QQ " + uin + " 的歌单",
+                "点一张歌单即可导入到本机");
+        if (picker == null) return;
+        LinearLayout list = picker.rows;
         for (QqPlaylistApi.Entry entry : entries) {
             View row = getLayoutInflater().inflate(R.layout.item_qq_playlist, list, false);
             ((TextView) row.findViewById(R.id.qqPlName)).setText(entry.name);
@@ -1234,10 +1163,6 @@ public class MainActivity extends Activity {
             lp.bottomMargin = dp(8);
             list.addView(row, lp);
         }
-        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
-        scroll.addView(list);
-        picker.setView(scroll);
-        picker.show();
     }
 
     private void importQqPlaylist(QqPlaylistApi.Entry entry) {
@@ -1451,7 +1376,7 @@ public class MainActivity extends Activity {
     private void renderMiniFavorite() {
         miniFavorite.setImageResource(
                 favorited ? R.drawable.ic_heart_fill : R.drawable.ic_heart_outline);
-        miniFavorite.setColorFilter(getColor(favorited ? R.color.accent : R.color.text_secondary));
+        miniFavorite.setColorFilter((favorited ? ThemeColors.accent(this) : getColor(R.color.text_secondary)));
     }
 
     private Song songFromState(Intent state) {
