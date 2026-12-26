@@ -1,5 +1,25 @@
 # VKeys Music 2.0 — 项目交接文档
 
+> **2026-12-26 更新：歌词多源竞速与界面修复（3.2.0 / versionCode 69）**
+> - **歌词多源竞速**（`PlaybackService`）：新增 `lyricExecutor` 线程池与 `lyricRaceToken`。song 开始即并发请求
+>   QQ（`VKeysMusicSource.lyricsFor`，失败退回 `ApiClient.getLyrics`）、酷我（`KuwoLyrics.fetch`：Kuwo 搜索 rid
+>   → `m.kuwo.cn/newh5/singles/songinfoandlrc` 转 LRC）、网易云（`ApiClient.getLyricsFallback`），**不含 B 站源**。
+>   任一快源先到且 `lyrics` 尚空即 `applyLyrics` 展示；QQ 到达后 `LyricAligner.sameLyrics()` 比对，一致保留当前，
+>   差异明显（错误率 >15%）才替换为 QQ。音源自带歌词（B 站字幕）仍走 `applySourceLyrics()` 并作废本次竞速。
+>   `backgroundLyrics` 不再自己串行调用 `ApiClient.getLyrics`，只对 B 站/未就绪音源安排 `deferSourceLyricsRetry`。
+> - **AI 卡片 UI**：`ArtworkPlaceholder.aiCover` 改为圆角裁切（26% 半径）+ 冷调渐变（蓝 #2F6BFF→紫 #6C5CFF→青 #2ED3B7），
+>   解决图标方边/暖色与圆角卡片不搭的问题。
+> - **AI 页静默加载**：`AiActivity` 新增 `maybeAutoLoad()`：进入页面若 `songs` 为空且已登录且不忙，静默
+>   `askDoubao(true)`（无全屏思考遮罩，状态行提示）；`onResume` 在空闲时重新 `renderStored()` 并自动补全未完成歌曲。
+> - **最近播放队列**：`MainActivity.queueFor()` 在 `TAB_RECOMMEND` 下若歌曲在 `recentSongs()` 中，返回整份最近播放列表
+>   作为队列（修掉首页推荐「最近播放」区块只播单曲/榜单的问题）；`RecentActivity` 原本已传整份列表。
+> - **纯音乐桌面歌词**：`LyricsOverlay.setLyrics()` 过滤「此歌曲为没有填词的纯音乐 / 纯音乐，请欣赏」等占位行，
+>   全部过滤时 `placeholderOnly` 让 `OverlayLyricsView.setSuppressEmptyHint(true)` 连等待提示也不画。
+> - **「我的」返回按钮裁切**：`activity_mine.xml` 的 `backButton` `layout_marginLeft` 从 `-12dp` 改 `0dp`（负边距被父布局裁掉左半边）。
+> - 版本：`app/build.gradle` → `versionCode 69` / `versionName "3.2.0"`，`AboutActivity.RELEASES` 补 3.2.0 条目；
+>   `update-site/latest.json` 同步 69/3.2.0、`update-site/app.apk` 已更新；APK 已 `adb install -r` 到手机并核对 3.2.0/69。
+>   `clean :app:assembleDebug` BUILD SUCCESSFUL。
+
 > **2026-12-26 更新：预补全 + 整单播放 + 修复点歌闪退（3.1.3 / versionCode 68）**
 > - 首页启动即后台预补全 AI 推荐列表：`MainActivity` 冷启动与收到推荐广播时都调 `ensureAiCompletion()`（`aiCompleting` 防重入），滑到「AI 推荐」页时歌名/封面/时长已对应好。
 > - `AiActivity` 补全后广播 `ACTION_AI_RECOMMENDATION_READY`；`ResolvingPlayback.completeInBackground` 改用调用方 context（Activity 而不是应用 applicationContext）调 `PlaybackLauncher.play`，修复 Android 10+ 用 Application Context 启动 Activity 抛异常导致点歌闪退。

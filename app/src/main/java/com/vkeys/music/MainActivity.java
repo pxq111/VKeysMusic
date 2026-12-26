@@ -1118,6 +1118,11 @@ public class MainActivity extends Activity {
                 return new ArrayList<>(snap.songs);
             }
         }
+        // 首页「推荐」里的「最近播放」区块：点其中一首时，队列同步为整份最近播放列表。
+        if (selectedTab == TAB_RECOMMEND) {
+            List<Song> recent = recentSongs();
+            if (indexOfSong(recent, song) >= 0) return recent;
+        }
         return sourceFor(song);
     }
 

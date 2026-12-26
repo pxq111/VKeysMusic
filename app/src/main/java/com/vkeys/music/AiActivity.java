@@ -64,6 +64,8 @@ public class AiActivity extends Activity {
     private final List<Song> songs = new ArrayList<>();
     private boolean running = false;
     private boolean completing = false;
+    /** 进入页面时列表为空则静默自动加载一次（失败不反复打扰）。 */
+    private boolean autoLoadTried = false;
     private String currentSource = AiRecommender.SOURCE_AI;
     private String storedMessage = "";
 
@@ -82,6 +84,7 @@ public class AiActivity extends Activity {
             renderChips();
             renderHeader();
             renderStored();
+            maybeAutoLoad();
         } catch (Exception e) {
             Log.e(TAG, "onCreate failed", e);
             toast("页面初始化出错了，请返回重进");
@@ -206,33 +209,55 @@ public class AiActivity extends Activity {
     // 豆包 in the background
     // ---------------------------------------------------------------------------------
 
+    /**
+     * 进入 AI 页面时，如果还没有任何推荐列表且已登录，就静默在后台自动加载一次，不再等用户点按钮。
+     * 未登录或正在请求时不触发，避免抢跑/重复请求。
+     */
+    private void maybeAutoLoad() {
+        if (autoLoadTried || running || completing) return;
+        if (!songs.isEmpty()) return;
+        if (!DoubaoBackground.get().hasSession()) return;
+        if (DoubaoBackground.get().isBusy()) return;
+        autoLoadTried = true;
+        Log.i(TAG, "auto silent load AI recommendation on entry");
+        askDoubao(true);
+    }
+
     /** The single action of this page. */
     private void askDoubao() {
+        askDoubao(false);
+    }
+
+    private void askDoubao(final boolean silent) {
         if (running) {
-            toast("AI 正在思考中…");
+            if (!silent) toast("AI 正在思考中…");
             return;
         }
         if (!DoubaoBackground.get().hasSession()) {
-            AppDialog.confirm(this, "需要先登录 AI 助手",
-                    "第一次使用要先在 App 里登录一次 AI 助手，之后就会一直记住。现在去登录？",
-                    "去登录", () -> {
-                        startActivity(new android.content.Intent(this, DoubaoWebActivity.class));
-                        toast("登录后回到这里，再点一次");
-                    });
+            if (!silent) {
+                AppDialog.confirm(this, "需要先登录 AI 助手",
+                        "第一次使用要先在 App 里登录一次 AI 助手，之后就会一直记住。现在去登录？",
+                        "去登录", () -> {
+                            startActivity(new android.content.Intent(this, DoubaoWebActivity.class));
+                            toast("登录后回到这里，再点一次");
+                        });
+            }
             return;
         }
         running = true;
-        showThinking("正在唤醒 AI 助手…");
-        statusLine.setText("AI 助手正在后台思考，页面上不会打开新窗口");
+        if (!silent) showThinking("正在唤醒 AI 助手…");
+        statusLine.setText(silent ? "正在后台静默加载 AI 推荐…" : "AI 助手正在后台思考，页面上不会打开新窗口");
         String prompt = buildQuestion();
-        promptLine.setText("发给 AI 助手的问题\n" + prompt);
-        findViewById(R.id.aiPromptCard).setVisibility(View.VISIBLE);
+        if (!silent) {
+            promptLine.setText("发给 AI 助手的问题\n" + prompt);
+            findViewById(R.id.aiPromptCard).setVisibility(View.VISIBLE);
+        }
 
         DoubaoBackground.get().ask(this, prompt, new DoubaoBackground.Callback() {
             @Override
             public void onStage(String stage) {
                 if (alive()) {
-                    thinkingStage.setText(stage);
+                    if (!silent && thinkingStage != null) thinkingStage.setText(stage);
                     statusLine.setText(stage);
                 }
             }
@@ -247,7 +272,9 @@ public class AiActivity extends Activity {
                 } else {
                     statusLine.setText(outcome.message);
                     messageLine.setText(outcome.message);
-                    Toast.makeText(AiActivity.this, outcome.message, Toast.LENGTH_LONG).show();
+                    if (!silent) {
+                        Toast.makeText(AiActivity.this, outcome.message, Toast.LENGTH_LONG).show();
+                    }
                     if (!outcome.raw.isEmpty()) {
                         Log.w(TAG, "doubao raw: " + outcome.raw);
                     }
@@ -404,8 +431,12 @@ public class AiActivity extends Activity {
         super.onResume();
         if (providerLabel == null) return;
         renderHeader();
-        // Coming back from the login page: refresh the one-line hint.
-        if (!running && songs.isEmpty()) renderStored();
+        // Coming back from the login page / another screen: refresh the stored list, silently
+        // auto-complete pending songs, and if there is no list at all try a silent load once.
+        if (!running && !completing) {
+            renderStored();
+            maybeAutoLoad();
+        }
     }
 
     @Override

@@ -347,6 +347,10 @@ public class PlaybackService extends Service {
      * is CPU-bound and must never compete with the main thread or the source race.
      */
     private ExecutorService vadExecutor;
+    /** 歌词竞速专用线程池（不阻塞音源竞速线程）。 */
+    private ExecutorService lyricExecutor;
+    /** 每次歌词竞速的令牌；音源自带歌词或换歌后旧结果作废。只在主线程读写。 */
+    private int lyricRaceToken = 0;
     /** Final onset shift applied to the current song's lyrics, 0 when not aligned. */
     private long lyricShiftMs = 0;
     /** Bumped whenever lyrics or the song change, so a late analysis cannot patch them. */
@@ -684,6 +688,7 @@ public class PlaybackService extends Service {
         networkExecutor = Executors.newFixedThreadPool(3);
         sourceExecutor = Executors.newCachedThreadPool();
         probeExecutor = Executors.newCachedThreadPool();
+        lyricExecutor = Executors.newCachedThreadPool();
         // One thread on purpose: VAD analysis is CPU-bound and only one song is aligned at a time.
         vadExecutor = Executors.newSingleThreadExecutor();
         overlay = new LyricsOverlay(this);
@@ -1447,6 +1452,8 @@ public class PlaybackService extends Service {
      */
     private void backgroundLyrics(final Song song, final int gen) {
         if (networkExecutor == null) return;
+        // 一开播就并发向可信源要歌词（酷我/网易云/QQ），先用最快返回结果，QQ 回来再比对替换。
+        startLyricRace(song, gen);
         networkExecutor.execute(new Runnable() {
             @Override
             public void run() {
@@ -1486,34 +1493,132 @@ public class PlaybackService extends Service {
                     Log.d(TAG, "lyrics: 无音源上下文（超时未就绪），稍后重试");
                 }
                 if (gen != generation) return;
-                // The stream may still not have a source at this moment. Schedule the deferred
-                // re-ask unconditionally in that case too, otherwise the catalogue result locks
-                // in and the source's own lyrics never get a second chance.
-                if (source == null || fromSource.isEmpty()) {
+                if (!fromSource.isEmpty()) {
+                    final String rawLrc = fromSource;
+                    mainHandler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (gen == generation) applySourceLyrics(rawLrc);
+                        }
+                    });
+                    return;
+                }
+                // 只有 B 站字幕这类“稍后才随音频打开的源生歌词”需要延后追问；
+                // 普通源不会自带歌词，QQ/酷我/网易云已由上面的歌词竞速并发获取，不再重复请求。
+                if (source == null || source instanceof BilibiliMusicSource) {
                     deferSourceLyricsRetry(song, gen);
                 }
-                // The source's own lyrics are unconditional: the catalogue is never consulted
-                // when they exist, because it describes a different recording.
-                //
-                // BUT the source may simply not be ready yet. On B站 the subtitle list only exists
-                // once the stream is OPEN, and the race can take longer than the ~3s wait above.
-                // Jumping straight to the catalogue there produced exactly the reported symptom:
-                // catalogue lyrics appear, and the source's subtitles never get another chance
-                // because every later pass sees non-empty lyrics and returns early. So an empty
-                // source answer schedules a deferred re-ask that can OVERWRITE the catalogue text.
-                if (fromSource.isEmpty()) {
-                    deferSourceLyricsRetry(song, gen);
+            }
+        });
+    }
+
+    /**
+     * 歌词多源竞速：不依赖音源是否就绪，立刻并发向可信歌词源请求（不用 B 站源）。
+     * 任意快源先返回就展示；QQ 音乐源随后返回时再比对：
+     * 文本一致保持当前显示（避免闪烁），差异明显则替换成 QQ 源。
+     */
+    private void startLyricRace(final Song song, final int gen) {
+        if (song == null || lyricExecutor == null || song.isLocalFile()) return;
+        final int token = ++lyricRaceToken;
+        // 权威 QQ 歌词（VKeys 源，含逐字/翻译；失败退回 lyric 接口）
+        lyricExecutor.execute(new Runnable() {
+            @Override
+            public void run() {
+                String qq = "";
+                try {
+                    qq = new VKeysMusicSource().lyricsFor(song);
+                } catch (Exception e) {
+                    Log.w(TAG, "lyric race QQ(vkeys) failed: " + e.getMessage());
                 }
-                final String rawLrc = !fromSource.isEmpty()
-                        ? fromSource : ApiClient.getLyrics(song.mid, song.id);
+                if (qq == null || qq.trim().isEmpty()) {
+                    try {
+                        qq = ApiClient.getLyrics(song.mid, song.id);
+                    } catch (Exception e) {
+                        Log.w(TAG, "lyric race QQ(api) failed: " + e.getMessage());
+                    }
+                }
+                if (qq == null || qq.trim().isEmpty()) return;
+                final String text = qq;
                 mainHandler.post(new Runnable() {
                     @Override
                     public void run() {
-                        if (gen == generation) applyLyrics(rawLrc);
+                        applyRaceQqLyric(text, gen, token);
                     }
                 });
             }
         });
+        // 酷我（车机/直连同一接口）：通常最快
+        lyricExecutor.execute(new Runnable() {
+            @Override
+            public void run() {
+                String text = "";
+                try {
+                    text = KuwoLyrics.fetch(song);
+                } catch (Exception e) {
+                    Log.w(TAG, "lyric race kuwo failed: " + e.getMessage());
+                }
+                if (text == null || text.trim().isEmpty()) return;
+                final String lrc = text;
+                mainHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        applyRaceFastLyric(lrc, "kuwo", gen, token);
+                    }
+                });
+            }
+        });
+        // 网易云歌词作为另一路快源
+        lyricExecutor.execute(new Runnable() {
+            @Override
+            public void run() {
+                String text = "";
+                try {
+                    text = ApiClient.getLyricsFallback(song);
+                } catch (Exception e) {
+                    Log.w(TAG, "lyric race netease failed: " + e.getMessage());
+                }
+                if (text == null || text.trim().isEmpty()) return;
+                final String lrc = text;
+                mainHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        applyRaceFastLyric(lrc, "netease", gen, token);
+                    }
+                });
+            }
+        });
+    }
+
+    /** 快源歌词到达：还没有歌词就立刻展示。 */
+    private void applyRaceFastLyric(String text, String origin, int gen, int token) {
+        if (gen != generation || token != lyricRaceToken) return;
+        if (text == null || text.trim().isEmpty()) return;
+        if (!lyrics.isEmpty()) return;
+        Log.i(TAG, "lyric race: " + origin + " arrived first (" + text.length() + " chars)");
+        applyLyrics(text);
+    }
+
+    /** QQ 歌词到达：没有词就展示；已有快源结果则比对，差异明显才替换。 */
+    private void applyRaceQqLyric(String qq, int gen, int token) {
+        if (gen != generation || token != lyricRaceToken) return;
+        if (qq == null || qq.trim().isEmpty()) return;
+        if (lyrics.isEmpty()) {
+            Log.i(TAG, "lyric race: QQ arrived first");
+            applyLyrics(qq);
+            return;
+        }
+        if (LyricAligner.sameLyrics(lyricText, qq)) {
+            Log.i(TAG, "lyric race: QQ matches displayed lyric, keep current");
+            return;
+        }
+        Log.i(TAG, "lyric race: QQ differs from displayed lyric, replace with QQ");
+        applyLyrics(qq);
+    }
+
+    /** 音源自带歌词（B 站字幕等）优先于竞速结果：作废本次竞速并应用。 */
+    private void applySourceLyrics(String rawLrc) {
+        lyricRaceToken++;
+        applyLyrics(rawLrc);
     }
 
     /**
@@ -2293,7 +2398,7 @@ public class PlaybackService extends Service {
                         @Override
                         public void run() {
                             if (gen != generation) return;
-                            applyLyrics(lrc);
+                            applySourceLyrics(lrc);
                         }
                     });
                     return;
@@ -3067,7 +3172,10 @@ public class PlaybackService extends Service {
                                 Log.i(TAG, "late source lyrics from " + streamSource.name
                                         + " (" + text.length() + " chars)");
                                 if (gen != generation) return;
-                                mainExecutorApply(text);
+                                final String lrc = text;
+                                mainHandler.post(() -> {
+                                    if (gen == generation) applySourceLyrics(lrc);
+                                });
                                 return;
                             }
                         } catch (Exception e) {
@@ -4637,6 +4745,7 @@ public class PlaybackService extends Service {
         if (networkExecutor != null) networkExecutor.shutdownNow();
         if (sourceExecutor != null) sourceExecutor.shutdownNow();
         if (probeExecutor != null) probeExecutor.shutdownNow();
+        if (lyricExecutor != null) lyricExecutor.shutdownNow();
         stopSelf();
     }
 
@@ -4670,6 +4779,7 @@ public class PlaybackService extends Service {
         if (networkExecutor != null) networkExecutor.shutdownNow();
         if (sourceExecutor != null) sourceExecutor.shutdownNow();
         if (probeExecutor != null) probeExecutor.shutdownNow();
+        if (lyricExecutor != null) lyricExecutor.shutdownNow();
         if (vadExecutor != null) vadExecutor.shutdownNow();
         // The preload pool holds its own threads and a window of URLs; both are process-local
         // and meaningless once the service is gone. The warm player is a real MediaPlayer with an

@@ -58,6 +58,8 @@ final class OverlayLyricsView extends View {
 
     private float activeSizeSp = ACTIVE_SP_DEFAULT;
     private float nextSizeSp = NEXT_SP_DEFAULT;
+    /** 纯音乐占位歌词（“此歌曲为没有填词的纯音乐”）时桌面歌词不画任何文字，包括等待提示。 */
+    private boolean suppressEmptyHint;
 
     /** Drag bookkeeping, handed to the hosting window so it can move itself. */
     interface DragListener {
@@ -217,6 +219,12 @@ final class OverlayLyricsView extends View {
         invalidate();
     }
 
+    void setSuppressEmptyHint(boolean suppress) {
+        if (suppressEmptyHint == suppress) return;
+        suppressEmptyHint = suppress;
+        invalidate();
+    }
+
     /**
      * Kept as a no-op entry point.
      *
@@ -276,6 +284,7 @@ final class OverlayLyricsView extends View {
      */
     private void drawActiveLine(Canvas canvas, float cx, float activeCy, float maxWidth) {
         if (currentText.isEmpty()) {
+            if (suppressEmptyHint) return;
             // Placeholder keeps the accent so the surface still looks themed while waiting.
             canvas.drawText("桌面歌词 · 等待播放", cx,
                     centerBaseline(activeFill, activeCy), activeFill);

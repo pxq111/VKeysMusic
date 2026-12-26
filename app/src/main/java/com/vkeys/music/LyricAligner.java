@@ -155,6 +155,61 @@ final class LyricAligner {
         return new Result(out.toString(), errorRate, true);
     }
 
+    /**
+     * 两份歌词文本是否实质相同：解析（兼容 YRC 与翻译后缀）→ 去开头署名 → 归一化后
+     * 做字符级编辑距离，错误率不超过 15% 视为同一份歌词。供多源歌词竞速比对 QQ 源用。
+     */
+    static boolean sameLyrics(String lrcA, String lrcB) {
+        List<LrcLine> a = stripCredits(parseAny(lrcA));
+        List<LrcLine> b = stripCredits(parseAny(lrcB));
+        String sa = joinNormalized(a);
+        String sb = joinNormalized(b);
+        if (sa.isEmpty() || sb.isEmpty()) return false;
+        if (sa.equals(sb)) return true;
+        int n = sa.length();
+        int m = sb.length();
+        if ((long) n * m > 4_000_000L) return false;
+        int[] prev = new int[m + 1];
+        int[] cur = new int[m + 1];
+        for (int j = 0; j <= m; j++) prev[j] = j;
+        for (int i = 1; i <= n; i++) {
+            cur[0] = i;
+            char ca = sa.charAt(i - 1);
+            for (int j = 1; j <= m; j++) {
+                int cost = ca == sb.charAt(j - 1) ? 0 : 1;
+                int best = prev[j - 1] + cost;
+                int up = prev[j] + 1;
+                int left = cur[j - 1] + 1;
+                if (up < best) best = up;
+                if (left < best) best = left;
+                cur[j] = best;
+            }
+            int[] tmp = prev;
+            prev = cur;
+            cur = tmp;
+        }
+        double errorRate = prev[m] / (double) Math.max(n, m);
+        return errorRate <= 0.15;
+    }
+
+    private static List<LrcLine> parseAny(String raw) {
+        if (raw == null || raw.trim().isEmpty()) return new ArrayList<>();
+        String body = raw;
+        int marker = body.indexOf("\n<<<VKEYS_TRANS>>>\n");
+        if (marker >= 0) body = body.substring(0, marker);
+        return YrcParser.isYrc(body) ? YrcParser.parse(body) : LrcParser.parse(body);
+    }
+
+    private static String joinNormalized(List<LrcLine> lines) {
+        StringBuilder sb = new StringBuilder();
+        if (lines == null) return "";
+        for (LrcLine line : lines) {
+            if (line == null) continue;
+            sb.append(normalize(line.text));
+        }
+        return sb.toString();
+    }
+
     // ---------------------------------------------------------------------------------
     // Credit-header handling
     // ---------------------------------------------------------------------------------

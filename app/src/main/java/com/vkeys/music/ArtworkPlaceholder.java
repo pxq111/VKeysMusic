@@ -183,19 +183,34 @@ final class ArtworkPlaceholder {
     }
 
     /**
-     * The AI page's hero cover: gradient, soft glow and a spectrum of bars, which reads as
-     * "computed for you" instead of a broken image.
+     * The AI page's hero cover: rounded cold-tone gradient, soft glow and a spectrum of bars,
+     * which reads as "computed for you" instead of a broken image.
+     *
+     * <p>Rounded corners are clipped into the bitmap itself, so the same asset sits cleanly in
+     * the rounded AI entry card and in the hero card — a square bitmap with warm colours used to
+     * stick out past the card's rounded frame (the "外面圆角、里面方边" bug).</p>
      */
     static Bitmap aiCover(int size) {
         int px = Math.max(64, size);
         Bitmap bitmap = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(bitmap);
-        paintGradient(canvas, px, px, 0xFFB4462A);
+        Path clip = new Path();
+        float radius = px * 0.26f;
+        clip.addRoundRect(new RectF(0, 0, px, px), radius, radius, Path.Direction.CW);
+        canvas.save();
+        canvas.clipPath(clip);
 
-        // Radial glow behind the spectrum.
+        // 冷调底色：极光蓝 → 星河紫 → 薄荷青，与 3.0.0 主题一致。
+        Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG);
+        bg.setShader(new LinearGradient(0, 0, px, px,
+                new int[]{0xFF2F6BFF, 0xFF6C5CFF, 0xFF2ED3B7},
+                new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
+        canvas.drawRect(0, 0, px, px, bg);
+
+        // Soft cool glow behind the spectrum.
         Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
         glow.setShader(new android.graphics.RadialGradient(px * 0.72f, px * 0.26f, px * 0.72f,
-                new int[]{0x66FFC46B, 0x00000000}, null, Shader.TileMode.CLAMP));
+                new int[]{0x55B8D9FF, 0x00000000}, null, Shader.TileMode.CLAMP));
         canvas.drawRect(0, 0, px, px, glow);
 
         int bars = 9;
@@ -216,6 +231,7 @@ final class ArtworkPlaceholder {
 
         drawGlyph(canvas, new RectF(0, px * 0.02f, px, px * 0.42f), GLYPH_SPARKLE, 0.34f,
                 0xF2FFFFFF);
+        canvas.restore();
         return bitmap;
     }
 

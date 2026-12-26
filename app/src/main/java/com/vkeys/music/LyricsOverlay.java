@@ -80,6 +80,8 @@ public class LyricsOverlay {
     private WindowManager.LayoutParams params;
     private List<LrcLine> lines = Collections.emptyList();
     private int positionMs = 0;
+    /** 当前歌词只有纯音乐占位文本：桌面歌词不展示任何文字。 */
+    private boolean placeholderOnly = false;
 
     /** Grows/shrinks the overlay window so the control panel fits under the lyric. */
     private void togglePanel() {
@@ -217,6 +219,7 @@ public class LyricsOverlay {
         params.y = y;
 
         view = new OverlayView(service);
+        view.setSuppressEmptyHint(placeholderOnly);
         view.update(lines, positionMs);
         try {
             windowManager.addView(view, params);
@@ -300,12 +303,41 @@ public class LyricsOverlay {
     }
 
     public void setLyrics(List<LrcLine> newLines) {
-        lines = newLines == null ? Collections.<LrcLine>emptyList()
-                : Collections.unmodifiableList(new ArrayList<>(newLines));
+        List<LrcLine> filtered = filterInstrumentalPlaceholder(newLines);
+        // 纯音乐占位歌词（“此歌曲为没有填词的纯音乐，请您欣赏”）在桌面歌词没有任何意义：
+        // 过滤后为空时同时隐藏“等待播放”占位文案，避免桌面上只剩一句废话。
+        placeholderOnly = newLines != null && !newLines.isEmpty() && filtered.isEmpty();
+        lines = Collections.unmodifiableList(filtered);
         if (view != null) {
+            view.setSuppressEmptyHint(placeholderOnly);
             view.update(lines, positionMs);
             view.invalidate();
         }
+    }
+
+    /** 去掉纯音乐占位歌词；只保留真正的歌词行。 */
+    static List<LrcLine> filterInstrumentalPlaceholder(List<LrcLine> source) {
+        List<LrcLine> out = new ArrayList<>();
+        if (source == null) return out;
+        for (LrcLine line : source) {
+            if (line == null) continue;
+            if (isInstrumentalPlaceholderText(line.text)) continue;
+            out.add(line);
+        }
+        return out;
+    }
+
+    private static boolean isInstrumentalPlaceholderText(String raw) {
+        if (raw == null) return false;
+        String t = raw.trim();
+        if (t.isEmpty()) return false;
+        return t.contains("没有填词的纯音乐")
+                || (t.contains("没有填词") && t.contains("纯音乐"))
+                || t.contains("纯音乐，请欣赏")
+                || t.contains("纯音乐，请您欣赏")
+                || t.contains("纯音乐请欣赏")
+                || (t.contains("纯音乐") && t.contains("请欣赏"))
+                || t.contains("此歌曲为没有填词");
     }
 
     public void setPosition(int ms) {
@@ -499,6 +531,10 @@ public class LyricsOverlay {
             surface.setShowRail(Appearance.overlayRail(service));
             surface.setFadeControls(Appearance.overlayFade(service));
             surface.setFontSizes(overlayActiveSp(), overlayNextSp());
+        }
+
+        void setSuppressEmptyHint(boolean suppress) {
+            surface.setSuppressEmptyHint(suppress);
         }
 
         void update(List<LrcLine> newLines, int ms) {
