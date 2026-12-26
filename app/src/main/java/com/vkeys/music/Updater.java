@@ -303,11 +303,21 @@ final class Updater {
             throw new IOException("更新清单里的下载地址无效");
         }
         java.util.List<String> mirrors = new java.util.ArrayList<>();
+        // 优先用「版本 tag 固定」的 jsDelivr 地址：tag 不可变，CDN 缓存即时生效，
+        // 不会像 @main 分支那样拿到旧安装包。发版约定 tag = v<versionName>。
+        String vName = name.trim();
+        if (vName.matches("\\d+\\.\\d+\\.\\d+")) {
+            mirrors.add("https://fastly.jsdelivr.net/gh/pxq111/VKeysMusic@v"
+                    + vName + "/update-site/app.apk");
+            mirrors.add("https://cdn.jsdelivr.net/gh/pxq111/VKeysMusic@v"
+                    + vName + "/update-site/app.apk");
+        }
         org.json.JSONArray mirrorArray = root.optJSONArray("apkMirrors");
         if (mirrorArray != null) {
             for (int i = 0; i < mirrorArray.length(); i++) {
                 String m = mirrorArray.optString(i, "").trim();
-                if (m.startsWith("https://") || m.startsWith("http://")) mirrors.add(m);
+                if ((m.startsWith("https://") || m.startsWith("http://"))
+                        && !mirrors.contains(m)) mirrors.add(m);
             }
         }
         return new Release(code, name, apkUrl, mirrors, notes, force);
@@ -359,8 +369,11 @@ final class Updater {
                 File part = new File(dir, safeName + ".part");
                 // 先试清单里的主地址，失败再逐个试镜像（jsDelivr / GitHub Raw 等）。
                 java.util.List<String> candidates = new java.util.ArrayList<>();
-                if (!release.apkUrl.isEmpty()) candidates.add(release.apkUrl);
+                // 镜像（版本 tag 固定的 jsDelivr 优先）放前面，workers.dev 主地址放最后兜底。
                 candidates.addAll(release.apkMirrors);
+                if (!release.apkUrl.isEmpty() && !candidates.contains(release.apkUrl)) {
+                    candidates.add(release.apkUrl);
+                }
                 Exception lastFailure = null;
                 for (String downloadUrl : candidates) {
                     if (downloadCancelled) break;

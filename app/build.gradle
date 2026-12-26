@@ -166,8 +166,10 @@ android {
         //   3.3.1 PATCH: 检查更新优先走 GitHub / jsDelivr 镜像，workers.dev 仅作最后兜底。
         //   3.3.2 PATCH: 更新检查新增「GitHub 最新 tag → jsDelivr 不可变地址」来源（CDN 缓存即时生效）；
         //         下载后校验 APK versionCode，镜像缓存旧包时自动换下一个镜像。
-        versionCode 73
-        versionName "3.3.2"
+        //   3.3.3 PATCH: 更新包下载优先走「版本 tag 固定」的 jsDelivr 镜像（按 versionName 推导），
+        //         workers.dev 仅作最后兜底；下载后仍校验 versionCode。
+        versionCode 74
+        versionName "3.3.3"
         resConfigs "zh", "en"
     }
 
