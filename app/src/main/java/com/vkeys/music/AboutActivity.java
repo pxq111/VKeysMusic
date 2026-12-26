@@ -61,6 +61,8 @@ public class AboutActivity extends Activity {
     private static final List<Release> RELEASES = new ArrayList<>();
 
     static {
+        RELEASES.add(new Release("3.3.7  (PATCH · 更新流程验证)",
+                "下载进度可视化全流程验证版本"));
         RELEASES.add(new Release("3.3.6  (PATCH · 下载进度可视化)",
                 "后台下载后随时可查看进度：通知栏进度条、关于页按钮入口、再次点击立即更新直接打开进度弹窗"));
         RELEASES.add(new Release("3.3.5  (PATCH · 更新体验收尾)",
