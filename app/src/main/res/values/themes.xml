@@ -16,6 +16,16 @@
         <item name="android:alertDialogTheme">@android:style/Theme.Material.Dialog.Alert</item>
     </style>
 
+    <!-- 开屏：纯深色底全屏显示随机图片，状态栏/导航栏透明。 -->
+    <style name="Theme.VKeysMusic.Splash" parent="Theme.VKeysMusic">
+        <item name="android:windowBackground">#0A0C18</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:statusBarColor">#00000000</item>
+        <item name="android:navigationBarColor">#00000000</item>
+        <item name="android:windowDisablePreview">false</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+    </style>
+
     <style name="PillButton" parent="@android:style/Widget.Material.Button">
         <item name="android:background">@drawable/bg_button_ghost</item>
         <item name="android:textColor">@color/text_primary</item>

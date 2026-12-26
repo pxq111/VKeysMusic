@@ -1,5 +1,13 @@
 # VKeys Music 2.0 — 项目交接文档
 
+> **2026-12-26 更新：开屏动画 + 榜单乐器插画（3.4.0 / versionCode 79）**
+> - **开屏**：新增 `SplashActivity`（manifest 的 LAUNCHER 改为它，`MainActivity` exported=false）。
+>   12 张用户提供图片压缩为 `drawable-nodpi/splash_01..12.jpg`（720 宽 JPEG），每次冷启动随机一张 + 随机诗句（16 句），
+>   图片淡入+轻微推近、诗句自下浮出，约 1.05s 后淡入 `MainActivity`；期间后台线程预加载 `LocalStreamProxy`、B 站指纹、`ChartService.hotSongs()`。
+>   新增 `Theme.VKeysMusic.Splash`（全屏深色底）与 `bg_splash_scrim`。
+> - **榜单占位图**：`fixed_chart_hot/new/rise.jpg`（640x320）替换为冷调乐器主题插画：电吉他、录音麦克风、黑胶唱片+上升柱状图。
+> - 手机安装 3.4.0/79；已发布 tag v3.4.0。
+
 > **2026-12-26 更新：下载进度可视化（3.3.6 / versionCode 77）**
 > - 后台下载后再次点「检查更新 / 立即更新」不再只 toast，而是 `Updater.showProgress(activity)` 重新打开绑定实时状态的进度弹窗；
 >   关于页按钮在下载中显示「正在下载更新 · 点击查看进度」，点击即看进度。

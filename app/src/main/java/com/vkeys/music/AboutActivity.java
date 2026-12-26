@@ -61,6 +61,8 @@ public class AboutActivity extends Activity {
     private static final List<Release> RELEASES = new ArrayList<>();
 
     static {
+        RELEASES.add(new Release("3.4.0  (MINOR · 开屏动画与榜单插画)",
+                "冷启动新增约 1 秒随机开屏图与随机诗句；热歌榜/新歌榜/飙升榜换成乐器主题插画"));
         RELEASES.add(new Release("3.3.7  (PATCH · 更新流程验证)",
                 "下载进度可视化全流程验证版本"));
         RELEASES.add(new Release("3.3.6  (PATCH · 下载进度可视化)",
