@@ -75,6 +75,8 @@ final class Updater {
     private static volatile boolean downloading = false;
     private static volatile boolean downloadCancelled = false;
 
+    private static volatile Context appContext;
+
     private static String pendingApkPath;
     private static long pendingApkAt;
 
@@ -125,6 +127,7 @@ final class Updater {
      */
     static void maybeAutoCheck(Activity activity) {
         if (activity == null || activity.isFinishing()) return;
+        appContext = activity.getApplicationContext();
         if (checking || downloading) return;
         checking = true;
         new Thread(() -> {
@@ -156,6 +159,7 @@ final class Updater {
      */
     private static void checkManually(Activity activity, CheckListener listener, int attempt) {
         if (activity == null || activity.isFinishing()) return;
+        appContext = activity.getApplicationContext();
         if (checking && attempt < 20) {
             MAIN.postDelayed(() -> checkManually(activity, listener, attempt + 1), 500L);
             return;
@@ -206,11 +210,14 @@ final class Updater {
                         Math.max(1, urls == null ? 1 : urls.length));
         final java.util.concurrent.CompletionService<Release> done =
                 new java.util.concurrent.ExecutorCompletionService<>(pool);
-        final int total = urls == null ? 0 : urls.length;
-        for (int i = 0; i < total; i++) {
+        final int total = (urls == null ? 0 : urls.length) + 1;
+        for (int i = 0; i < urls.length; i++) {
             final String base = urls[i];
             done.submit(() -> fetchOne(base));
         }
+        // 额外一路：从 GitHub 最新 tag 拼出「不可变版本号」的 jsDelivr 地址，CDN 缓存立即生效，
+        // 不受 @main 分支缓存滞后影响。
+        done.submit(Updater::fetchFromLatestTag);
         Release newest = null;
         Exception lastError = null;
         int finished = 0;
@@ -245,6 +252,30 @@ final class Updater {
         }
         if (newest != null) return newest;
         throw lastError != null ? lastError : new IOException("所有更新来源都不可用");
+    }
+
+    /** 取 GitHub 最新 tag（vX.Y.Z）→ 用该 tag 的 jsDelivr 地址拉清单，永远是最新的且可缓存。 */
+    private static Release fetchFromLatestTag() throws Exception {
+        java.util.Map<String, String> headers = new java.util.HashMap<>();
+        headers.put("Accept", "application/vnd.github+json");
+        headers.put("Cache-Control", "no-cache");
+        Http.Response response = Http.request(
+                "https://api.github.com/repos/pxq111/VKeysMusic/tags?per_page=1",
+                null, true, 5000, 6000, 64 * 1024, headers, null);
+        if (response.code < 200 || response.code >= 300 || response.body == null) {
+            throw new IOException("GitHub tag 查询失败");
+        }
+        org.json.JSONArray tags = new org.json.JSONArray(response.body);
+        if (tags.length() == 0) throw new IOException("没有发布标签");
+        String tag = tags.getJSONObject(0).optString("name", "").trim();
+        if (!tag.matches("v\\d+\\.\\d+\\.\\d+")) throw new IOException("标签格式异常");
+        try {
+            return fetchOne("https://fastly.jsdelivr.net/gh/pxq111/VKeysMusic@"
+                    + tag + "/update-site/latest.json");
+        } catch (Exception e) {
+            return fetchOne("https://cdn.jsdelivr.net/gh/pxq111/VKeysMusic@"
+                    + tag + "/update-site/latest.json");
+        }
     }
 
     private static Release fetchOne(String base) throws Exception {
@@ -391,6 +422,13 @@ final class Updater {
                             part.delete();
                             throw new IOException("下载的文件不是有效 APK");
                         }
+                        // 镜像可能还缓存着旧安装包：校验 versionCode，不符就换下一个镜像。
+                        int downloadedCode = apkVersionCode(part);
+                        if (downloadedCode > 0 && downloadedCode != release.versionCode) {
+                            //noinspection ResultOfMethodCallIgnored
+                            part.delete();
+                            throw new IOException("镜像上的安装包版本不符（" + downloadedCode + "）");
+                        }
                         apk = new File(dir, safeName);
                         if (apk.exists()) {
                             //noinspection ResultOfMethodCallIgnored
@@ -435,6 +473,17 @@ final class Updater {
                 installApk(activity, doneApk);
             });
         }, "vkeys-update-download").start();
+    }
+
+    private static int apkVersionCode(File file) {
+        try {
+            android.content.pm.PackageInfo info = appContext == null ? null
+                    : appContext.getPackageManager().getPackageArchiveInfo(
+                            file.getAbsolutePath(), 0);
+            return info == null ? 0 : info.versionCode;
+        } catch (Exception e) {
+            return 0;
+        }
     }
 
     private static boolean looksLikeApk(File file) {

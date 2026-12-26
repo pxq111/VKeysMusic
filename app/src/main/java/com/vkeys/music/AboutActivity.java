@@ -61,6 +61,8 @@ public class AboutActivity extends Activity {
     private static final List<Release> RELEASES = new ArrayList<>();
 
     static {
+        RELEASES.add(new Release("3.3.2  (PATCH · 更新可靠性)",
+                "检查更新新增不可变版本镜像来源，并校验下载到的安装包版本，避免镜像缓存旧包"));
         RELEASES.add(new Release("3.3.1  (PATCH · 更新线路优化)",
                 "检查更新优先走国内可直连的镜像线路，workers.dev 只作最后兜底，更新更稳更快"));
         RELEASES.add(new Release("3.3.0  (MINOR · B站收藏夹导入与更新多源)",

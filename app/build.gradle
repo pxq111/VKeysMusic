@@ -164,8 +164,10 @@ android {
         //         收藏夹并整份导入为本地歌单）；检查更新改为多来源并发竞速（workers.dev / jsDelivr /
         //         GitHub Raw / 镜像）+ APK 镜像下载兜底，解决国内 workers.dev 超时。
         //   3.3.1 PATCH: 检查更新优先走 GitHub / jsDelivr 镜像，workers.dev 仅作最后兜底。
-        versionCode 72
-        versionName "3.3.1"
+        //   3.3.2 PATCH: 更新检查新增「GitHub 最新 tag → jsDelivr 不可变地址」来源（CDN 缓存即时生效）；
+        //         下载后校验 APK versionCode，镜像缓存旧包时自动换下一个镜像。
+        versionCode 73
+        versionName "3.3.2"
         resConfigs "zh", "en"
     }
 

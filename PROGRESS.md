@@ -1,5 +1,11 @@
 # VKeys Music 2.0 — 项目交接文档
 
+> **2026-12-26 更新：更新可靠性（3.3.2 / versionCode 73）**
+> - `Updater` 新增 `fetchFromLatestTag()`：查 GitHub 最新 tag（如 v3.3.2）→ 用 `fastly.jsdelivr.net/gh/pxq111/VKeysMusic@<tag>/update-site/latest.json`
+>   拉清单（tag 不可变，CDN 缓存即时生效，无需等 @main 刷新）；下载后 `apkVersionCode` 校验 versionCode，镜像缓存旧包自动换下一个。
+> - 发布流程：每次发版打 tag `vX.Y.Z` 并 push（jsDelivr 按 tag 取文件）。
+> - 3.3.2/73 已构建、推送 GitHub、打 tag；手机保持 3.3.0/71 用于验证应用内检查更新 → 镜像下载 → 安装。
+
 > **2026-12-26 更新：更新线路优化（3.3.1 / versionCode 72）**
 > - `Updater.MANIFEST_URLS` 顺序调整为：jsDelivr(cdn) → jsDelivr(fastly) → GitHub Raw → gh-proxy → workers.dev（仅最后兜底）。
 > - 发布 3.3.1/72 到 GitHub `update-site/`（latest.json + app.apk），jsDelivr/Raw 镜像实测返回 72；
