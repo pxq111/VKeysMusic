@@ -61,6 +61,8 @@ public class AboutActivity extends Activity {
     private static final List<Release> RELEASES = new ArrayList<>();
 
     static {
+        RELEASES.add(new Release("3.4.2  (PATCH · 开屏图池更新)",
+                "开屏随机池换成精选的 31 张少女/动漫/风景图，诗句保持 114 句古诗词"));
         RELEASES.add(new Release("3.4.1  (PATCH · 开屏图池与诗句扩充)",
                 "开屏随机池扩到 47 张图（韩系/ins 少女、二次元萌系 + 少量风景），诗句扩到 114 句古诗词"));
         RELEASES.add(new Release("3.4.0  (MINOR · 开屏动画与榜单插画)",

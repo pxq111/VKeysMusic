@@ -28,11 +28,7 @@ public class SplashActivity extends Activity {
             R.drawable.splash_17, R.drawable.splash_18, R.drawable.splash_19, R.drawable.splash_20,
             R.drawable.splash_21, R.drawable.splash_22, R.drawable.splash_23, R.drawable.splash_24,
             R.drawable.splash_25, R.drawable.splash_26, R.drawable.splash_27, R.drawable.splash_28,
-            R.drawable.splash_29, R.drawable.splash_30, R.drawable.splash_31, R.drawable.splash_32,
-            R.drawable.splash_33, R.drawable.splash_34, R.drawable.splash_35, R.drawable.splash_36,
-            R.drawable.splash_37, R.drawable.splash_38, R.drawable.splash_39, R.drawable.splash_40,
-            R.drawable.splash_41, R.drawable.splash_42, R.drawable.splash_43, R.drawable.splash_44,
-            R.drawable.splash_45, R.drawable.splash_46, R.drawable.splash_47
+            R.drawable.splash_29, R.drawable.splash_30, R.drawable.splash_31
     };
 
     private static final String[] POEMS = {
