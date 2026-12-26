@@ -106,6 +106,12 @@ final class Updater {
     private static volatile boolean downloading = false;
     private static volatile boolean downloadCancelled = false;
     private static volatile boolean downloadBackground = false;
+    private static volatile int downloadPercent = 0;
+    private static volatile String downloadStatus = "";
+    private static volatile WeakReference<Dialog> progressDialog = new WeakReference<>(null);
+    private static volatile TextView progressStatusView;
+    private static volatile ProgressBar progressBarView;
+    private static volatile Release downloadingRelease;
     private static volatile Context appContext;
     private static volatile WeakReference<Activity> foreground = new WeakReference<>(null);
 
@@ -183,6 +189,7 @@ final class Updater {
             final Release found = release;
             MAIN.post(() -> {
                 if (activity.isFinishing() || activity.isDestroyed()) return;
+                if (downloading) return;
                 promptUpdate(activity, found, false);
             });
         }, "vkeys-update-check").start();
@@ -222,6 +229,11 @@ final class Updater {
                     } else {
                         listener.onResult(null, null);
                     }
+                }
+                if (downloading) {
+                    // 已有下载在跑：直接展示当前下载进度，而不是再弹一次「立即更新」。
+                    showProgress(activity);
+                    return;
                 }
                 if (err == null && found != null && found.isNewerThanInstalled()
                         && !activity.isFinishing()) {
@@ -408,22 +420,62 @@ final class Updater {
         }
     }
 
+    /** 是否正在下载更新（供关于页等入口显示进度入口）。 */
+    static boolean isDownloading() {
+        return downloading;
+    }
+
+    /** 当前下载进度文案，如「正在下载 42%」。 */
+    static String progressText() {
+        return downloading ? downloadStatus : "";
+    }
+
+    /**
+     * 把当前下载进度显示出来（重新打开进度弹窗）。后台下载后再点「立即更新 / 检查更新」、
+     * 或点通知栏进度通知，都会走到这里。
+     */
+    static void showProgress(Activity activity) {
+        if (activity == null || activity.isFinishing() || !downloading) return;
+        Dialog old = progressDialog.get();
+        if (old != null && old.isShowing()) {
+            try {
+                old.dismiss();
+            } catch (Exception ignored) {
+            }
+        }
+        final Dialog dialog = buildProgressDialog(activity);
+        final TextView status = (TextView) dialog.findViewById(android.R.id.message);
+        final ProgressBar bar = (ProgressBar) dialog.findViewById(android.R.id.progress);
+        progressStatusView = status;
+        progressBarView = bar;
+        progressDialog = new WeakReference<>(dialog);
+        dialog.setOnDismissListener(d -> {
+            if (progressStatusView == status) {
+                progressStatusView = null;
+                progressBarView = null;
+            }
+        });
+        status.setText(downloadStatus.isEmpty() ? "正在连接更新线路…" : downloadStatus);
+        bar.setProgress(downloadPercent);
+        dialog.show();
+    }
+
     private static void startDownload(Activity activity, Release release) {
         if (activity == null || activity.isFinishing()) return;
         if (downloading) {
-            toast(activity, "正在下载更新，请稍候");
+            // 不再只弹一句「正在下载」，直接把实时进度打开给用户看。
+            showProgress(activity);
             return;
         }
         appContext = activity.getApplicationContext();
         downloading = true;
         downloadCancelled = false;
         downloadBackground = false;
-
-        final Dialog dialog = buildProgressDialog(activity);
-        final TextView status = (TextView) dialog.findViewById(android.R.id.message);
-        final ProgressBar bar = (ProgressBar) dialog.findViewById(android.R.id.progress);
-        dialog.setOnCancelListener(d -> downloadBackground = true);
-        dialog.show();
+        downloadPercent = 0;
+        downloadStatus = "正在连接更新线路…";
+        downloadingRelease = release;
+        showProgress(activity);
+        notifyProgress("正在下载更新", downloadStatus, 0);
 
         final File dir = new File(activity.getExternalFilesDir(null), "update");
         final String safeName = "VKeysMusic-" + (release.versionName.isEmpty()
@@ -441,7 +493,7 @@ final class Updater {
                 if (!dir.exists() && !dir.mkdirs()) throw new IOException("无法创建下载目录");
                 File part = new File(dir, safeName + ".part");
                 // 第一阶段：所有镜像并发建连，谁先吐出第一块数据谁就是赢家。
-                postStatus(status, bar, "正在连接更新线路…", 0);
+                postStatus("正在连接更新线路…", 0);
                 Race race = openFastest(candidates);
                 if (race == null) {
                     throw new IOException("所有下载线路都连不上，请检查网络后重试");
@@ -453,7 +505,7 @@ final class Updater {
                 while (race != null && !downloadCancelled) {
                     conn = race.conn;
                     try {
-                        apk = streamToFile(race, part, dir, safeName, release, status, bar);
+                        apk = streamToFile(race, part, dir, safeName, release);
                         lastFailure = null;
                         break;
                     } catch (Exception e) {
@@ -463,7 +515,7 @@ final class Updater {
                         part.delete();
                         conn.disconnect();
                         conn = null;
-                        race = downloadSequential(rest, status, bar);
+                        race = downloadSequential(rest);
                         if (race != null) rest.remove(race.url);
                     }
                 }
@@ -482,8 +534,17 @@ final class Updater {
             final String err = error;
             final boolean cancelled = downloadCancelled;
             MAIN.post(() -> {
-                if (dialog.isShowing()) dialog.dismiss();
+                Dialog d = progressDialog.get();
+                if (d != null) {
+                    try {
+                        if (d.isShowing()) d.dismiss();
+                    } catch (Exception ignored) {
+                    }
+                }
                 if (cancelled) {
+                    downloadStatus = "";
+                    downloadPercent = 0;
+                    cancelNotification();
                     Activity a = aliveActivity();
                     if (a != null) toast(a, "已取消下载");
                     return;
@@ -567,11 +628,11 @@ final class Updater {
     }
 
     /** 顺序尝试剩余线路（赢家中途断了之后的兜底），返回第一个连上的连接。 */
-    private static Race downloadSequential(List<String> urls, TextView status, ProgressBar bar) {
+    private static Race downloadSequential(List<String> urls) {
         for (String url : urls) {
             if (downloadCancelled) return null;
             try {
-                postStatus(status, bar, "正在切换线路…", 0);
+                postStatus("正在切换线路…", 0);
                 HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
                 c.setConnectTimeout(4500);
                 c.setReadTimeout(8000);
@@ -602,7 +663,7 @@ final class Updater {
 
     /** 把竞速连接的数据写到 part 文件，校验后改名为最终 APK。 */
     private static File streamToFile(Race race, File part, File dir, String safeName,
-                                     Release release, TextView status, ProgressBar bar)
+                                     Release release)
             throws IOException {
         long done = 0L;
         int lastPercent = -1;
@@ -619,7 +680,7 @@ final class Updater {
                     int percent = (int) (done * 100 / race.total);
                     if (percent != lastPercent) {
                         lastPercent = percent;
-                        postStatus(status, bar, "正在下载 " + percent + "%", percent);
+                        postStatus("正在下载 " + percent + "%", percent);
                     }
                 }
             }
@@ -662,14 +723,21 @@ final class Updater {
         return apk;
     }
 
-    private static void postStatus(TextView status, ProgressBar bar, String text, int percent) {
+    private static void postStatus(String text, int percent) {
+        downloadStatus = text;
+        if (percent > 0) downloadPercent = percent;
+        final int p = downloadPercent;
         MAIN.post(() -> {
             try {
-                status.setText(text);
-                if (percent > 0) bar.setProgress(percent);
+                TextView tv = progressStatusView;
+                ProgressBar pb = progressBarView;
+                if (tv != null) tv.setText(text);
+                if (pb != null && p > 0) pb.setProgress(p);
             } catch (Exception ignored) {
             }
         });
+        // 通知栏同步显示进度，切到后台也能看到下载到哪了。
+        notifyProgress("正在下载更新", text, p);
     }
 
     private static Activity aliveActivity() {
@@ -768,6 +836,58 @@ final class Updater {
     // ---------------------------------------------------------------------------
     // 后台下载完成通知
     // ---------------------------------------------------------------------------
+
+    private static NotificationManager notificationManager() {
+        Context ctx = appContext;
+        if (ctx == null) return null;
+        NotificationManager nm =
+                (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            nm.createNotificationChannel(new NotificationChannel(CHANNEL_ID,
+                    "应用更新", NotificationManager.IMPORTANCE_LOW));
+        }
+        return nm;
+    }
+
+    private static PendingIntent progressContentIntent(Context ctx) {
+        Intent open = new Intent(ctx, AboutActivity.class);
+        open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT
+                | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                ? PendingIntent.FLAG_IMMUTABLE : 0);
+        return PendingIntent.getActivity(ctx, NOTIFY_ID + 1, open, flags);
+    }
+
+    /** 下载中：通知栏显示实时进度条，点通知回到关于页看进度。 */
+    private static void notifyProgress(String title, String text, int percent) {
+        Context ctx = appContext;
+        if (ctx == null) return;
+        try {
+            NotificationManager nm = notificationManager();
+            if (nm == null) return;
+            Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                    ? new Notification.Builder(ctx, CHANNEL_ID)
+                    : new Notification.Builder(ctx);
+            builder.setSmallIcon(R.drawable.ic_download)
+                    .setContentTitle(title)
+                    .setContentText(text)
+                    .setProgress(100, Math.max(0, percent), percent <= 0)
+                    .setOngoing(true)
+                    .setOnlyAlertOnce(true)
+                    .setContentIntent(progressContentIntent(ctx));
+            nm.notify(NOTIFY_ID, builder.build());
+        } catch (Exception e) {
+            Log.w(TAG, "进度通知发送失败: " + e.getMessage());
+        }
+    }
+
+    private static void cancelNotification() {
+        try {
+            NotificationManager nm = notificationManager();
+            if (nm != null) nm.cancel(NOTIFY_ID);
+        } catch (Exception ignored) {
+        }
+    }
 
     private static void notifyInstallReady(File apk) {
         Context ctx = appContext;
@@ -880,7 +1000,7 @@ final class Updater {
         background.setOnClickListener(v -> {
             downloadBackground = true;
             dialog.dismiss();
-            toast(activity, "已转入后台下载，完成后会提示安装");
+            toast(activity, "已转入后台下载：通知栏可看进度，完成后点击安装");
         });
         root.addView(background);
 

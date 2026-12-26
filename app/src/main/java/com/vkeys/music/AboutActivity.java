@@ -61,6 +61,8 @@ public class AboutActivity extends Activity {
     private static final List<Release> RELEASES = new ArrayList<>();
 
     static {
+        RELEASES.add(new Release("3.3.6  (PATCH · 下载进度可视化)",
+                "后台下载后随时可查看进度：通知栏进度条、关于页按钮入口、再次点击立即更新直接打开进度弹窗"));
         RELEASES.add(new Release("3.3.5  (PATCH · 更新体验收尾)",
                 "更新检查与下载线路再加固，验证应用内更新全流程"));
         RELEASES.add(new Release("3.3.4  (PATCH · 更新下载体验)",
@@ -472,8 +474,13 @@ public class AboutActivity extends Activity {
         detail.setText("versionCode " + BuildConfig.VERSION_CODE
                 + " · 语义化版本 SemVer");
 
-        TextView checkUpdate = findViewById(R.id.aboutCheckUpdate);
+        final TextView checkUpdate = findViewById(R.id.aboutCheckUpdate);
         checkUpdate.setOnClickListener(v -> {
+            // 正在下载时点这个按钮 = 重新打开实时进度弹窗。
+            if (Updater.isDownloading()) {
+                Updater.showProgress(this);
+                return;
+            }
             checkUpdate.setEnabled(false);
             checkUpdate.setText("正在检查更新…");
             Updater.checkManually(this, (release, error) -> {
@@ -505,6 +512,12 @@ public class AboutActivity extends Activity {
         super.onResume();
         // 用户去系统设置授予「安装未知应用」后返回，权限已给则继续安装。
         Updater.resumePendingInstall(this);
+        TextView checkUpdate = findViewById(R.id.aboutCheckUpdate);
+        if (checkUpdate != null) {
+            checkUpdate.setEnabled(true);
+            checkUpdate.setText(Updater.isDownloading()
+                    ? "正在下载更新 · 点击查看进度" : "检查更新");
+        }
     }
 
     private void buildChangelog(LinearLayout container) {

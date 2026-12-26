@@ -172,8 +172,10 @@ android {
         //         先连上的线路直接下载，状态实时显示「正在下载 x%」；新增「后台下载」，完成后通知栏点击安装；
         //         清单来源补充 ghproxy.net、jsd.onmicrosoft.cn、gcore/testingcf。
         //   3.3.5 PATCH: 更新下载线路补充与体验收尾（验证应用内更新的目标版本）。
-        versionCode 76
-        versionName "3.3.5"
+        //   3.3.6 PATCH: 下载进度可视化——后台下载后再次点「检查更新 / 立即更新」会重新打开实时进度弹窗，
+        //         通知栏显示带进度条的通知（点击回关于页），关于页按钮显示「正在下载更新 · 点击查看进度」。
+        versionCode 77
+        versionName "3.3.6"
         resConfigs "zh", "en"
     }
 
