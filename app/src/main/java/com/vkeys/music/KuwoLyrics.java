@@ -34,8 +34,8 @@ final class KuwoLyrics {
             if (hits == null || hits.isEmpty()) return "";
             List<KuwoParser.Track> matched = new ArrayList<>();
             for (KuwoParser.Track track : hits) {
-                int score = SongMatch.score(song, track.title, track.artist, track.album,
-                        track.durationMs);
+                int score = SongMatch.score(song, unescape(track.title), unescape(track.artist),
+                        unescape(track.album), track.durationMs);
                 if (score < SongMatch.THRESHOLD) continue;
                 if (track.durationMs > 0
                         && SongMatch.distance(song, track.durationMs) > MAX_DISTANCE_MS) {
@@ -89,6 +89,14 @@ final class KuwoLyrics {
             Log.w(TAG, "lyric rid " + rid + " failed: " + e.getMessage());
             return "";
         }
+    }
+
+    /** Kuwo 搜索名里的 HTML 实体（如 {@code &nbsp;}）先还原，否则精确歌名比对会漏掉。 */
+    private static String unescape(String value) {
+        if (value == null) return "";
+        return value.replace("&nbsp;", " ").replace("&amp;", "&")
+                .replace("&quot;", "\"").replace("&#39;", "'")
+                .replace("&lt;", "<").replace("&gt;", ">");
     }
 
     private static String stamp(long ms) {
