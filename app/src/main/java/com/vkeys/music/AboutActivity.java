@@ -61,6 +61,11 @@ public class AboutActivity extends Activity {
     private static final List<Release> RELEASES = new ArrayList<>();
 
     static {
+        RELEASES.add(new Release("3.3.0  (MINOR · B站收藏夹导入与更新多源)",
+                "新建歌单可一键导入哔哩哔哩收藏夹；检查更新支持多线路并发与镜像下载，国内不再超时",
+                "新建歌单弹窗新增「从哔哩哔哩导入收藏夹 ›」：已登录 B 站时列出自建/收藏的收藏夹，点一下整份导入到本机",
+                "检查更新同时尝试 Cloudflare Worker、jsDelivr、GitHub Raw 等多个清单来源，谁先返回用谁，不再因 workers.dev 超时而失败",
+                "更新包下载支持多个镜像地址，主地址失败自动换线路"));
         RELEASES.add(new Release("3.2.1  (PATCH · 主题色、图标与搜索体验)",
                 "主题色全应用生效；全新冷调渐变图标；弹窗统一为应用内卡片；搜索更快更干净；修复检查更新",
                 "主题色现在会同步到按钮、选中态、图标、渐变背景与播放控件，不再只有个别页面变色",

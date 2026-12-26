@@ -160,8 +160,11 @@ android {
         //         App 图标并同步关于页 Logo；关于页更新日志精简为一行摘要；新建歌单/加入歌单弹窗
         //         统一为应用内卡片风格；搜索去掉「曲库/ B站 各多少首 · 点击卡片播放」无用文案，
         //         曲库与 B站 并发搜索、先到先显示；检查更新手动检查不再被自动检查卡住且禁用缓存。
-        versionCode 70
-        versionName "3.2.1"
+        //   3.3.0 MINOR: 新建歌单弹窗新增「从哔哩哔哩导入收藏夹」（已存 B 站 Cookie 时拉取自建/收藏
+        //         收藏夹并整份导入为本地歌单）；检查更新改为多来源并发竞速（workers.dev / jsDelivr /
+        //         GitHub Raw / 镜像）+ APK 镜像下载兜底，解决国内 workers.dev 超时。
+        versionCode 71
+        versionName "3.3.0"
         resConfigs "zh", "en"
     }
 

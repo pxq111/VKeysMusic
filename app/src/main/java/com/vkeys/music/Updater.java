@@ -47,9 +47,21 @@ import java.net.URL;
 final class Updater {
     private static final String TAG = "VKeysUpdate";
 
-    /** 更新清单地址：Cloudflare Worker 静态资产，与应用内文案保持一致。 */
+    /** 更新清单主地址：Cloudflare Worker 静态资产。国内部分网络会超时，仅作为来源之一。 */
     static final String MANIFEST_URL =
             "https://vkeys-update.811448323.workers.dev/latest.json";
+
+    /**
+     * 清单多来源：workers.dev 在国内经常 DNS 污染 / 连接超时，因此同时尝试 jsDelivr 与
+     * GitHub Raw 上的同一份 update-site/latest.json，谁先返回合法清单用谁。
+     */
+    static final String[] MANIFEST_URLS = {
+            MANIFEST_URL,
+            "https://cdn.jsdelivr.net/gh/pxq111/VKeysMusic@main/update-site/latest.json",
+            "https://fastly.jsdelivr.net/gh/pxq111/VKeysMusic@main/update-site/latest.json",
+            "https://raw.githubusercontent.com/pxq111/VKeysMusic/main/update-site/latest.json",
+            "https://gh-proxy.com/https://raw.githubusercontent.com/pxq111/VKeysMusic/main/update-site/latest.json"
+    };
 
     private static final String PREFS = "app_update";
 
@@ -73,13 +85,21 @@ final class Updater {
         final int versionCode;
         final String versionName;
         final String apkUrl;
+        final java.util.List<String> apkMirrors;
         final String notes;
         final boolean force;
 
         Release(int versionCode, String versionName, String apkUrl, String notes, boolean force) {
+            this(versionCode, versionName, apkUrl, null, notes, force);
+        }
+
+        Release(int versionCode, String versionName, String apkUrl,
+                java.util.List<String> apkMirrors, String notes, boolean force) {
             this.versionCode = versionCode;
             this.versionName = versionName == null ? "" : versionName.trim();
             this.apkUrl = apkUrl == null ? "" : apkUrl.trim();
+            this.apkMirrors = apkMirrors == null
+                    ? new java.util.ArrayList<String>() : apkMirrors;
             this.notes = notes == null ? "" : notes.trim();
             this.force = force;
         }
@@ -172,13 +192,69 @@ final class Updater {
 
     /** 拉取并校验 latest.json；任何字段不合法都抛异常，交由调用方走兜底。 */
     static Release fetchLatest() throws Exception {
+        return fetchLatest(MANIFEST_URLS);
+    }
+
+    /**
+     * 并发请求多个清单来源，取「合法且最新」的那份；某个来源连接超时不会拖住其他来源。
+     * 全部失败时抛出最后一次错误。
+     */
+    static Release fetchLatest(String[] urls) throws Exception {
+        final java.util.concurrent.ExecutorService pool =
+                java.util.concurrent.Executors.newFixedThreadPool(
+                        Math.max(1, urls == null ? 1 : urls.length));
+        final java.util.concurrent.CompletionService<Release> done =
+                new java.util.concurrent.ExecutorCompletionService<>(pool);
+        final int total = urls == null ? 0 : urls.length;
+        for (int i = 0; i < total; i++) {
+            final String base = urls[i];
+            done.submit(() -> fetchOne(base));
+        }
+        Release newest = null;
+        Exception lastError = null;
+        int finished = 0;
+        try {
+            while (finished < total) {
+                java.util.concurrent.Future<Release> future;
+                try {
+                    future = done.take();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+                finished++;
+                try {
+                    Release release = future.get();
+                    if (release != null && (newest == null
+                            || release.versionCode > newest.versionCode)) {
+                        newest = release;
+                    }
+                    if (newest != null && newest.isNewerThanInstalled()) {
+                        // 已经拿到比本机新的版本，不必再等其他慢来源。
+                        return newest;
+                    }
+                } catch (Exception e) {
+                    Throwable cause = e.getCause() == null ? e : e.getCause();
+                    lastError = cause instanceof Exception
+                            ? (Exception) cause : new Exception(cause.getMessage());
+                }
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+        if (newest != null) return newest;
+        throw lastError != null ? lastError : new IOException("所有更新来源都不可用");
+    }
+
+    private static Release fetchOne(String base) throws Exception {
         // 带时间戳并显式禁缓存：避免 CDN/Worker 边缘缓存把旧清单（低 versionCode）当成最新。
-        String url = MANIFEST_URL + "?t=" + System.currentTimeMillis();
+        String url = base + (base.contains("?") ? "&" : "?") + "t="
+                + System.currentTimeMillis();
         java.util.Map<String, String> headers = new java.util.HashMap<>();
         headers.put("Cache-Control", "no-cache");
         headers.put("Pragma", "no-cache");
         Http.Response response = Http.request(url, null, true,
-                10000, 10000, 64 * 1024, headers, null);
+                5000, 6000, 64 * 1024, headers, null);
         if (response.code < 200 || response.code >= 300) {
             throw new IOException("服务器返回 HTTP " + response.code);
         }
@@ -194,7 +270,15 @@ final class Updater {
         if (!apkUrl.startsWith("https://") && !apkUrl.startsWith("http://")) {
             throw new IOException("更新清单里的下载地址无效");
         }
-        return new Release(code, name, apkUrl, notes, force);
+        java.util.List<String> mirrors = new java.util.ArrayList<>();
+        org.json.JSONArray mirrorArray = root.optJSONArray("apkMirrors");
+        if (mirrorArray != null) {
+            for (int i = 0; i < mirrorArray.length(); i++) {
+                String m = mirrorArray.optString(i, "").trim();
+                if (m.startsWith("https://") || m.startsWith("http://")) mirrors.add(m);
+            }
+        }
+        return new Release(code, name, apkUrl, mirrors, notes, force);
     }
 
     // ---------------------------------------------------------------------------
@@ -241,67 +325,90 @@ final class Updater {
             try {
                 if (!dir.exists() && !dir.mkdirs()) throw new IOException("无法创建下载目录");
                 File part = new File(dir, safeName + ".part");
-                conn = (HttpURLConnection) new URL(release.apkUrl).openConnection();
-                conn.setConnectTimeout(15000);
-                conn.setReadTimeout(20000);
-                conn.setInstanceFollowRedirects(true);
-                conn.setRequestProperty("User-Agent", Http.UA);
-                conn.setRequestProperty("Accept", "*/*");
-                conn.setRequestProperty("Accept-Encoding", "identity");
-                int code = conn.getResponseCode();
-                if (code < 200 || code >= 300) throw new IOException("下载失败 HTTP " + code);
-                long total = conn.getContentLengthLong();
-                try (InputStream in = conn.getInputStream();
-                     FileOutputStream out = new FileOutputStream(part)) {
-                    byte[] buf = new byte[16 * 1024];
-                    long done = 0L;
-                    int lastPercent = -1;
-                    int n;
-                    while ((n = in.read(buf)) > 0) {
-                        if (downloadCancelled) break;
-                        out.write(buf, 0, n);
-                        done += n;
-                        if (total > 0) {
-                            int percent = (int) (done * 100 / total);
-                            if (percent != lastPercent) {
-                                lastPercent = percent;
-                                final int p = percent;
-                                MAIN.post(() -> {
-                                    bar.setProgress(p);
-                                    status.setText("正在下载 " + p + "%");
-                                });
+                // 先试清单里的主地址，失败再逐个试镜像（jsDelivr / GitHub Raw 等）。
+                java.util.List<String> candidates = new java.util.ArrayList<>();
+                if (!release.apkUrl.isEmpty()) candidates.add(release.apkUrl);
+                candidates.addAll(release.apkMirrors);
+                Exception lastFailure = null;
+                for (String downloadUrl : candidates) {
+                    if (downloadCancelled) break;
+                    if (conn != null) {
+                        conn.disconnect();
+                        conn = null;
+                    }
+                    try {
+                        conn = (HttpURLConnection) new URL(downloadUrl).openConnection();
+                        conn.setConnectTimeout(8000);
+                        conn.setReadTimeout(20000);
+                        conn.setInstanceFollowRedirects(true);
+                        conn.setRequestProperty("User-Agent", Http.UA);
+                        conn.setRequestProperty("Accept", "*/*");
+                        conn.setRequestProperty("Accept-Encoding", "identity");
+                        int code = conn.getResponseCode();
+                        if (code < 200 || code >= 300) {
+                            throw new IOException("下载失败 HTTP " + code);
+                        }
+                        long total = conn.getContentLengthLong();
+                        try (InputStream in = conn.getInputStream();
+                             FileOutputStream out = new FileOutputStream(part)) {
+                            byte[] buf = new byte[16 * 1024];
+                            long done = 0L;
+                            int lastPercent = -1;
+                            int n;
+                            while ((n = in.read(buf)) > 0) {
+                                if (downloadCancelled) break;
+                                out.write(buf, 0, n);
+                                done += n;
+                                if (total > 0) {
+                                    int percent = (int) (done * 100 / total);
+                                    if (percent != lastPercent) {
+                                        lastPercent = percent;
+                                        final int p = percent;
+                                        MAIN.post(() -> {
+                                            bar.setProgress(p);
+                                            status.setText("正在下载 " + p + "%");
+                                        });
+                                    }
+                                }
+                            }
+                            out.flush();
+                            if (downloadCancelled) {
+                                //noinspection ResultOfMethodCallIgnored
+                                part.delete();
+                                MAIN.post(dialog::dismiss);
+                                return;
+                            }
+                            if (total > 0 && done != total) {
+                                //noinspection ResultOfMethodCallIgnored
+                                part.delete();
+                                throw new IOException("下载不完整");
                             }
                         }
+                        // 简单校验：APK 是 ZIP，开头必须是 PK，避免把错误页当安装包。
+                        if (!looksLikeApk(part)) {
+                            //noinspection ResultOfMethodCallIgnored
+                            part.delete();
+                            throw new IOException("下载的文件不是有效 APK");
+                        }
+                        apk = new File(dir, safeName);
+                        if (apk.exists()) {
+                            //noinspection ResultOfMethodCallIgnored
+                            apk.delete();
+                        }
+                        if (!part.renameTo(apk)) {
+                            //noinspection ResultOfMethodCallIgnored
+                            part.delete();
+                            throw new IOException("保存安装包失败");
+                        }
+                        lastFailure = null;
+                        break;
+                    } catch (Exception e) {
+                        lastFailure = e;
+                        Log.w(TAG, "从 " + downloadUrl + " 下载失败: " + e.getMessage());
+                        if (downloadCancelled) break;
                     }
-                    out.flush();
-                    if (downloadCancelled) {
-                        //noinspection ResultOfMethodCallIgnored
-                        part.delete();
-                        MAIN.post(dialog::dismiss);
-                        return;
-                    }
-                    if (total > 0 && done != total) {
-                        //noinspection ResultOfMethodCallIgnored
-                        part.delete();
-                        throw new IOException("下载不完整");
-                    }
                 }
-                // 简单校验：APK 是 ZIP，开头必须是 PK，避免把错误页当安装包。
-                if (!looksLikeApk(part)) {
-                    //noinspection ResultOfMethodCallIgnored
-                    part.delete();
-                    throw new IOException("下载的文件不是有效 APK");
-                }
-                apk = new File(dir, safeName);
-                if (apk.exists()) {
-                    //noinspection ResultOfMethodCallIgnored
-                    apk.delete();
-                }
-                if (!part.renameTo(apk)) {
-                    //noinspection ResultOfMethodCallIgnored
-                    part.delete();
-                    throw new IOException("保存安装包失败");
-                }
+                if (apk == null && lastFailure != null) throw lastFailure;
             } catch (Exception e) {
                 error = e.getMessage() == null ? "下载失败" : e.getMessage();
                 Log.w(TAG, "下载更新失败: " + error);

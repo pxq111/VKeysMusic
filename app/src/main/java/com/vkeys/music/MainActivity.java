@@ -1025,7 +1025,8 @@ public class MainActivity extends Activity {
         AppDialog.prompt(this, "新建歌单",
                 "歌单只保存在本机，不联网。创建后可以往里添加歌曲。",
                 "歌单名称，例如「通勤路上」", "创建", 40,
-                "从 QQ 音乐导入歌单 ›", this::showQqPlaylists,
+                new String[]{"从 QQ 音乐导入歌单 ›", "从哔哩哔哩导入收藏夹 ›"},
+                new Runnable[]{this::showQqPlaylists, this::showBiliPlaylists},
                 name -> {
                     Playlist created = playlistStore.create(name);
                     if (created == null) {
@@ -1098,6 +1099,104 @@ public class MainActivity extends Activity {
                 if (isFinishing() || isDestroyed()) return;
                 chartSongs = songs;
                 buildFeed();
+            });
+        });
+    }
+
+    /** 拉取已登录哔哩哔哩账号的收藏夹（自建 + 收藏），列出来供一键导入。 */
+    private void showBiliPlaylists() {
+        if (CookieStore.cookie(this, CookieStore.BILIBILI).isEmpty()
+                && BiliCookieStore.sessData(this).isEmpty()) {
+            AppDialog.confirm(this, "还没有登录哔哩哔哩",
+                    "需要先在「平台账号授权」里登录哔哩哔哩，才能拉取你的收藏夹。现在去授权？",
+                    "去授权", () -> startActivity(new Intent(this, AuthActivity.class)));
+            return;
+        }
+        toast("正在拉取哔哩哔哩收藏夹…");
+        ioExecutor.execute(() -> {
+            List<BiliPlaylistApi.Entry> entries;
+            String failure = null;
+            try {
+                entries = BiliPlaylistApi.listFolders(this);
+            } catch (Exception e) {
+                entries = new ArrayList<>();
+                failure = e.getMessage();
+            }
+            final List<BiliPlaylistApi.Entry> result = entries;
+            final String error = failure;
+            mainHandler.post(() -> showBiliPlaylistDialog(result, error));
+        });
+    }
+
+    private void showBiliPlaylistDialog(List<BiliPlaylistApi.Entry> entries, String error) {
+        if (isFinishing() || isDestroyed()) return;
+        if (entries.isEmpty()) {
+            String message = error == null || error.isEmpty()
+                    ? "这个账号下没有可导入的收藏夹。" : error;
+            AppDialog.info(this, "哔哩哔哩收藏夹", message, null);
+            return;
+        }
+        final AppDialog.Sheet picker = AppDialog.sheet(this, "哔哩哔哩收藏夹",
+                "点一个收藏夹即可导入到本机");
+        if (picker == null) return;
+        LinearLayout list = picker.rows;
+        for (BiliPlaylistApi.Entry entry : entries) {
+            View row = getLayoutInflater().inflate(R.layout.item_qq_playlist, list, false);
+            ((TextView) row.findViewById(R.id.qqPlName)).setText(entry.name);
+            int local = playlistStore.find(PlaylistStore.BILI_ID_PREFIX + entry.mediaId) == null
+                    ? 0 : 1;
+            String meta = entry.count + " 个视频"
+                    + (entry.creator.isEmpty() ? "" : " · " + entry.creator)
+                    + (entry.collected ? " · 收藏" : "")
+                    + (local == 1 ? " · 已导入" : "");
+            ((TextView) row.findViewById(R.id.qqPlMeta)).setText(meta);
+            TextView action = row.findViewById(R.id.qqPlAction);
+            action.setText(local == 1 ? "重新导入" : "导入");
+            CoverImageView cover = row.findViewById(R.id.qqPlCover);
+            cover.setCornerRadiusDp(8);
+            if (!entry.cover.isEmpty()) ImageLoader.load(entry.cover, cover);
+            else cover.setPlaceholder(entry.name, ArtworkPlaceholder.GLYPH_NOTE);
+            row.setOnClickListener(v -> {
+                picker.dismiss();
+                importBiliPlaylist(entry);
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.bottomMargin = dp(8);
+            list.addView(row, lp);
+        }
+    }
+
+    private void importBiliPlaylist(BiliPlaylistApi.Entry entry) {
+        toast("正在导入「" + entry.name + "」…");
+        ioExecutor.execute(() -> {
+            Playlist imported = null;
+            String failure = null;
+            try {
+                List<Song> songs = BiliPlaylistApi.listSongs(this, entry.mediaId, 300);
+                if (songs.isEmpty()) {
+                    failure = "这个收藏夹里没有可播放的视频";
+                } else {
+                    String cover = entry.cover.isEmpty() ? songs.get(0).cover : entry.cover;
+                    imported = new Playlist(PlaylistStore.BILI_ID_PREFIX + entry.mediaId,
+                            entry.name, cover, System.currentTimeMillis(), songs);
+                }
+            } catch (Exception e) {
+                failure = e.getMessage();
+            }
+            final Playlist playlist = imported;
+            final String error = failure;
+            mainHandler.post(() -> {
+                if (playlist != null) {
+                    playlistStore.save(playlist);
+                    selectTab(TAB_SCENES);
+                    buildFeed();
+                    if (homeFeed != null) homeFeed.smoothScrollToPosition(0);
+                    toast("已导入「" + playlist.name + "」" + playlist.songs.size() + " 首");
+                } else {
+                    toast("导入失败：" + (error == null ? "未知错误" : error));
+                }
             });
         });
     }

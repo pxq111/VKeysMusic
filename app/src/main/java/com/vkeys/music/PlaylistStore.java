@@ -33,6 +33,8 @@ public class PlaylistStore {
     public static final String LOCAL_ID_PREFIX = "local_";
     /** Playlists imported from an online account. Stored locally once imported. */
     public static final String IMPORTED_ID_PREFIX = "qq_";
+    /** 从哔哩哔哩收藏夹导入的歌单。 */
+    public static final String BILI_ID_PREFIX = "bili_";
     private final SharedPreferences prefs;
 
     public PlaylistStore(Context context) {
@@ -74,9 +76,10 @@ public class PlaylistStore {
         return isLocal(id) || isImported(id);
     }
 
-    /** Imported-from-account playlist ({@code qq_<id>}). */
+    /** Imported-from-account playlist ({@code qq_<id>} or {@code bili_<id>}). */
     public boolean isImported(String id) {
-        return id != null && id.startsWith(IMPORTED_ID_PREFIX);
+        return id != null
+                && (id.startsWith(IMPORTED_ID_PREFIX) || id.startsWith(BILI_ID_PREFIX));
     }
 
     public boolean isLocal(String id) {

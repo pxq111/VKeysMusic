@@ -1,5 +1,16 @@
 # VKeys Music 2.0 — 项目交接文档
 
+> **2026-12-26 更新：B站收藏夹导入 + 更新多来源竞速（3.3.0 / versionCode 71）**
+> - **B站收藏夹导入**：新增 `BiliPlaylistApi`（`x/v3/fav/folder/created/list-all` + `collected/list` + `fav/resource/list`，
+>   走 `CookieStore.BILIBILI` / `BiliCookieStore.sessData`，mid 从 `DedeUserID` 或 `nav` 接口取）。
+>   `MainActivity` 新建歌单弹窗新增「从哔哩哔哩导入收藏夹 ›」；`AppDialog.prompt` 支持多个底部入口；
+>   导入的歌单 id 前缀 `bili_<mediaId>`，`PlaylistStore.isImported` 已放行，`PlaylistStore.save` 保存后出现在「我的歌单」。
+> - **检查更新多来源**：`Updater.MANIFEST_URLS` 并发请求 workers.dev / jsDelivr（cdn+fastly）/ GitHub Raw / gh-proxy，
+>   谁先返回合法且更新的清单用谁（单源 5s 连接超时，不再被 workers.dev 10s 超时拖死）；清单新增 `apkMirrors`，
+>   下载失败自动依次换镜像。`update-site/latest.json` 已加 `apkMirrors`（jsDelivr / fastly / raw）。
+> - 版本：`versionCode 71` / `versionName "3.3.0"`，`AboutActivity.RELEASES` 已补 3.3.0；`clean :app:assembleDebug` 成功，
+>   aapt2 核对 71/3.3.0；已推送 GitHub `main`（jsDelivr / Raw 镜像来源生效），已 `adb install -r` 到手机并核对。
+
 > **2026-12-26 更新：主题色全局生效 / 新图标 / 弹窗统一 / 搜索加速（3.2.1 / versionCode 70）**
 > - **主题色全局生效**：新增 `AccentSkin.java`，`VKeysApp` 注册 `ActivityLifecycleCallbacks.onActivityResumed` 时遍历视图树，
 >   把仍为默认极光蓝的文字色、纯色/渐变背景（含 Ripple/Layer 包裹）替换为用户选中的主题色；Java 中所有

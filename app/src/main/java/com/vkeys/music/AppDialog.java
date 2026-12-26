@@ -53,13 +53,23 @@ final class AppDialog {
      */
     static Dialog prompt(Activity activity, String title, String message, String hint,
                          String positiveLabel, int maxLen, OnText onPositive) {
-        return prompt(activity, title, message, hint, positiveLabel, maxLen, null, null, onPositive);
+        return prompt(activity, title, message, hint, positiveLabel, maxLen,
+                (String) null, (Runnable) null, onPositive);
     }
 
     /** 带底部文字入口（如「从 QQ 音乐导入歌单 ›」）的输入弹窗。 */
     static Dialog prompt(Activity activity, String title, String message, String hint,
                          String positiveLabel, int maxLen,
                          String linkLabel, Runnable onLink, OnText onPositive) {
+        return prompt(activity, title, message, hint, positiveLabel, maxLen,
+                linkLabel == null ? null : new String[]{linkLabel},
+                onLink == null ? null : new Runnable[]{onLink}, onPositive);
+    }
+
+    /** 带多个底部文字入口的输入弹窗（如同时提供 QQ 音乐 / 哔哩哔哩导入）。 */
+    static Dialog prompt(Activity activity, String title, String message, String hint,
+                         String positiveLabel, int maxLen,
+                         String[] linkLabels, Runnable[] linkActions, OnText onPositive) {
         if (activity == null || activity.isFinishing()) return null;
         final Dialog dialog = new Dialog(activity);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -133,18 +143,24 @@ final class AppDialog {
         actions.addView(pos);
         root.addView(actions);
 
-        if (linkLabel != null && !linkLabel.isEmpty()) {
-            TextView link = new TextView(activity);
-            link.setText(linkLabel);
-            link.setGravity(Gravity.CENTER);
-            link.setTextColor(ThemeColors.accent(activity));
-            link.setTextSize(13);
-            link.setPadding(0, dp(activity, 14), 0, dp(activity, 4));
-            link.setOnClickListener(v -> {
-                dialog.dismiss();
-                if (onLink != null) onLink.run();
-            });
-            root.addView(link);
+        if (linkLabels != null && linkLabels.length > 0) {
+            for (int i = 0; i < linkLabels.length; i++) {
+                final String label = linkLabels[i];
+                final Runnable action = linkActions != null && i < linkActions.length
+                        ? linkActions[i] : null;
+                if (label == null || label.isEmpty()) continue;
+                TextView link = new TextView(activity);
+                link.setText(label);
+                link.setGravity(Gravity.CENTER);
+                link.setTextColor(ThemeColors.accent(activity));
+                link.setTextSize(13);
+                link.setPadding(0, dp(activity, 14), 0, dp(activity, 4));
+                link.setOnClickListener(v -> {
+                    dialog.dismiss();
+                    if (action != null) action.run();
+                });
+                root.addView(link);
+            }
         }
 
         dialog.setContentView(root);
