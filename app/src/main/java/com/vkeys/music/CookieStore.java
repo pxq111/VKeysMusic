@@ -24,6 +24,7 @@ public final class CookieStore {
     private static final String PREFS = "platform_auth";
     private static final String PREFIX = "cookie_";
     private static final String TIME_PREFIX = "saved_at_";
+    private static final String FIRST_TIME_PREFIX = "first_at_";
 
     public static final String BILIBILI = "bilibili";
     public static final String NETEASE = "netease";
@@ -34,7 +35,7 @@ public final class CookieStore {
             "SESSDATA", "bili_jct", "DedeUserID", "buvid3", "buvid4"
     };
     private static final String[] NETEASE_FIELDS = {
-            "MUSIC_U", "__csrf", "NMTID", "MUSIC_A"
+            "MUSIC_U", "__csrf", "NMTID", "MUSIC_A", "_ntes_nuid"
     };
     private static final String[] TENCENT_FIELDS = {
             "uin", "qqmusic_key", "qm_keyst", "psrf_qqunionid", "wxopenid"
@@ -64,10 +65,18 @@ public final class CookieStore {
 
     public static void save(Context context, String platform, String rawCookie) {
         String filtered = filter(platform, rawCookie);
-        prefs(context).edit()
+        SharedPreferences p = prefs(context);
+        if (!filtered.isEmpty() && filtered.equals(p.getString(PREFIX + platform, ""))) {
+            return; // 内容未变化不重复写盘/刷新时间戳（支持定时静默抓取）
+        }
+        long now = System.currentTimeMillis();
+        android.content.SharedPreferences.Editor ed = p.edit()
                 .putString(PREFIX + platform, filtered)
-                .putLong(TIME_PREFIX + platform, System.currentTimeMillis())
-                .commit();
+                .putLong(TIME_PREFIX + platform, now);
+        if (!p.contains(FIRST_TIME_PREFIX + platform)) {
+            ed.putLong(FIRST_TIME_PREFIX + platform, now);
+        }
+        ed.commit();
         Log.i(TAG, platform + " cookie saved (" + filtered.length() + " chars)");
         // Bilibili's own store derives buvid from the same SPI endpoint; a fresh login should
         // not be paired with the anonymous fingerprint captured earlier.
@@ -78,8 +87,39 @@ public final class CookieStore {
         prefs(context).edit()
                 .remove(PREFIX + platform)
                 .remove(TIME_PREFIX + platform)
+                .remove(FIRST_TIME_PREFIX + platform)
                 .commit();
         if (BILIBILI.equals(platform)) BiliCookieStore.invalidate(context);
+    }
+
+    /** 是否具备真正登录身份字段（区分匿名设备指纹）。 */
+    public static boolean isLoggedIn(Context context, String platform) {
+        String cookie = cookie(context, platform);
+        if (cookie.isEmpty()) return false;
+        switch (platform) {
+            case BILIBILI:
+                return cookie.contains("SESSDATA=");
+            case NETEASE:
+                return cookie.contains("MUSIC_U=");
+            case TENCENT:
+                return cookie.contains("qqmusic_key=") || cookie.contains("qm_keyst=");
+            default:
+                return false;
+        }
+    }
+
+    /** 最早完成有效授权且当前仍处于登录态的平台；全部未登录返回 null。 */
+    public static String earliestLoggedInPlatform(Context context) {
+        String[] order = {BILIBILI, NETEASE, TENCENT};
+        String best = null;
+        long bestTime = Long.MAX_VALUE;
+        for (String plat : order) {
+            if (!isLoggedIn(context, plat)) continue;
+            long t = prefs(context).getLong(FIRST_TIME_PREFIX + plat, 0L);
+            if (t <= 0L) t = prefs(context).getLong(TIME_PREFIX + plat, 1L);
+            if (t < bestTime) { bestTime = t; best = plat; }
+        }
+        return best;
     }
 
     /** Returns the value of a single cookie field, or "". */

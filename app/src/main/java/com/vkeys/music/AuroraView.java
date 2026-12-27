@@ -195,15 +195,18 @@ public class AuroraView extends View {
     @Override
     protected void onVisibilityChanged(View changedView, int visibility) {
         super.onVisibilityChanged(changedView, visibility);
-        if (visibility == VISIBLE) startAurora();
+        syncAuroraAnimation();
+    }
+
+    private void syncAuroraAnimation() {
+        if (getVisibility() == VISIBLE && getWindowVisibility() == VISIBLE) startAurora();
         else stopAurora();
     }
 
     @Override
     protected void onWindowVisibilityChanged(int visibility) {
         super.onWindowVisibilityChanged(visibility);
-        if (visibility == VISIBLE) startAurora();
-        else stopAurora();
+        syncAuroraAnimation();
     }
 
     private static int withAlpha(int color, int alpha) {

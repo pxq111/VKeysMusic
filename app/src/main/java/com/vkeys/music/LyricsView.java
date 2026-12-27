@@ -135,6 +135,11 @@ public class LyricsView extends View {
         invalidate();
     }
 
+    /** 当前歌词列表（供歌词海报选句使用，只读引用）。 */
+    List<LrcLine> getLines() {
+        return lines;
+    }
+
     public void setLyrics(List<LrcLine> newLines) {
         if (animator != null) {
             animator.cancel();
@@ -145,6 +150,12 @@ public class LyricsView extends View {
         currentIndex = -1;
         linePosition = 0f;
         scrollPosition = 0f;
+        wrapRows = null;
+        invalidate();
+    }
+
+    /** 异步译文到达后调用：清掉折行缓存并重绘（时间轴与高亮逻辑不受影响）。 */
+    public void refreshTranslations() {
         wrapRows = null;
         invalidate();
     }
@@ -196,6 +207,7 @@ public class LyricsView extends View {
     }
 
     public void setPosition(int positionMs) {
+        positionMs = Math.max(0, positionMs + UserPrefs.lyricOffsetMs(getContext()));
         currentPositionMs = positionMs;
         if (lines.isEmpty()) {
             invalidate();
@@ -358,9 +370,9 @@ public class LyricsView extends View {
                                 boolean manual, int width, float maxWidth) {
         paint.setShader(null);
         paint.setTypeface(typefaceFor(!manual && eased > 0.62f));
-        paint.setTextSize(sp(12.5f + 3.5f * eased));
+        paint.setTextSize(sp((12.5f + 3.5f * eased) * (UserPrefs.lyricFontPercent(getContext()) / 100f)));
         // 全屏模式按设计稿 15.5→24sp；这里统一以下方基准计算（与旧版一致）。
-        paint.setTextSize(sp(15.5f + 8.5f * eased));
+        paint.setTextSize(sp((15.5f + 8.5f * eased) * (UserPrefs.lyricFontPercent(getContext()) / 100f)));
         if (manual) {
             paint.setColor(0xFFB4BCCE);
         } else {
@@ -402,7 +414,7 @@ public class LyricsView extends View {
             if (!active) alpha = Math.min(alpha, 185);
             paint.setShader(null);
             paint.setTypeface(typefaceFor(!manualScroll && eased > 0.62f));
-            paint.setTextSize(sp(12.5f + 3.5f * eased));
+            paint.setTextSize(sp((12.5f + 3.5f * eased) * (UserPrefs.lyricFontPercent(getContext()) / 100f)));
             if (manualScroll) {
                 paint.setColor(0xFFB4BCCE);
             } else {

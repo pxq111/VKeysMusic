@@ -105,8 +105,34 @@ public class SplashActivity extends Activity {
         brand.setAlpha(0f);
         brand.animate().alpha(1f).setStartDelay(320L).setDuration(360L).start();
 
+        if (PrivacyPolicy.isAgreed(this)) {
+            beginStartupAfterConsent();
+        } else {
+            consentDialog = PrivacyPolicy.buildConsentDialog(this, this::beginStartupAfterConsent);
+        }
+    }
+
+    private android.app.Dialog consentDialog;
+    private boolean startedNetworkPreload = false;
+
+    private void beginStartupAfterConsent() {
+        if (consentDialog != null) {
+            consentDialog.dismiss();
+            consentDialog = null;
+        }
+        DiagLog.init(getApplicationContext());
+        if (startedNetworkPreload || isFinishing()) return;
+        startedNetworkPreload = true;
         preload();
         handler.postDelayed(goHome, HOLD_MS);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == 7001 && resultCode == RESULT_OK && PrivacyPolicy.isAgreed(this)) {
+            beginStartupAfterConsent();
+        }
     }
 
     /** 开屏期间顺手预热：本地流代理、B 站指纹、热歌榜缓存。失败静默。 */
@@ -123,6 +149,10 @@ public class SplashActivity extends Activity {
             }
             try {
                 ChartService.hotSongs();
+            } catch (Throwable ignored) {
+            }
+            try {
+                NewYearTracks.warmUpAsync(app);
             } catch (Throwable ignored) {
             }
         }, "vkeys-splash-preload").start();

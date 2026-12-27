@@ -44,6 +44,19 @@
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintTop_toTopOf="@id/backButton" />
 
+    <Button
+        android:id="@+id/manageButton"
+        style="@style/PillButton.Primary"
+        android:layout_width="wrap_content"
+        android:layout_height="34dp"
+        android:layout_marginRight="12dp"
+        android:minHeight="34dp"
+        android:text="管理"
+        android:textSize="12sp"
+        app:layout_constraintBottom_toBottomOf="@id/backButton"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintTop_toTopOf="@id/backButton" />
+
     <LinearLayout
         android:id="@+id/playlistHeader"
         android:layout_width="0dp"
@@ -91,16 +104,92 @@
                 android:textColor="@color/text_muted"
                 android:textSize="11sp" />
 
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/playAllButton"
+                    style="@style/PillButton.Primary"
+                    android:layout_width="wrap_content"
+                    android:layout_height="36dp"
+                    android:minHeight="36dp"
+                    android:text="播放全部"
+                    android:textSize="12sp" />
+
+                <Button
+                    android:id="@+id/batchDownloadButton"
+                    style="@style/PillButton.Primary"
+                    android:layout_width="wrap_content"
+                    android:layout_height="36dp"
+                    android:layout_marginLeft="8dp"
+                    android:minHeight="36dp"
+                    android:text="批量下载"
+                    android:textSize="12sp" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/playlistFilterBox"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginLeft="20dp"
+        android:layout_marginRight="20dp"
+        android:layout_marginTop="12dp"
+        android:orientation="vertical"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/playlistHeader">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <EditText
+                android:id="@+id/plSearchInput"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_dialog"
+                android:hint="搜索本歌单：歌名或歌手"
+                android:imeOptions="actionSearch"
+                android:maxLines="1"
+                android:paddingLeft="14dp"
+                android:paddingRight="14dp"
+                android:textColor="@color/text_primary"
+                android:textColorHint="@color/text_muted"
+                android:textSize="13sp" />
+
             <Button
-                android:id="@+id/playAllButton"
+                android:id="@+id/plFilterToggle"
                 style="@style/PillButton.Primary"
                 android:layout_width="wrap_content"
                 android:layout_height="36dp"
-                android:layout_marginTop="10dp"
+                android:layout_marginLeft="8dp"
                 android:minHeight="36dp"
-                android:text="播放全部"
+                android:text="歌手筛选"
                 android:textSize="12sp" />
         </LinearLayout>
+
+        <HorizontalScrollView
+            android:id="@+id/plArtistScroll"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:scrollbars="none"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:id="@+id/plArtistChips"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal" />
+        </HorizontalScrollView>
     </LinearLayout>
 
     <TextView
@@ -118,7 +207,7 @@
         android:visibility="gone"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/playlistHeader" />
+        app:layout_constraintTop_toBottomOf="@id/playlistFilterBox" />
 
     <ListView
         android:id="@+id/songList"
@@ -134,5 +223,5 @@
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/playlistHeader" />
+        app:layout_constraintTop_toBottomOf="@id/playlistFilterBox" />
 </androidx.constraintlayout.widget.ConstraintLayout>

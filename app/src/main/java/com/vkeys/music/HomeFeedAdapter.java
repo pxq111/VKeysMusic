@@ -260,11 +260,55 @@ final class HomeFeedAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
         this.listener = listener;
     }
 
-    /** Replaces the whole feed; a cheap full rebuild is fine for a hand-assembled page. */
+    /** 用 DiffUtil 做局部刷新，切 Tab 或热歌返回时不再整页闪烁/重载封面。 */
     void submit(List<Item> next) {
-        items.clear();
-        if (next != null) items.addAll(next);
-        notifyDataSetChanged();
+        final List<Item> target = next != null ? new ArrayList<>(next) : new ArrayList<>();
+        try {
+            androidx.recyclerview.widget.DiffUtil.DiffResult diff =
+                    androidx.recyclerview.widget.DiffUtil.calculateDiff(new androidx.recyclerview.widget.DiffUtil.Callback() {
+                        @Override public int getOldListSize() { return items.size(); }
+                        @Override public int getNewListSize() { return target.size(); }
+                        @Override public boolean areItemsTheSame(int oldPos, int newPos) {
+                            return itemKey(items.get(oldPos)).equals(itemKey(target.get(newPos)));
+                        }
+                        @Override public boolean areContentsTheSame(int oldPos, int newPos) {
+                            return itemKey(items.get(oldPos)).equals(itemKey(target.get(newPos)));
+                        }
+                    });
+            items.clear();
+            items.addAll(target);
+            diff.dispatchUpdatesTo(this);
+        } catch (Exception e) {
+            items.clear();
+            items.addAll(target);
+            notifyDataSetChanged();
+        }
+    }
+
+    private static String itemKey(Item it) {
+        if (it == null) return "null";
+        StringBuilder sb = new StringBuilder();
+        sb.append(it.type.ordinal()).append('|').append(it.title).append('|')
+                .append(it.subtitle).append('|').append(it.tag).append('|')
+                .append(it.playlistId).append('|');
+        if (it.song != null) {
+            sb.append(it.song.mid).append('|').append(it.song.title).append('|')
+                    .append(it.song.artist).append('|').append(it.song.cover);
+        }
+        if (it.banners != null) {
+            sb.append("b:").append(it.banners.size()).append(':');
+            for (int i = 0; i < Math.min(3, it.banners.size()); i++) {
+                Banner b = it.banners.get(i);
+                sb.append(b.title).append('/').append(b.cover).append('/').append(b.songs.size()).append(';');
+            }
+        }
+        if (it.tiles != null) {
+            sb.append("t:").append(it.tiles.size());
+        }
+        if (it.aiCard != null) {
+            sb.append("ai:").append(it.aiCard.hashCode());
+        }
+        return sb.toString();
     }
 
     @Override
@@ -400,13 +444,13 @@ final class HomeFeedAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
                     && Tile.KIND_GENRE.equals(item.tiles.get(0).kind);
             boolean artistGrid = !item.tiles.isEmpty()
                     && Tile.KIND_ARTIST.equals(item.tiles.get(0).kind);
-            int columns = genre ? GENRE_COLUMNS : (artistGrid ? ARTIST_COLUMNS : GRID_COLUMNS);
+            int columns = ScreenSize.gridColumns(column.getContext(), genre, artistGrid);
             int gutter = dp(column.getContext(), genre ? 4 : 5);
             column.setPadding(gutter * 2, gutter, gutter * 2, gutter);
             // Artist tiles keep a square cover: with three columns the cell is narrower, so a
             // fixed 132dp block would no longer look square next to the portrait.
             int tileHeight = dp(column.getContext(),
-                    genre ? 96 : (artistGrid ? ARTIST_TILE_DP : 128));
+                    ScreenSize.gridCoverHeightDp(column.getContext(), genre, artistGrid, columns));
             LayoutInflater inflater = LayoutInflater.from(column.getContext());
 
         LinearLayout row = null;

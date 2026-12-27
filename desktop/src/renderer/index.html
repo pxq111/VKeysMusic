@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VKeys 音乐</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="workspace">
+    <aside id="sidebar">
+      <div class="brand">
+        <img src="assets/logo.png" alt="logo" class="brandIcon" onerror="this.style.display='none'" />
+        <div><div class="brandTitle">VKeys 音乐</div><div class="brandSub">桌面版 · Desktop</div></div>
+      </div>
+      <button class="navItem active" data-nav="home"><span class="navIcon">⌂</span>首页</button>
+      <button class="navItem" data-nav="local"><span class="navIcon">♫</span>本地音乐</button>
+      <button class="navItem" data-nav="recent"><span class="navIcon">◷</span>最近播放</button>
+      <button class="navItem" data-nav="mine"><span class="navIcon">☺</span>我的</button>
+      <div class="sideDivider"></div>
+      <button class="sideToolBtn" id="websiteSideBtn">◈ 官方网站</button>
+      <button class="sideToolBtn" id="importSideBtn">＋ 导入 / 新建歌单</button>
+      <button class="sideToolBtn" id="overlayQuickBtn">词 桌面歌词：关</button>
+      <div class="sideFoot">
+        <div class="sideFootText">与手机版同源曲库与口令歌单</div>
+        <div class="sideFootText" id="sideCacheText">本地曲库已就绪</div>
+      </div>
+    </aside>
+
+    <div class="centerCol">
+      <header class="topBar">
+        <button class="iconBtn" id="backBtn" title="返回上一页">‹</button>
+        <div class="topTitle" id="pageTitle">首页</div>
+        <div class="searchBox">
+          <span class="searchIcon">⌕</span>
+          <input id="searchInput" type="text" placeholder="搜索歌曲、歌手，回车立即搜索" autocomplete="off" />
+          <button id="searchBtn">搜索</button>
+        </div>
+        <button class="pillGhost" id="recognizeBtn" title="听歌识曲：内录电脑声音或麦克风听外放">识曲</button>
+        <button class="pillGhost" id="themeToggle" title="切换深色/浅色主题">主题色</button>
+      </header>
+      <main id="content"></main>
+    </div>
+
+    <aside id="sidePanel" class="hidden">
+      <div class="spHead">
+        <div class="spTabs">
+          <button id="spTabLyric" class="spTab active">歌词</button>
+          <button id="spTabArchive" class="spTab">音乐档案</button>
+        </div>
+        <button class="iconBtn" id="spCloseBtn" title="收起">✕</button>
+      </div>
+      <div id="spBody" class="spBody"></div>
+    </aside>
+  </div>
+
+  <footer id="playerBar">
+    <div class="pbLeft">
+      <img id="miniCover" class="miniCover" alt="" />
+      <div class="pbMeta">
+        <div class="pbTitleRow"><span id="miniTitle">未在播放</span><span class="srcBadge hidden" id="srcBadge">酷我 · 原版</span></div>
+        <div class="pbArtistRow"><span id="miniArtist">点击任意歌曲开始播放</span><button id="favBtn" class="miniHeart" title="收藏到我喜欢">♡</button></div>
+      </div>
+    </div>
+    <div class="pbCenter">
+      <div class="pbBtns">
+        <button id="modeBtn" class="ctrlBtn" title="循环模式">顺序</button>
+        <button id="prevBtn" class="ctrlBtn" title="上一首">⏮</button>
+        <button id="playBtn" class="playBig" title="播放 / 暂停">▶</button>
+        <button id="nextBtn" class="ctrlBtn" title="下一首">⏭</button>
+        <button id="moreBtn" class="ctrlBtn" title="当前歌曲更多操作">⋯</button>
+      </div>
+      <div class="seekRow">
+        <span id="curTime" class="timeText">0:00</span>
+        <div class="seekWrap"><span id="tickChorus" class="seekTick chorus hidden" title="副歌开始（点击跳转）"></span><span id="tickClimax" class="seekTick climax hidden" title="高潮开始（点击跳转）"></span><input id="seekBar" type="range" min="0" max="1000" value="0" /></div>
+        <span id="durTime" class="timeText">0:00</span>
+      </div>
+      <div id="markLegend" class="markLegend hidden"></div>
+    </div>
+    <div class="pbRight">
+      <button class="pillTiny" id="speedBtn" title="播放倍速">1.0x</button>
+      <button class="pillTiny" id="eqBtn" title="音效均衡器">音效</button>
+      <button class="pillTiny" id="sleepBtn" title="睡眠定时">定时</button>
+      <button class="pillTiny" id="lyricBtn" title="展开歌词面板">歌词</button>
+      <button class="pillTiny" id="archiveBtn" title="展开音乐档案">档案</button>
+      <button class="pillTiny" id="queueBtn" title="播放队列">队列</button>
+      <span class="volIcon">♪</span>
+      <input id="volBar" type="range" min="0" max="100" value="80" class="volRange" />
+    </div>
+    <div id="queueDrawer" class="queueDrawer hidden">
+      <div class="qdHead"><span>当前播放队列 (<span id="qdCount">0</span>)</span><div><button id="qdClearBtn" class="linkBtn">清空</button><button id="qdCloseBtn" class="linkBtn">收起</button></div></div>
+      <div id="qdList" class="qdList"></div>
+    </div>
+  </footer>
+
+  <div id="modalMask" class="modalMask hidden"><div id="modalCard" class="modalCard"></div></div>
+  <div id="toastBox" class="toastBox"></div>
+
+  <script src="curated.js"></script>
+  <script src="js/lyricRhyme.js"></script>
+  <script src="js/audioAnalyzer.js"></script>
+  <script src="js/state.js"></script>
+  <script src="js/player.js"></script>
+  <script src="js/dossierView.js"></script>
+  <script src="js/reportView.js"></script>
+  <script src="js/views.js"></script>
+  <script src="js/pages.js"></script>
+  <script src="js/sectionMarks.js"></script>
+  <script src="js/recognizerView.js"></script>
+  <script src="js/ringtoneView.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

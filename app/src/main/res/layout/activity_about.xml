@@ -138,6 +138,24 @@
                 android:padding="16dp"
                 android:textColor="@color/text_secondary"
                 android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/aboutExportDiag"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_horizontal"
+                android:layout_marginTop="22dp"
+                android:background="@drawable/bg_button_ghost"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingLeft="22dp"
+                android:paddingTop="10dp"
+                android:paddingRight="22dp"
+                android:paddingBottom="10dp"
+                android:text="导出诊断日志（反馈 BUG）"
+                android:textColor="@color/accent"
+                android:textSize="13sp" />
         </LinearLayout>
     </ScrollView>
 

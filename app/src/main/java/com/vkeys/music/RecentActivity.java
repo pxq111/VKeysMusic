@@ -28,8 +28,10 @@ public class RecentActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_recent);
+        ScreenSize.adaptBottomDock(this);
 
-        findViewById(R.id.backButton).setOnClickListener(v -> finish());
+        TabNav.hideBack(this, R.id.backButton);
+        TabNav.bind(this, TabNav.RECENT);
 
         list = findViewById(R.id.recentList);
         count = findViewById(R.id.recentCount);

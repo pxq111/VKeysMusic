@@ -35,7 +35,7 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent" />
 
-    <!-- Page indicator: two subtle dots, one per page. -->
+    <!-- Page indicator: three dots（左=音乐档案 / 中=播放面 / 右=歌词） -->
     <LinearLayout
         android:id="@+id/pagerDots"
         android:layout_width="wrap_content"
@@ -48,9 +48,16 @@
         app:layout_constraintStart_toStartOf="parent">
 
         <View
+            android:id="@+id/dotArchive"
+            android:layout_width="6dp"
+            android:layout_height="6dp"
+            android:background="@drawable/bg_pager_dot" />
+
+        <View
             android:id="@+id/dotPlayer"
             android:layout_width="6dp"
             android:layout_height="6dp"
+            android:layout_marginLeft="6dp"
             android:background="@drawable/bg_pager_dot_active" />
 
         <View
@@ -59,6 +66,7 @@
             android:layout_height="6dp"
             android:layout_marginLeft="6dp"
             android:background="@drawable/bg_pager_dot" />
+
     </LinearLayout>
 
 </androidx.constraintlayout.widget.ConstraintLayout>

@@ -36,12 +36,27 @@ public final class ChartService {
     private ChartService() {
     }
 
-    /** Chart songs, best effort; never throws so the home screen always renders. */
+    private static volatile List<Song> memoryCache;
+    private static volatile long memoryCacheAt;
+    private static final long MEMORY_TTL_MS = 10L * 60L * 1000L;
+
+    /** Chart songs with 10-minute in-memory cache so Splash preload is reused by home feed. */
     static List<Song> hotSongs() {
+        List<Song> cached = memoryCache;
+        if (cached != null && !cached.isEmpty()
+                && System.currentTimeMillis() - memoryCacheAt < MEMORY_TTL_MS) {
+            return cached;
+        }
         List<Song> songs = fromQq();
-        if (!songs.isEmpty()) return songs;
-        Log.i(TAG, "QQ toplist unavailable, falling back to NetEase");
-        return fromNetease();
+        if (songs.isEmpty()) {
+            Log.i(TAG, "QQ toplist unavailable, falling back to NetEase");
+            songs = fromNetease();
+        }
+        if (!songs.isEmpty()) {
+            memoryCache = new java.util.ArrayList<>(songs);
+            memoryCacheAt = System.currentTimeMillis();
+        }
+        return songs;
     }
 
     private static List<Song> fromQq() {

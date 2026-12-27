@@ -30,6 +30,7 @@
     <color name="immersive_fallback">#FF0A0D16</color>
     <color name="lyric_inactive">#B3C0C8DC</color>
     <color name="nav_surface">#E6101420</color>
+    <color name="festive_gold">#FFFFD98A</color>
 
     <!-- 液态玻璃面板 -->
     <color name="glass_top">#17FFFFFF</color>

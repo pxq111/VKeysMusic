@@ -119,6 +119,18 @@ final class Appearance {
         }
     }
 
+    static void setVinylSpin(Context context, boolean on) {
+        prefs(context).edit().putBoolean(KEY_VINYL_SPIN, on).apply();
+    }
+
+    static void setOverlayNextLine(Context context, boolean on) {
+        prefs(context).edit().putBoolean(KEY_OVERLAY_NEXT, on).apply();
+    }
+
+    static void setActiveSp(Context context, float spValue) {
+        prefs(context).edit().putFloat(KEY_ACTIVE_SP, clamp(spValue, 12f, 30f)).apply();
+    }
+
     private static float clamp(float value, float min, float max) {
         return Math.max(min, Math.min(max, value));
     }

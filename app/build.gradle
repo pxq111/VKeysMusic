@@ -2,6 +2,12 @@ plugins {
     id 'com.android.application'
 }
 
+def keystorePropertiesFile = rootProject.file("keystore.properties")
+def keystoreProperties = new Properties()
+if (keystorePropertiesFile.exists()) {
+    keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
+}
+
 android {
     namespace 'com.vkeys.music'
     compileSdk 34
@@ -185,14 +191,32 @@ android {
         //         一键打开入群直链，长按复制群号）。
         //   3.4.4 PATCH: 播放队列面板改实色底+提高遮罩（修复半透明透出播放器控件重叠）；全屏歌词超长行自动换行居中
         //         （不再省略号截断，时间轴不变）；官方公告改双 Tab（宣群公告配图 + 分享应用二维码/GitHub 最新版链接）。
-        versionCode 83
-        versionName "3.4.4"
+        //   3.5.0 MINOR: 听歌识曲改用腾讯哼唱+酷狗指纹双引擎（AudD 兜底）并新增识曲结果存档；歌词离线囤词；
+        //         来电/语音打断后续播原位；进度条新增副歌/高潮节点与高潮铃声工坊；官网内嵌；平板/小屏自适应；
+        //         热门歌手 66 位、曲风 30 类且每类独立封面；进度条圆点卡住与桌面歌词拖动修复。
+        versionCode 84
+        versionName "3.5.0"
         resConfigs "zh", "en"
+    }
+
+    signingConfigs {
+        release {
+            if (keystorePropertiesFile.exists()) {
+                storeFile rootProject.file(keystoreProperties['storeFile'])
+                storePassword keystoreProperties['storePassword']
+                keyAlias keystoreProperties['keyAlias']
+                keyPassword keystoreProperties['keyPassword']
+            }
+        }
     }
 
     buildTypes {
         release {
             minifyEnabled false
+            // 仅本机存在 keystore.properties 时启用固定正式签名；否则回退未签名，避免把密码提交进仓库。
+            if (keystorePropertiesFile.exists()) {
+                signingConfig signingConfigs.release
+            }
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }

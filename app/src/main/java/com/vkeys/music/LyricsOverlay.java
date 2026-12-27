@@ -341,7 +341,7 @@ public class LyricsOverlay {
     }
 
     public void setPosition(int ms) {
-        positionMs = Math.max(0, ms);
+        positionMs = Math.max(0, ms + UserPrefs.lyricOffsetMs(service));
         if (view != null) {
             // update() recomputes the active line; without invalidate() the surface would keep
             // painting the old line until the window was recreated, which is exactly the "stuck
@@ -531,6 +531,7 @@ public class LyricsOverlay {
             surface.setShowRail(Appearance.overlayRail(service));
             surface.setFadeControls(Appearance.overlayFade(service));
             surface.setFontSizes(overlayActiveSp(), overlayNextSp());
+            surface.applyLyricColor();
         }
 
         void setSuppressEmptyHint(boolean suppress) {

@@ -119,6 +119,8 @@ final class Updater {
     private static long pendingApkAt;
     /** 后台下载完成后待安装的 APK；下次回到页面或点通知即安装。 */
     private static volatile String readyApkPath;
+    /** 最近一次手动检查看到的线上最高版本（供界面提示“本地高于线上”等说明）。 */
+    private static volatile String lastRemoteLabel = "";
 
     private Updater() {
     }
@@ -179,7 +181,7 @@ final class Updater {
         new Thread(() -> {
             Release release = null;
             try {
-                release = fetchLatest();
+                release = fetchLatest(MANIFEST_URLS, 8000L);
             } catch (Exception e) {
                 Log.w(TAG, "自动检查更新失败: " + e.getMessage());
             } finally {
@@ -198,6 +200,42 @@ final class Updater {
     /** 手动检查（关于页按钮）：始终请求，结果通过回调回到主线程。 */
     static void checkManually(Activity activity, CheckListener listener) {
         checkManually(activity, listener, 0);
+    }
+
+    /** 界面「检查更新」统一入口：保证无论最新、本地更高或网络失败都有明确弹窗，绝不静默无反馈。 */
+    static void checkFromUi(final Activity activity, final TextView statusView) {
+        if (activity == null || activity.isFinishing()) return;
+        if (isDownloading()) {
+            showProgress(activity);
+            return;
+        }
+        final String oldText = statusView != null ? statusView.getText().toString() : "";
+        final String restoreText = statusView != null
+                ? statusView.getTag() != null ? String.valueOf(statusView.getTag()) : BuildConfig.VERSION_NAME
+                : "";
+        if (statusView != null) {
+            statusView.setText("正在检查…");
+        }
+        checkManually(activity, (release, error) -> {
+            if (activity.isFinishing() || activity.isDestroyed()) return;
+            if (statusView != null) statusView.setText(restoreText.isEmpty() ? oldText : restoreText);
+            if (release != null && release.isNewerThanInstalled()) {
+                // 有新版：由 checkManually 统一弹出 promptUpdate，避免重复弹窗。
+                return;
+            }
+            if (error != null) {
+                AppDialog.info(activity, "检查更新未完成",
+                        "暂时无法获取更新清单：" + error + "\n请稍后重试，或切换网络后再试。", null);
+                return;
+            }
+            int localCode = BuildConfig.VERSION_CODE;
+            String tip = "当前版本 " + BuildConfig.VERSION_NAME
+                    + "（versionCode " + localCode + "）已是最新版本。";
+            if (!lastRemoteLabel.isEmpty()) {
+                tip += "\n线上最高版本：" + lastRemoteLabel + "。";
+            }
+            AppDialog.info(activity, "已是最新版本", tip, null);
+        });
     }
 
     private static void checkManually(Activity activity, CheckListener listener, int attempt) {
@@ -253,6 +291,11 @@ final class Updater {
      * 全部失败时抛出最后一次错误。
      */
     static Release fetchLatest(String[] urls) throws Exception {
+        return fetchLatest(urls, 0L);
+    }
+
+    static Release fetchLatest(String[] urls, long maxWaitMs) throws Exception {
+        final long deadline = maxWaitMs > 0L ? System.currentTimeMillis() + maxWaitMs : 0L;
         final int urlCount = urls == null ? 0 : urls.length;
         final ExecutorService pool = Executors.newFixedThreadPool(Math.max(1, urlCount + 1));
         final CompletionService<Release> done = new ExecutorCompletionService<>(pool);
@@ -270,7 +313,16 @@ final class Updater {
             while (finished < total) {
                 Future<Release> future;
                 try {
-                    future = done.take();
+                    if (deadline > 0L) {
+                        long remain = deadline - System.currentTimeMillis();
+                        if (remain <= 0L) break;
+                        future = done.poll(Math.min(remain, 1500L),
+                                java.util.concurrent.TimeUnit.MILLISECONDS);
+                    } else {
+                        future = done.poll(30L, java.util.concurrent.TimeUnit.SECONDS);
+                        if (future == null) future = done.take();
+                    }
+                    if (future == null) continue;
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     break;
@@ -295,7 +347,12 @@ final class Updater {
         } finally {
             pool.shutdownNow();
         }
-        if (newest != null) return newest;
+        if (newest != null) {
+            lastRemoteLabel = (newest.versionName == null || newest.versionName.isEmpty()
+                    ? String.valueOf(newest.versionCode) : newest.versionName)
+                    + "（versionCode " + newest.versionCode + "）";
+            return newest;
+        }
         throw lastError != null ? lastError : new IOException("所有更新来源都不可用");
     }
 

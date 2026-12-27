@@ -124,8 +124,10 @@ final class OverlayLyricsView extends View {
      * are visibly the chosen colour rather than white. Text keeps an outline and shadow so a light
      * accent (pink, yellow) still reads on a bright wallpaper.</p>
      */
-    private void applyLyricColor() {
-        int accent = ThemeColors.accent(getContext());
+    void applyLyricColor() {
+        int mode = UserPrefs.overlayColorMode(getContext());
+        int accent = mode == UserPrefs.COLOR_WHITE ? 0xFFFFFFFF
+                : mode == UserPrefs.COLOR_GOLD ? 0xFFFFD86B : ThemeColors.accent(getContext());
         activeFill.setColor(accent);
         // The outline follows the accent too, but darker, so it frames the glyph instead of
         // creating a white halo on a pale background.
@@ -307,23 +309,23 @@ final class OverlayLyricsView extends View {
         canvas.drawText(shown, cx, baseline, nextFill);
     }
 
-    /** Lock badge (bottom right) plus a drag handle (bottom left), both from downloaded icons. */
+    /** 极简悬浮窗角标：未锁定时桌面只留干净歌词；锁定才显示半透明小锁，按住拖动时显示细把手条。 */
     private void drawControls(Canvas canvas, int w, int h) {
-        final float alpha = (fadeControls && pressed) ? 0.35f : 1f;
-
-        float lockCx = w - dp(15);
-        float lockCy = h - dp(15);
-        badgePaint.setColor(locked ? ThemeColors.accent(getContext()) : 0x33000000);
-        badgePaint.setAlpha(Math.round(locked ? 255 : (0x33 * alpha)));
-        canvas.drawCircle(lockCx, lockCy, dp(11), badgePaint);
-
-        drawIcon(canvas, lockIcon, lockCx, lockCy, dp(7.5f),
-                Math.round((locked ? 255 : 0xD9) * alpha), Color.WHITE);
-
-        float gx = dp(10);
-        float gy = h - dp(15);
-        drawIcon(canvas, dragIcon, gx, gy, dp(8f),
-                Math.round(0xD9 * alpha), 0xFFFFFFFF);
+        if (locked) {
+            float lockCx = w - dp(13);
+            float lockCy = h - dp(13);
+            badgePaint.setColor(0x55000000);
+            badgePaint.setAlpha(120);
+            canvas.drawCircle(lockCx, lockCy, dp(9), badgePaint);
+            drawIcon(canvas, lockIcon, lockCx, lockCy, dp(5.5f), 165, Color.WHITE);
+        } else if (pressed) {
+            float cx = w / 2f;
+            float y = h - dp(6);
+            badgePaint.setColor(0xCCFFFFFF);
+            badgePaint.setAlpha(180);
+            canvas.drawRoundRect(new android.graphics.RectF(cx - dp(13), y - dp(1.4f),
+                    cx + dp(13), y + dp(1.4f)), dp(2), dp(2), badgePaint);
+        }
     }
 
     /** Draws one download icon centred at (cx, cy) with a half-size of {@code half}. */

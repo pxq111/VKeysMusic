@@ -17,3 +17,8 @@
 /app/build
 /.rescue
 *.log
+/keystore.properties
+/keystore/*.jks
+/desktop/node_modules/
+/desktop/dist/
+/desktop/.cache/

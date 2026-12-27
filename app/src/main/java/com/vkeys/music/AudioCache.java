@@ -15,6 +15,11 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.LinkedHashMap;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.Collections;
 
 /**
  * 本地音频缓存：播放成功后把流写入应用私有目录，下次播放同一首歌先用它立刻出声。
@@ -30,7 +35,7 @@ final class AudioCache {
     /** 缓存总预算：300MB ≈ 30 首左右 4 分钟 128kbps 缓存歌曲。 */
     static final long MAX_BYTES = 300L * 1024L * 1024L;
     /** 未压缩单文件上限；压缩失败时超过它的无损/视频流不缓存。 */
-    private static final long MAX_ENTRY_BYTES = 30L * 1024L * 1024L;
+    private static final long MAX_ENTRY_BYTES = 40L * 1024L * 1024L;
     /** 下载上限：无损/高码率也要先下完才能压缩，给足空间；超出的直接放弃。 */
     private static final long MAX_DOWNLOAD_BYTES = 80L * 1024L * 1024L;
     /** 码率高于此值才压缩成 AAC 128kbps；低于它的（如 128k m4a）直接原样缓存。 */
@@ -38,12 +43,20 @@ final class AudioCache {
     /** 时长未知时，靠体积判断是否值得压缩。 */
     private static final long UNKNOWN_DURATION_COMPRESS_BYTES = 6L * 1024L * 1024L;
 
-    private static final ExecutorService POOL = Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "vkeys-audio-cache");
+    private static final ThreadPoolExecutor DOWNLOAD_POOL = (ThreadPoolExecutor) Executors.newFixedThreadPool(3, r -> {
+        Thread t = new Thread(r, "vkeys-audio-dl");
+        t.setPriority(Thread.NORM_PRIORITY - 1);
+        return t;
+    });
+    private static final java.util.concurrent.ExecutorService TRANSCODE_POOL = Executors.newFixedThreadPool(2, r -> {
+        Thread t = new Thread(r, "vkeys-audio-transcode");
         t.setPriority(Thread.NORM_PRIORITY - 1);
         return t;
     });
     private static final java.util.Set<String> IN_FLIGHT = ConcurrentHashMap.newKeySet();
+    private static final Map<String, Runnable> PENDING_RUNNABLES = Collections.synchronizedMap(new LinkedHashMap<String, Runnable>());
+    private static volatile long lastOrphanCleanAt = 0L;
+    private static final long SINGLE_TRANSCODE_BUDGET_MS = 45L * 1000L;
 
     private AudioCache() {
     }
@@ -74,110 +87,182 @@ final class AudioCache {
         for (File f : files) {
             String n = f.getName();
             if (n.startsWith(base + ".") && !n.endsWith(".part") && !n.endsWith(".meta")
-                    && f.isFile() && f.length() > 0) {
+                    && !n.endsWith(".songinfo") && f.isFile() && f.length() > 0) {
                 return f;
             }
         }
         return null;
     }
 
-    /** 播放成功后异步落盘。本地文件/已缓存/正在下载的会直接跳过。 */
+    /** 并发下载 + 独立限时转码；队列只保留最近 10 个未开始任务，快速切歌不堵死。 */
     static void storeAsync(final Context context, final Song song, final String url,
                            final Map<String, String> headers) {
         if (context == null || song == null || url == null) return;
         if (!url.startsWith("http://") && !url.startsWith("https://")) return;
         final String key = RouteCache.keyOf(song);
         if (key == null || key.isEmpty()) return;
+        if (find(context.getApplicationContext(), hash(key)) != null) return;
+        cleanStalePartsThrottled(context);
         if (!IN_FLIGHT.add(key)) return;
         final Context app = context.getApplicationContext();
-        POOL.execute(new Runnable() {
+
+        final Runnable job = new Runnable() {
             @Override
             public void run() {
+                boolean handedOff = false;
+                File part = null;
                 try {
+                    synchronized (PENDING_RUNNABLES) { PENDING_RUNNABLES.remove(key); }
                     String base = hash(key);
                     if (find(app, base) != null) return;
                     File dir = dir(app);
                     if (!dir.isDirectory() && !dir.mkdirs()) return;
-                    File part = new File(dir, base + ".part");
+                    part = new File(dir, base + ".part");
                     long written = download(url, headers, part, MAX_DOWNLOAD_BYTES);
                     if (written <= 0 || written > MAX_DOWNLOAD_BYTES) {
-                        //noinspection ResultOfMethodCallIgnored
                         part.delete();
                         Log.i(TAG, "skip caching '" + song.title + "' size=" + written);
                         return;
                     }
-                    // 高音质（文件大/码率高）先压缩成小体积 AAC 再缓存；低音质直接原样缓存。
-                    final boolean compress = shouldCompress(written, song);
-                    File source = part;
-                    String ext = AudioDownloader.extensionFor(url);
-                    if (compress) {
-                        File squeezed = new File(dir, base + ".squeezed.part");
-                        boolean ok = AudioCompressor.compress(part, squeezed,
-                                AudioCompressor.DEFAULT_BITRATE);
-                        if (ok && squeezed.length() > 0 && squeezed.length() < written) {
-                            //noinspection ResultOfMethodCallIgnored
-                            part.delete();
-                            source = squeezed;
-                            ext = "m4a";
-                            Log.i(TAG, "compressed '" + song.title + "' " + written
-                                    + " -> " + squeezed.length() + " bytes");
-                        } else {
-                            // Compression unavailable: keep the original only if it fits.
-                            //noinspection ResultOfMethodCallIgnored
-                            squeezed.delete();
-                            if (written > MAX_ENTRY_BYTES) {
-                                //noinspection ResultOfMethodCallIgnored
-                                part.delete();
-                                Log.i(TAG, "skip caching '" + song.title
-                                        + "': transcode failed and raw is too large");
-                                return;
-                            }
+                    final File downloaded = part;
+                    final long sizeBytes = written;
+                    handedOff = true;
+                    TRANSCODE_POOL.execute(new Runnable() {
+                        @Override public void run() {
+                            finishCacheFile(app, song, key, base, downloaded, sizeBytes, url);
                         }
-                    }
-                    // Replace any older copy of the same song so a better source refreshes it.
-                    File[] existing = dir.listFiles();
-                    if (existing != null) {
-                        for (File f : existing) {
-                            if (f != null && f != source && f.getName().startsWith(base + ".")) {
-                                //noinspection ResultOfMethodCallIgnored
-                                f.delete();
-                            }
-                        }
-                    }
-                    File out = new File(dir, base + "." + ext);
-                    if (!source.renameTo(out)) {
-                        //noinspection ResultOfMethodCallIgnored
-                        source.delete();
-                        return;
-                    }
-                    out.setLastModified(System.currentTimeMillis());
-                    Log.i(TAG, "cached '" + song.title + "' -> " + out.getName()
-                            + " " + out.length() + " bytes"
-                            + (compress ? " (compressed)" : " (direct)"));
-                    // 离线分析响度增益与有效首尾，写入 sidecar，供播放层套用。
-                    LoudnessMeter.Analysis a = LoudnessMeter.analyze(out);
-                    writeMeta(app, base, a);
-                    prune(app);
+                    });
                 } catch (Exception e) {
-                    Log.w(TAG, "cache store failed for " + song.title + ": " + e.getMessage());
+                    Log.w(TAG, "cache download failed: " + e.getMessage());
+                    if (part != null) part.delete();
                 } finally {
-                    IN_FLIGHT.remove(key);
+                    if (!handedOff) IN_FLIGHT.remove(key);
                 }
             }
-        });
+        };
+
+        synchronized (PENDING_RUNNABLES) {
+            PENDING_RUNNABLES.put(key, job);
+            while (PENDING_RUNNABLES.size() > 10) {
+                String eldestKey = null;
+                for (String k : PENDING_RUNNABLES.keySet()) {
+                    if (!k.equals(key)) { eldestKey = k; break; }
+                }
+                if (eldestKey == null) break;
+                Runnable oldJob = PENDING_RUNNABLES.remove(eldestKey);
+                if (oldJob != null) {
+                    DOWNLOAD_POOL.remove(oldJob);
+                    IN_FLIGHT.remove(eldestKey);
+                } else break;
+            }
+        }
+        try {
+            DOWNLOAD_POOL.execute(job);
+        } catch (Exception e) {
+            IN_FLIGHT.remove(key);
+        }
+    }
+
+    private static void finishCacheFile(Context app, Song song, String key, String base,
+                                        File part, long written, String url) {
+        try {
+            if (!part.exists() || part.length() <= 0) return;
+            int qMode = UserPrefs.cacheQualityMode(app);
+            long directLimit = qMode == 0 ? 160L : (qMode == 2 ? 320L : 256L);
+            final boolean compress = shouldCompress(written, song, directLimit);
+            File source = part;
+            String ext = AudioDownloader.extensionFor(url);
+            if (compress) {
+                File squeezed = new File(dir(app), base + ".squeezed.part");
+                int targetBitrate = qMode == 0 ? 96000 : (qMode == 2 ? 192000 : AudioCompressor.DEFAULT_BITRATE);
+                boolean ok = AudioCompressor.compress(part, squeezed,
+                        targetBitrate, SINGLE_TRANSCODE_BUDGET_MS);
+                if (ok && squeezed.length() > 64 * 1024 && squeezed.length() < written) {
+                    part.delete();
+                    source = squeezed;
+                    ext = "m4a";
+                    Log.i(TAG, "compressed '" + song.title + "' " + written + " -> " + squeezed.length());
+                } else {
+                    squeezed.delete();
+                    if (written > MAX_ENTRY_BYTES) {
+                        part.delete();
+                        Log.i(TAG, "skip caching '" + song.title + "': transcode failed & file too big");
+                        return;
+                    }
+                }
+            }
+            File[] existing = dir(app).listFiles();
+            if (existing != null) {
+                for (File f : existing) {
+                    if (f != null && f != source && f.getName().startsWith(base + ".") && !f.getName().endsWith(".songinfo")) {
+                        f.delete();
+                    }
+                }
+            }
+            File out = new File(dir(app), base + "." + ext);
+            if (!source.renameTo(out)) {
+                source.delete();
+                return;
+            }
+            out.setLastModified(System.currentTimeMillis());
+            writeSongInfo(app, base, song);
+            LoudnessMeter.Analysis a = LoudnessMeter.analyze(out);
+            writeMeta(app, base, a);
+            prune(app);
+            Log.i(TAG, "cached '" + song.title + "' -> " + out.getName() + " " + out.length());
+        } catch (Exception e) {
+            Log.w(TAG, "cache finalize failed: " + e.getMessage());
+        } finally {
+            IN_FLIGHT.remove(key);
+        }
+    }
+
+    private static void writeSongInfo(Context context, String base, Song song) {
+        try {
+            org.json.JSONObject o = new org.json.JSONObject();
+            o.put("title", song.title);
+            o.put("artist", song.artist);
+            o.put("mid", song.mid);
+            o.put("cover", song.cover);
+            o.put("durationSec", song.durationSec);
+            File f = new File(dir(context), base + ".songinfo");
+            FileOutputStream fos = new FileOutputStream(f);
+            fos.write(o.toString().getBytes("UTF-8"));
+            fos.close();
+        } catch (Exception ignored) {
+        }
+    }
+
+    static void cleanStaleParts(Context context) {
+        File dir = dir(context);
+        File[] files = dir.listFiles();
+        if (files == null) return;
+        long cutoff = System.currentTimeMillis() - 30L * 60L * 1000L;
+        for (File f : files) {
+            if (f.isFile() && f.getName().endsWith(".part") && f.lastModified() < cutoff) {
+                if (f.delete()) Log.i(TAG, "cleaned stale part: " + f.getName());
+            }
+        }
+    }
+
+    private static void cleanStalePartsThrottled(Context context) {
+        long now = System.currentTimeMillis();
+        if (now - lastOrphanCleanAt < 5L * 60L * 1000L) return;
+        lastOrphanCleanAt = now;
+        cleanStaleParts(context);
     }
 
     /**
      * 是否值得压缩：码率高于 {@link #DIRECT_KBPS}（或有声书/短视频这类时长未知但体积偏大）
      * 才重编码；码率本就很低的小文件原样缓存，省去转码耗时。
      */
-    private static boolean shouldCompress(long bytes, Song song) {
+    private static boolean shouldCompress(long bytes, Song song, long directLimitKbps) {
         long durationMs = song == null ? 0L : song.durationSec * 1000L;
-        if (durationMs > 30000L) {
-            long kbps = bytes * 8L / durationMs; // bits per ms == kbps
-            return kbps > DIRECT_KBPS;
+        if (durationMs > 0) {
+            long kbps = bytes * 8L / durationMs;
+            return kbps > directLimitKbps;
         }
-        return bytes > UNKNOWN_DURATION_COMPRESS_BYTES;
+        return bytes > 14L * 1024L * 1024L;
     }
 
     private static long download(String url, Map<String, String> headers, File part,
@@ -221,36 +306,82 @@ final class AudioCache {
         }
     }
 
-    /** 超出总预算时按最久未使用（lastModified 最旧）淘汰。 */
+    private static boolean isAudioCacheFile(File f) {
+        String n = f.getName();
+        return f.isFile() && !n.endsWith(".part") && !n.endsWith(".meta") && !n.endsWith(".songinfo");
+    }
+
+    static void pruneNow(Context context) {
+        cleanStaleParts(context);
+        prune(context);
+    }
+
     private static void prune(Context context) {
+        long budget = UserPrefs.cacheMaxMb(context) * 1024L * 1024L;
         File dir = dir(context);
         File[] files = dir.listFiles();
         if (files == null) return;
         List<File> sorted = new ArrayList<>();
-        long total = 0;
-        for (File f : files) {
-            if (!f.isFile() || f.getName().endsWith(".part") || f.getName().endsWith(".meta")) continue;
-            sorted.add(f);
-            total += f.length();
+        java.util.Set<String> favKeys = new HashSet<>();
+        for (Favorites.Entry e : Favorites.list(context)) {
+            if (e.title != null) favKeys.add(e.title.trim() + "|" + (e.artist == null ? "" : e.artist.trim()));
         }
-        if (total <= MAX_BYTES) return;
+        java.util.Set<String> favFiles = new HashSet<>();
+        for (File f : files) {
+            if (!isAudioCacheFile(f)) continue;
+            String base = baseOf(f.getName());
+            String[] info = readSongInfoTitleArtist(dir, base);
+            if (info != null && favKeys.contains(info[0] + "|" + info[1])) favFiles.add(f.getAbsolutePath());
+            sorted.add(f);
+        }
         sorted.sort((a, b) -> Long.compare(a.lastModified(), b.lastModified()));
-        for (File f : sorted) {
-            if (total <= MAX_BYTES) break;
-            long len = f.length();
-            if (f.delete()) total -= len;
+        long total = 0;
+        for (File f : sorted) total += f.length();
+        for (int pass = 0; pass < 2 && total > budget; pass++) {
+            for (File f : sorted) {
+                if (total <= budget) break;
+                if (pass == 0 && favFiles.contains(f.getAbsolutePath())) continue;
+                long len = f.length();
+                String base = baseOf(f.getName());
+                if (f.delete()) {
+                    total -= len;
+                    deleteSidecars(dir, base);
+                }
+            }
+        }
+    }
+
+    private static String baseOf(String fileName) {
+        int dot = fileName.lastIndexOf('.');
+        return dot > 0 ? fileName.substring(0, dot) : fileName;
+    }
+
+    private static void deleteSidecars(File dir, String base) {
+        new File(dir, base + ".meta").delete();
+        new File(dir, base + ".songinfo").delete();
+    }
+
+    private static String[] readSongInfoTitleArtist(File dir, String base) {
+        File f = new File(dir, base + ".songinfo");
+        if (!f.isFile()) return null;
+        try {
+            byte[] b = new byte[(int) Math.min(f.length(), 8192)];
+            InputStream in = new java.io.FileInputStream(f);
+            int n = in.read(b); in.close();
+            if (n <= 0) return null;
+            org.json.JSONObject o = new org.json.JSONObject(new String(b, 0, n, "UTF-8"));
+            return new String[]{o.optString("title", "").trim(), o.optString("artist", "").trim()};
+        } catch (Exception e) {
+            return null;
         }
     }
 
     static long totalBytes(Context context) {
+        cleanStalePartsThrottled(context);
         File[] files = dir(context).listFiles();
         if (files == null) return 0;
         long total = 0;
-        for (File f : files) {
-            if (f.isFile() && !f.getName().endsWith(".part") && !f.getName().endsWith(".meta")) {
-                total += f.length();
-            }
-        }
+        for (File f : files) if (isAudioCacheFile(f)) total += f.length();
         return total;
     }
 
@@ -258,10 +389,51 @@ final class AudioCache {
         File[] files = dir(context).listFiles();
         if (files == null) return 0;
         int count = 0;
-        for (File f : files) {
-            if (f.isFile() && !f.getName().endsWith(".part") && !f.getName().endsWith(".meta")) count++;
-        }
+        for (File f : files) if (isAudioCacheFile(f)) count++;
         return count;
+    }
+
+    static final class CachedEntry {
+        final String base;
+        final Song song;
+        final long bytes;
+        CachedEntry(String base, Song song, long bytes) { this.base = base; this.song = song; this.bytes = bytes; }
+    }
+
+    static List<CachedEntry> listCached(Context context) {
+        File dir = dir(context);
+        File[] files = dir.listFiles();
+        List<CachedEntry> out = new ArrayList<>();
+        if (files == null) return out;
+        for (File f : files) {
+            if (!isAudioCacheFile(f)) continue;
+            String base = baseOf(f.getName());
+            File infoFile = new File(dir, base + ".songinfo");
+            Song song = null;
+            if (infoFile.isFile()) {
+                try {
+                    byte[] b = new byte[(int) Math.min(infoFile.length(), 16384)];
+                    InputStream in = new java.io.FileInputStream(infoFile);
+                    int n = in.read(b); in.close();
+                    org.json.JSONObject o = new org.json.JSONObject(new String(b, 0, n, "UTF-8"));
+                    song = new Song("", o.optString("mid", ""), o.optString("title", "已缓存歌曲"),
+                            o.optString("artist", ""), "", o.optString("cover", ""), "", o.optInt("durationSec", 0));
+                } catch (Exception ignored) {
+                }
+            }
+            if (song == null) song = new Song("", "", "已缓存音频 (" + base.substring(0, 6) + ")", "本地缓存", "", "", "", 0);
+            out.add(new CachedEntry(base, song, f.length()));
+        }
+        out.sort((a, b) -> Long.compare(b.bytes, a.bytes));
+        return out;
+    }
+
+    static void removeCached(Context context, String base) {
+        if (base == null || !base.matches("[a-fA-F0-9]+")) return;
+        File dir = dir(context);
+        File[] files = dir.listFiles();
+        if (files == null) return;
+        for (File f : files) if (f.getName().startsWith(base + ".")) f.delete();
     }
 
     static void clear(Context context) {

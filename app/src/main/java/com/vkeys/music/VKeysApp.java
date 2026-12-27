@@ -17,6 +17,7 @@ public class VKeysApp extends Application {
     public void onCreate() {
         super.onCreate();
         // 主题模式是应用级状态：首次启动默认进入夜间液态玻璃色板（API 31+ 生效）。
+        if (PrivacyPolicy.isAgreed(this)) DiagLog.init(this);
         Appearance.applyThemeMode(this);
         ImageLoader.attachContext(this);
         Foreground.register(this);

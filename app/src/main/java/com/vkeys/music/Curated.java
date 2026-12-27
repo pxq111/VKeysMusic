@@ -114,8 +114,13 @@ final class Curated {
         final String albumMid;
 
         Artist(String name, String portraitId, String albumMid) {
+            this(name, portraitId, albumMid, null);
+        }
+
+        Artist(String name, String portraitId, String albumMid, String coverOverride) {
             this.name = name;
-            this.cover = PORTRAIT + portraitId + ".jpg";
+            this.cover = coverOverride != null && !coverOverride.isEmpty()
+                    ? coverOverride : PORTRAIT + portraitId + ".jpg";
             this.portraitRes = portraitResFor(name, portraitId);
             this.albumMid = albumMid == null ? "" : albumMid;
         }
@@ -153,6 +158,48 @@ final class Curated {
                 case "003zHcYF44FVEV": return R.drawable.artist_fangdatong;
                 case "000ZVS6E1f6f0d": return R.drawable.artist_yangchenglin;
                 case "001JDzPT3JdvqK": return R.drawable.artist_wanglihong;
+                case "0027pdHE4STooO": return R.drawable.artist_caiyilin;
+                case "003RVAdJ1YT5AI": return R.drawable.artist_wangxinling;
+                case "002raUWw3PXdkT": return R.drawable.artist_zhangshaohan;
+                case "003JGrNQ3RjelA": return R.drawable.artist_zhanghuimei;
+                case "003LCFXH0eodXv": return R.drawable.artist_naying;
+                case "002u0TJy47WWOj": return R.drawable.artist_linyilian;
+                case "004bsIDK0awMOv": return R.drawable.artist_xiaojingteng;
+                case "001ByAsv3XCdgm": return R.drawable.artist_tianfuzhen;
+                case "003kBi0c1ckZB4": return R.drawable.artist_chenqizhen;
+                case "002LZVMH0zc8F4": return R.drawable.artist_xujiaying;
+                case "000aw4WC2EQYTv": return R.drawable.artist_zhangliangying;
+                case "001uXFgt1kpLyI": return R.drawable.artist_rongzuer;
+                case "004GPm8B362txY": return R.drawable.artist_xietingfeng;
+                case "000Q4W691sMvLG": return R.drawable.artist_sudalv;
+                case "002pfVN53lKI7x": return R.drawable.artist_gaowuren;
+                case "000keDtj2Um0rT": return R.drawable.artist_xinkuzi;
+                case "004C8Qvh16lmb8": return R.drawable.artist_tongyang;
+                case "004WgCsE3KBddt": return R.drawable.artist_chenli;
+                case "001Lr98T0yEWAk": return R.drawable.artist_zhaolei;
+                case "000mLAT42CFWNa": return R.drawable.artist_pushu;
+                case "001oEyQf4Ub6s7": return R.drawable.artist_lijian;
+                case "002UGAkU4ZDoTZ": return R.drawable.artist_lizongsheng;
+                case "0000mFvh1jtLcz": return R.drawable.artist_zhangxinzhe;
+                case "003NThQh3ujqIo": return R.drawable.artist_zhouhuajian;
+                case "0036ERbx4IUm9V": return R.drawable.artist_wubai;
+                case "002cENGP2BtEVR": return R.drawable.artist_renxianqi;
+                case "002pUZT93gF4Cu": return R.drawable.artist_beyond;
+                case "0001v4XU1cZxPy": return R.drawable.artist_zhangguorong;
+                case "000kfe022gdaAn": return R.drawable.artist_denglijun;
+                case "003WlPvN2EvRaj": return R.drawable.artist_hanhong;
+                case "001SqkF53OEhdO": return R.drawable.artist_luhan;
+                case "002MfEld3FWp0R": return R.drawable.artist_zhangyixing;
+                case "000iM9BB2TXFqu": return R.drawable.artist_panweibo;
+                case "001IoTZp19YMDG": return R.drawable.artist_yiyangqianxi;
+                case "002ug9Ha2zYM1y": return R.drawable.artist_shanyichun;
+                case "001Iu4Dv1NzRCD": return R.drawable.artist_liuyuning;
+                case "00235pCx2tYjlq": return R.drawable.artist_xuwei;
+                case "001adLDR1SS40P": return R.drawable.artist_wangfeng;
+                case "0021sRlK1Ge1aY": return R.drawable.artist_fenghuangchuanqi;
+                case "000LExWa0hMj4m": return R.drawable.artist_yonezu;
+                case "000qrPik2w6lDr": return R.drawable.artist_taylorswift;
+                case "002T0ifq4LjAcD": return R.drawable.artist_luodayou;
                 default: return 0;
             }
         }
@@ -183,7 +230,7 @@ final class Curated {
         out.add(new Artist("张学友", "004Be55m1SJaLk", "002ElVxf43rOue"));
         out.add(new Artist("五月天", "000Sp0Bz4JXH0o", "0020I7sO0ayXhN"));
         out.add(new Artist("王菲", "000GDDuQ3sGQiT", "002dOge41xlS8x"));
-        out.add(new Artist("孙燕姿", "001pWERg3vFgg8", "004VSvF52mQoQp"));
+        out.add(new Artist("孙燕姿", "001pWERg3vFgg8", "004U2Cn83dZlWt", ART + "004U2Cn83dZlWt.jpg"));
         out.add(new Artist("许嵩", "000CK5xN3yZDJt", "002JzRQD2zjvxG"));
         out.add(new Artist("华晨宇", "002Vcz8F2hpBQj", "003tMm0y0TuewY"));
         out.add(new Artist("周深", "003fA5G40k6hKc", "0010QoRa0lV2Km"));
@@ -197,6 +244,48 @@ final class Curated {
         out.add(new Artist("方大同", "003zHcYF44FVEV", "000GvdTR0qcKh8"));
         out.add(new Artist("杨丞琳", "000ZVS6E1f6f0d", "0021CrIL2PSN3l"));
         out.add(new Artist("王力宏", "001JDzPT3JdvqK", "002ElVxf43rOue"));
+        out.add(new Artist("蔡依林", "0027pdHE4STooO", "0022ANm11dQfRY"));
+        out.add(new Artist("王心凌", "003RVAdJ1YT5AI", "001K65vv1SgkSk"));
+        out.add(new Artist("张韶涵", "002raUWw3PXdkT", "004NbEqF406qjd"));
+        out.add(new Artist("张惠妹", "003JGrNQ3RjelA", "000iHM083qltkN"));
+        out.add(new Artist("那英", "003LCFXH0eodXv", "000JYXBc1g7AxL"));
+        out.add(new Artist("林忆莲", "002u0TJy47WWOj", "001JqgRv0mRHEQ"));
+        out.add(new Artist("萧敬腾", "004bsIDK0awMOv", "0000LW7S4VSmk3"));
+        out.add(new Artist("田馥甄", "001ByAsv3XCdgm", "001RIii71KURpF"));
+        out.add(new Artist("陈绮贞", "003kBi0c1ckZB4", "000zebjW3TlPWh"));
+        out.add(new Artist("徐佳莹", "002LZVMH0zc8F4", "000cchEp2CGNEf"));
+        out.add(new Artist("张靓颖", "000aw4WC2EQYTv", "003TmXW52e0F4P"));
+        out.add(new Artist("容祖儿", "001uXFgt1kpLyI", "001dKlWy3HQmfR"));
+        out.add(new Artist("谢霆锋", "004GPm8B362txY", "004HeTmj4gTiZC"));
+        out.add(new Artist("苏打绿", "000Q4W691sMvLG", "004QF5kp0jgyba"));
+        out.add(new Artist("告五人", "002pfVN53lKI7x", "000hAGW34YY1lL"));
+        out.add(new Artist("新裤子", "000keDtj2Um0rT", "000nDYTv13VFUr"));
+        out.add(new Artist("痛仰乐队", "004C8Qvh16lmb8", "0003u8cl1Ui859"));
+        out.add(new Artist("陈粒", "004WgCsE3KBddt", "004fAhFe0fdHYF"));
+        out.add(new Artist("赵雷", "001Lr98T0yEWAk", "003QIVDT3UB8zG"));
+        out.add(new Artist("朴树", "000mLAT42CFWNa", "002aRnZM0garaC"));
+        out.add(new Artist("李健", "001oEyQf4Ub6s7", "003RVJjp1svtyz"));
+        out.add(new Artist("李宗盛", "002UGAkU4ZDoTZ", "003pvlsM2k3kE3"));
+        out.add(new Artist("张信哲", "0000mFvh1jtLcz", "003ecNHF2ZoaDe"));
+        out.add(new Artist("周华健", "003NThQh3ujqIo", "001EazG43sW9dC"));
+        out.add(new Artist("伍佰", "0036ERbx4IUm9V", "003QVFLh125yW3"));
+        out.add(new Artist("任贤齐", "002cENGP2BtEVR", "000ImUxi0n6JJH"));
+        out.add(new Artist("Beyond", "002pUZT93gF4Cu", "002qcJuX3lO3EZ"));
+        out.add(new Artist("张国荣", "0001v4XU1cZxPy", "002L00ug2SFMBD"));
+        out.add(new Artist("邓丽君", "000kfe022gdaAn", "001WsDmv2i2XJA"));
+        out.add(new Artist("韩红", "003WlPvN2EvRaj", "002GIYDv3vt4x9"));
+        out.add(new Artist("鹿晗", "001SqkF53OEhdO", "002ZXwUj3RlnVN"));
+        out.add(new Artist("张艺兴", "002MfEld3FWp0R", "000gNqgE3PDXsJ"));
+        out.add(new Artist("潘玮柏", "000iM9BB2TXFqu", "0025CwW50uC4hZ"));
+        out.add(new Artist("易烊千玺", "001IoTZp19YMDG", "003thGGq3eA5pY"));
+        out.add(new Artist("单依纯", "002ug9Ha2zYM1y", "002j0Cf12aqyOy"));
+        out.add(new Artist("刘宇宁", "001Iu4Dv1NzRCD", "002ewlWX1gPWdb"));
+        out.add(new Artist("许巍", "00235pCx2tYjlq", "000lrk6m1fk7tl"));
+        out.add(new Artist("汪峰", "001adLDR1SS40P", "001JooFP2Yu9RI"));
+        out.add(new Artist("凤凰传奇", "0021sRlK1Ge1aY", "0021YkiD1WR578"));
+        out.add(new Artist("米津玄师", "000LExWa0hMj4m", "002OR8wD3Lo3E5"));
+        out.add(new Artist("Taylor Swift", "000qrPik2w6lDr", "003HzOs42qqiQm"));
+        out.add(new Artist("罗大佑", "002T0ifq4LjAcD", "0040Ckz92mwJyz"));
         return out;
     }
 

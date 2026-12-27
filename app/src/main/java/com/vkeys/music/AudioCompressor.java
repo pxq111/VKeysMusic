@@ -36,6 +36,10 @@ final class AudioCompressor {
      *         output is deleted and false is returned (caller keeps the original instead).
      */
     static boolean compress(File input, File output, int bitRate) {
+        return compress(input, output, bitRate, MAX_WORK_MS);
+    }
+
+    static boolean compress(File input, File output, int bitRate, long maxWorkMs) {
         if (input == null || output == null || !input.isFile() || input.length() <= 0) return false;
         MediaExtractor extractor = null;
         MediaCodec decoder = null;
@@ -92,7 +96,7 @@ final class AudioCompressor {
             boolean decOutputDone = false;
             boolean encInputDone = false;
             boolean encDone = false;
-            final long deadline = SystemClock.elapsedRealtime() + MAX_WORK_MS;
+            final long deadline = SystemClock.elapsedRealtime() + (maxWorkMs > 0L ? maxWorkMs : MAX_WORK_MS);
 
             while (!encDone) {
                 if (SystemClock.elapsedRealtime() > deadline) {

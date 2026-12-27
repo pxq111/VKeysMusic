@@ -112,6 +112,7 @@ public class PlaybackService extends Service {
     private static final long FALLBACK_STAGGER_MS = 1200L;
 
     public static final String ACTION_PLAY = "com.vkeys.music.action.PLAY";
+    public static final String ACTION_APPLY_AUDIO_GUARD = "com.vkeys.music.action.APPLY_AUDIO_GUARD";
     public static final String ACTION_TOGGLE = "com.vkeys.music.action.TOGGLE";
     public static final String ACTION_SEEK = "com.vkeys.music.action.SEEK";
     public static final String ACTION_STOP = "com.vkeys.music.action.STOP";
@@ -119,6 +120,7 @@ public class PlaybackService extends Service {
     public static final String ACTION_PREV = "com.vkeys.music.action.PREV";
     public static final String ACTION_TOGGLE_OVERLAY = "com.vkeys.music.action.TOGGLE_OVERLAY";
     public static final String ACTION_SHOW_OVERLAY = "com.vkeys.music.action.SHOW_OVERLAY";
+    public static final String ACTION_REFRESH_OVERLAY_STYLE = "com.vkeys.music.action.REFRESH_OVERLAY_STYLE";
     public static final String ACTION_HIDE_OVERLAY = "com.vkeys.music.action.HIDE_OVERLAY";
     public static final String ACTION_TOGGLE_OVERLAY_LOCK =
             "com.vkeys.music.action.TOGGLE_OVERLAY_LOCK";
@@ -154,6 +156,8 @@ public class PlaybackService extends Service {
     /** 切换自动 EQ（EXTRA_EQ_AUTO）。 */
     public static final String ACTION_SET_EQ_AUTO = "com.vkeys.music.action.SET_EQ_AUTO";
     public static final String EXTRA_EQ_AUTO = "eq_auto";
+    public static final String ACTION_SET_EQ_CUSTOM = "com.vkeys.music.action.SET_EQ_CUSTOM";
+    public static final String EXTRA_EQ_GAINS = "eq_custom_gains";
     /** 队列编辑：把 EXTRA_QUEUE_FROM 位置的歌曲移到 EXTRA_QUEUE_TO。 */
     public static final String ACTION_QUEUE_MOVE = "com.vkeys.music.action.QUEUE_MOVE";
     /** 队列编辑：删除 EXTRA_QUEUE_INDEX 位置的歌曲。 */
@@ -451,6 +455,17 @@ public class PlaybackService extends Service {
                 fadeOutAndPause();
                 return;
             }
+            if (sleepRemainingMs <= 300000L
+                    && UserPrefs.sp(PlaybackService.this).getBoolean("sleep_fade_5m", true)) {
+                MediaPlayer cur = activePlayer();
+                if (cur != null && playing) {
+                    try {
+                        float k = Math.max(0.08f, sleepRemainingMs / 300000f);
+                        cur.setVolume(effectiveVolume() * k, effectiveVolume() * k);
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
             broadcastState(false);
             mainHandler.postDelayed(this, 1000L);
         }
@@ -470,6 +485,15 @@ public class PlaybackService extends Service {
     private String degradedSourceName = "";
     private long degradedDeltaMs = 0;
 
+    private boolean isScreenInteractive() {
+        try {
+            android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
+            return pm == null || pm.isInteractive();
+        } catch (Exception e) {
+            return true;
+        }
+    }
+
     private final Runnable ticker = new Runnable() {
         @Override
         public void run() {
@@ -480,14 +504,17 @@ public class PlaybackService extends Service {
                 if (durationMs <= 0) durationMs = active.getDuration();
             } catch (Exception ignored) {
             }
-            overlay.setPosition(lastPositionMs);
+            boolean screenOn = isScreenInteractive();
+            if (overlay.isShowing()) overlay.setPosition(lastPositionMs);
             // Keep the saved offset close to reality without writing on every tick.
             savePositionThrottled();
-            broadcastState(false);
+            // 熄屏播放时无需每 400ms 唤醒 UI 刷新进度条（通知栏/锁屏进度由系统时钟推进）。
+            if (screenOn || overlay.isShowing()) broadcastState(false);
             // Crossfade is decided on the tick, before the natural onCompletion fires. When it
             // actually starts it re-posts the ticker itself, so stop this run's chained post.
             if (maybeStartCrossfade()) return;
-            if (playing) mainHandler.postDelayed(this, 400L);
+            if (playing) mainHandler.postDelayed(this, screenOn && Foreground.isForeground()
+                    ? 400L : (crossfadeMs > 0 ? 600L : (screenOn ? 800L : 1200L)));
         }
     };
 
@@ -572,12 +599,23 @@ public class PlaybackService extends Service {
     }
 
     /** 耳机/蓝牙断开时系统发出 BECOMING_NOISY，自动暂停避免外放尴尬。 */
+    private boolean eqDeviceReceiverRegistered = false;
+    private final BroadcastReceiver eqDeviceReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(android.content.Context context, Intent intent) {
+            if (audioEffects != null) {
+                AudioEffects.applySavedDeviceProfile(PlaybackService.this, audioEffects);
+            }
+        }
+    };
+
     private final BroadcastReceiver noisyReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
             if (intent == null || !AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) {
                 return;
             }
+            if (!readNoisyPauseEnabled(context)) return;
             mainHandler.post(() -> {
                 if (playing) {
                     Log.i(TAG, "audio becoming noisy: pausing to avoid speaker playback");
@@ -663,20 +701,150 @@ public class PlaybackService extends Service {
         VolumeRamp.ramp(mp, from, to, on ? 250 : 400, mainHandler, VolumeRamp.LINEAR, null);
     }
 
+    private static final String KEY_NOISY_PAUSE = "noisy_pause_enabled";
+    private static final String KEY_CROSS_APP_MODE = "cross_app_mode";
+    private static final String KEY_BT_AUTO_RESUME = "bt_auto_resume";
+    private static final String KEY_RESUME_AFTER_INTERRUPT = "resume_after_interrupt";
+
+    static boolean readNoisyPauseEnabled(android.content.Context c) {
+        return c.getApplicationContext().getSharedPreferences(PREFS_AUDIO_FX, MODE_PRIVATE)
+                .getBoolean(KEY_NOISY_PAUSE, true);
+    }
+    static void writeNoisyPauseEnabled(android.content.Context c, boolean on) {
+        c.getApplicationContext().getSharedPreferences(PREFS_AUDIO_FX, MODE_PRIVATE)
+                .edit().putBoolean(KEY_NOISY_PAUSE, on).apply();
+    }
+    static int readCrossAppMode(android.content.Context c) {
+        return c.getApplicationContext().getSharedPreferences(PREFS_AUDIO_FX, MODE_PRIVATE)
+                .getInt(KEY_CROSS_APP_MODE, 0);
+    }
+    static void writeCrossAppMode(android.content.Context c, int mode) {
+        c.getApplicationContext().getSharedPreferences(PREFS_AUDIO_FX, MODE_PRIVATE)
+                .edit().putInt(KEY_CROSS_APP_MODE, mode).apply();
+    }
+    static boolean readBtAutoResume(android.content.Context c) {
+        return c.getApplicationContext().getSharedPreferences(PREFS_AUDIO_FX, MODE_PRIVATE)
+                .getBoolean(KEY_BT_AUTO_RESUME, false);
+    }
+    static void writeBtAutoResume(android.content.Context c, boolean on) {
+        c.getApplicationContext().getSharedPreferences(PREFS_AUDIO_FX, MODE_PRIVATE)
+                .edit().putBoolean(KEY_BT_AUTO_RESUME, on).apply();
+    }
+    static boolean readResumeAfterInterrupt(android.content.Context c) {
+        return c.getApplicationContext().getSharedPreferences(PREFS_AUDIO_FX, MODE_PRIVATE)
+                .getBoolean(KEY_RESUME_AFTER_INTERRUPT, true);
+    }
+    static void writeResumeAfterInterrupt(android.content.Context c, boolean on) {
+        c.getApplicationContext().getSharedPreferences(PREFS_AUDIO_FX, MODE_PRIVATE)
+                .edit().putBoolean(KEY_RESUME_AFTER_INTERRUPT, on).apply();
+    }
+
+    /** crossAppMode：0=跟随系统原逻辑，1=只压低不暂停，2=暂停并在对方音乐停止后自动接着播。 */
+    private volatile boolean pausedByCrossApp = false;
+    private volatile boolean pausedByInterrupt = false;
+    private int interruptResumePosMs = 0;
+    private long crossAppWatchDeadline = 0L;
+    private final Runnable crossAppResumeTick = new Runnable() {
+        @Override public void run() {
+            if (!pausedByCrossApp || readCrossAppMode(PlaybackService.this) != 2) return;
+            if (System.currentTimeMillis() > crossAppWatchDeadline) {
+                pausedByCrossApp = false;
+                return;
+            }
+            boolean otherActive = false;
+            try { otherActive = audioManager != null && audioManager.isMusicActive(); } catch (Exception ignored) { }
+            if (!otherActive && !playing) {
+                resumeAfterCrossApp();
+            } else {
+                mainHandler.postDelayed(this, 1500L);
+            }
+        }
+    };
+    private void scheduleCrossAppWatch() {
+        crossAppWatchDeadline = System.currentTimeMillis() + 30L * 60L * 1000L;
+        mainHandler.removeCallbacks(crossAppResumeTick);
+        mainHandler.postDelayed(crossAppResumeTick, 1500L);
+    }
+    private void resumeAfterCrossApp() {
+        pausedByCrossApp = false;
+        mainHandler.removeCallbacks(crossAppResumeTick);
+        if (!playing && prepared) togglePlayback();
+    }
+
+    private BroadcastReceiver btAutoResumeReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (intent == null || !"android.bluetooth.device.action.ACL_CONNECTED".equals(intent.getAction())) return;
+            mainHandler.post(() -> {
+                if (!playing && prepared && !pausedByCrossApp) togglePlayback();
+            });
+        }
+    };
+    private boolean btReceiverRegistered = false;
+
+    private void applyAudioGuardSettings() {
+        // 若切换模式时仍处于外部应用导致的暂停/压低中，先复位到正常状态
+        if (pausedByCrossApp) resumeAfterCrossApp();
+        mainHandler.removeCallbacks(crossAppResumeTick);
+        try {
+            if (readBtAutoResume(this) && !btReceiverRegistered) {
+                registerReceiver(btAutoResumeReceiver,
+                        new IntentFilter("android.bluetooth.device.action.ACL_CONNECTED"));
+                btReceiverRegistered = true;
+            } else if (!readBtAutoResume(this) && btReceiverRegistered) {
+                unregisterReceiver(btAutoResumeReceiver);
+                btReceiverRegistered = false;
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "bt auto resume receiver failed: " + e.getMessage());
+        }
+    }
+
     private final AudioManager.OnAudioFocusChangeListener focusListener =
             new AudioManager.OnAudioFocusChangeListener() {
                 @Override
                 public void onAudioFocusChange(int focusChange) {
+                    final int mode = readCrossAppMode(PlaybackService.this);
                     if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
-                        // Permanent loss (another player took over): stop for real.
-                        mainHandler.post(() -> pauseInternal());
+                        pausedByInterrupt = false;
+                        mainHandler.post(() -> {
+                            if (mode == 2 && playing) {
+                                pausedByCrossApp = true;
+                                pauseInternal();
+                                scheduleCrossAppWatch();
+                            } else if (mode == 1) {
+                                duck(true);
+                            } else {
+                                pauseInternal();
+                            }
+                        });
                     } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
                             || focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
-                        // Transient: duck instead of a hard stop, so navigation prompts and
-                        // notifications don't cut the music abruptly.
-                        mainHandler.post(() -> duck(true));
+                        mainHandler.post(() -> {
+                            // 来电 / 微信语音等临时打断：立即暂停并记住秒数，对方挂断后从原位续播
+                            if (readResumeAfterInterrupt(PlaybackService.this) && playing && !pausedByCrossApp) {
+                                pausedByInterrupt = true;
+                                interruptResumePosMs = lastPositionMs;
+                                pauseInternal();
+                            } else if (mode == 2 && playing) {
+                                pausedByCrossApp = true;
+                                pauseInternal();
+                                scheduleCrossAppWatch();
+                            } else {
+                                duck(true);
+                            }
+                        });
                     } else if (focusChange == AudioManager.AUDIOFOCUS_GAIN) {
-                        mainHandler.post(() -> duck(false));
+                        mainHandler.post(() -> {
+                            if (pausedByInterrupt && readResumeAfterInterrupt(PlaybackService.this)) {
+                                pausedByInterrupt = false;
+                                duck(false);
+                                if (!playing && prepared) {
+                                    if (interruptResumePosMs > 0) seekTo(interruptResumePosMs);
+                                    togglePlayback();
+                                }
+                            } else if (pausedByCrossApp && mode == 2) resumeAfterCrossApp();
+                            else duck(false);
+                        });
                     }
                 }
             };
@@ -706,7 +874,19 @@ public class PlaybackService extends Service {
         // 所有播放器共享一个 audio session，EQ 只需一个实例即可全局生效。
         audioSessionId = AudioEffects.newSharedSessionId(this);
         audioEffects = AudioEffects.get(audioSessionId);
-        if (audioEffects != null) audioEffects.applyPreset(AudioEffects.loadPreset(this));
+        if (audioEffects != null) {
+            audioEffects.setCustomGains(AudioEffects.loadCustomGains(this));
+            audioEffects.applyPreset(AudioEffects.loadPreset(this));
+        }
+        try {
+            IntentFilter eqFilter = new IntentFilter();
+            eqFilter.addAction("android.bluetooth.a2dp.action.CONNECTION_STATE_CHANGED");
+            eqFilter.addAction(AudioManager.ACTION_HEADSET_PLUG);
+            registerReceiver(eqDeviceReceiver, eqFilter);
+            eqDeviceReceiverRegistered = true;
+        } catch (Exception e) {
+            Log.w(TAG, "register eq device receiver failed: " + e.getMessage());
+        }
         try {
             registerReceiver(noisyReceiver,
                     new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY));
@@ -738,7 +918,7 @@ public class PlaybackService extends Service {
         if (!restoredOverlay) {
             restoredOverlay = true;
             // 应用在前台时不弹悬浮歌词；切到后台后由 foregroundWatcher 自动显示。
-            if (overlay.isEnabledInPrefs() && !Foreground.isForeground()) overlay.show();
+            applyOverlayVisibilityNow();
         }
 
         if (intent == null) {
@@ -748,12 +928,16 @@ public class PlaybackService extends Service {
 
         switch (action) {
             case ACTION_PLAY:
+                pausedByCrossApp = false;
+                pausedByInterrupt = false;
                 playFromIntent(intent);
                 break;
             case ACTION_RESUME_LAST:
                 resumeLastSession();
                 break;
             case ACTION_TOGGLE:
+                pausedByCrossApp = false;
+                pausedByInterrupt = false;
                 togglePlayback();
                 break;
             case ACTION_SEEK:
@@ -767,6 +951,9 @@ public class PlaybackService extends Service {
                 break;
             case ACTION_TOGGLE_OVERLAY:
                 toggleOverlay();
+                break;
+            case ACTION_REFRESH_OVERLAY_STYLE:
+                if (overlay != null) overlay.refreshAppearance();
                 break;
             case ACTION_SHOW_OVERLAY:
                 showOverlay();
@@ -817,8 +1004,20 @@ public class PlaybackService extends Service {
                 AudioEffects.setAuto(this, intent.getBooleanExtra(EXTRA_EQ_AUTO, false));
                 setEqPreset(intent.getIntExtra(EXTRA_EQ_PRESET, AudioEffects.PRESET_OFF));
                 break;
+            case ACTION_SET_EQ_CUSTOM:
+                int[] customGains = intent.getIntArrayExtra(EXTRA_EQ_GAINS);
+                if (customGains != null) {
+                    AudioEffects.saveCustomGains(this, customGains);
+                    if (audioEffects != null) audioEffects.setCustomGains(customGains);
+                }
+                AudioEffects.setAuto(this, false);
+                setEqPreset(AudioEffects.PRESET_CUSTOM);
+                break;
             case ACTION_SET_EQ_AUTO:
                 setEqAuto(intent.getBooleanExtra(EXTRA_EQ_AUTO, true));
+                break;
+            case ACTION_APPLY_AUDIO_GUARD:
+                applyAudioGuardSettings();
                 break;
             case ACTION_SYNC:
                 broadcastState(true);
@@ -935,15 +1134,21 @@ public class PlaybackService extends Service {
     private final Runnable foregroundWatcher = new Runnable() {
         @Override
         public void run() {
-            if (overlay == null) return;
-            if (Foreground.isForeground()) {
-                if (overlay.isShowing()) overlay.hideTransient();
-            } else if (overlay.isEnabledInPrefs() && !overlay.isShowing()) {
-                overlay.show();
-            }
+            applyOverlayVisibilityNow();
             broadcastState(false);
         }
     };
+
+    /** 桌面歌词：仅在开启开关、App 在后台且正在播放时显示；暂停或回前台隐藏但保留用户开关。 */
+    private void applyOverlayVisibilityNow() {
+        if (overlay == null) return;
+        boolean shouldShow = overlay.isEnabledInPrefs() && !Foreground.isForeground() && playing;
+        if (shouldShow) {
+            if (!overlay.isShowing()) overlay.show();
+        } else if (overlay.isShowing()) {
+            overlay.hideTransient();
+        }
+    }
 
     /**
      * Plays one downloaded file directly from storage.
@@ -1046,11 +1251,16 @@ public class PlaybackService extends Service {
         }
         bypassNegativeCache = false;
         currentSong = song;
+        try {
+            DiagLog.log("play", "切歌: " + song.title + " - " + song.artist + " mid=" + song.mid);
+        } catch (Throwable ignored) {
+        }
         // 每首歌默认中性增益；只有缓存命中分支会用离线测得的增益覆盖它。
         loudnessGain = 1f;
         cacheEffectiveEndMs = -1;
         // 自动 EQ 下先回到手动预设（无画像的歌不该顶着上一首的预设），缓存命中再覆盖。
-        if (audioEffects != null && AudioEffects.isAuto(this)) {
+        if (audioEffects != null && !AudioEffects.applySavedDeviceProfile(this, audioEffects)
+                && AudioEffects.isAuto(this)) {
             audioEffects.applyPreset(AudioEffects.loadPreset(this));
         }
         // The preload window follows the queue position, not the song: every entry point above
@@ -1155,7 +1365,8 @@ public class PlaybackService extends Service {
             loudnessGain = readLoudnessEnabled(this) ? AudioCache.gainFor(this, song) : 1f;
             cacheEffectiveEndMs = AudioCache.effectiveEndMs(this, song);
             // 自动 EQ：按这首歌的声学画像套预设；画像缺失则维持当前（手动/关闭）预设。
-            if (audioEffects != null && AudioEffects.isAuto(this)) {
+            if (audioEffects != null && !AudioEffects.applySavedDeviceProfile(this, audioEffects)
+                    && AudioEffects.isAuto(this)) {
                 int autoPreset = AudioCache.autoEqFor(this, song);
                 if (autoPreset >= 0 && autoPreset < AudioEffects.PRESET_NAMES.length) {
                     audioEffects.applyPreset(autoPreset);
@@ -1452,6 +1663,14 @@ public class PlaybackService extends Service {
      */
     private void backgroundLyrics(final Song song, final int gen) {
         if (networkExecutor == null) return;
+        // 歌词离线囤词：先放本地已缓存的歌词，断网/地铁里也能秒出逐字歌词；
+        // 之后照常竞速，联网时拿到更准的 QQ 源再自动替换。
+        String cachedLrc = loadCachedLyrics(song);
+        if (!cachedLrc.isEmpty()) {
+            mainHandler.post(() -> {
+                if (gen == generation && lyrics.isEmpty()) applyLyrics(cachedLrc);
+            });
+        }
         // 一开播就并发向可信源要歌词（酷我/网易云/QQ），先用最快返回结果，QQ 回来再比对替换。
         startLyricRace(song, gen);
         networkExecutor.execute(new Runnable() {
@@ -2885,8 +3104,10 @@ public class PlaybackService extends Service {
                     }
                     // Degraded mode: the stream is audible but its timeline does not match the
                     // original recording, so the UI must stop auto-following the lyrics.
-                    durationMismatch = lastResort;
-                    if (lastResort) {
+                    // 时长不匹配不再作为「仅供预览」限制：最后兜底的单一音源也按正常播放处理，
+                    // 歌词页保持自动跟随与正常展示（用户 2026-12-26 要求移除该功能）。
+                    durationMismatch = false;
+                    if (false && lastResort) {
                         degradedSourceName = source.name;
                         degradedDeltaMs = expected > 0 ? Math.abs(actual - expected) : 0L;
                         Log.w(TAG, "playing DEGRADED stream source=" + source.name
@@ -2988,7 +3209,7 @@ public class PlaybackService extends Service {
                             : new NowPlaying(url, playbackHeaders(source), currentSong);
                     // 播放成功即异步把音频落盘，下次同一首歌直接本地直出。
                     // 只缓存完整正片：试听片段与降级替代流不进缓存。
-                    if (!lastResort && !clip && source != CACHE_SOURCE) {
+                    if (!clip && source != CACHE_SOURCE && UserPrefs.allowAutoCache(PlaybackService.this)) {
                         AudioCache.storeAsync(PlaybackService.this, currentSong, url,
                                 playbackHeaders(source));
                     }
@@ -3095,6 +3316,12 @@ public class PlaybackService extends Service {
     private void onAttemptFailed(MusicSource source, int gen, int sourceIndex,
                                  int failedUrlIndex, String reason, boolean lastResort) {
         if (gen != generation) return;
+        try {
+            DiagLog.log("source_fail", (source != null ? source.name : "?") + " | " + reason
+                    + (lastResort ? " (lastResort)" : "") + " | 歌曲="
+                    + (currentSong != null ? currentSong.title : "?"));
+        } catch (Throwable ignored) {
+        }
         // Remember the exact link that failed, never the platform: a dead CDN URL is evidence
         // about that one URL only. The next play of this song skips it and still asks the same
         // source for its other versions.
@@ -3347,12 +3574,14 @@ public class PlaybackService extends Service {
     private void setEqPreset(int preset) {
         AudioEffects.savePreset(this, preset);
         if (audioEffects != null) audioEffects.applyPreset(preset);
+        AudioEffects.saveDeviceProfile(this);
         broadcastState(false);
     }
 
     /** 切换自动 EQ。开启时按当前歌曲画像套预设；关闭时回到手动预设。 */
     private void setEqAuto(boolean on) {
         AudioEffects.setAuto(this, on);
+        AudioEffects.saveDeviceProfile(this);
         if (audioEffects != null) {
             int preset = on ? autoEqForCurrentSong() : AudioEffects.loadPreset(this);
             audioEffects.applyPreset(preset);
@@ -3381,12 +3610,20 @@ public class PlaybackService extends Service {
      */
     private void setSleepTimer(int minutes) {
         mainHandler.removeCallbacks(sleepTicker);
+        MediaPlayer cur = activePlayer();
+        if (cur != null && playing) {
+            try { cur.setVolume(effectiveVolume(), effectiveVolume()); } catch (Exception ignored) {}
+        }
         if (minutes == 0) {
             sleepMode = 0;
             sleepRemainingMs = 0L;
             sleepDeadline = 0L;
         } else if (minutes == -1) {
             sleepMode = 2;
+            sleepRemainingMs = 0L;
+            sleepDeadline = 0L;
+        } else if (minutes == -2) {
+            sleepMode = 3;
             sleepRemainingMs = 0L;
             sleepDeadline = 0L;
         } else {
@@ -3419,6 +3656,10 @@ public class PlaybackService extends Service {
 
     private void cancelSleepTimer() {
         mainHandler.removeCallbacks(sleepTicker);
+        MediaPlayer cur = activePlayer();
+        if (cur != null && playing) {
+            try { cur.setVolume(effectiveVolume(), effectiveVolume()); } catch (Exception ignored) {}
+        }
         sleepMode = 0;
         sleepRemainingMs = 0L;
         sleepDeadline = 0L;
@@ -3482,10 +3723,22 @@ public class PlaybackService extends Service {
      * find another track, sequential stops. Every branch keeps the queue and index in sync so the
      * UI's next/previous state stays truthful.
      */
+    /** 睡眠「播完本批歌」：顺序/循环队列走到最后一首、单曲循环或队列将回绕时结束。 */
+    private boolean isQueueEndForSleep() {
+        if (queue.isEmpty() || queueIndex < 0) return true;
+        if (queue.size() == 1 || queueIndex >= queue.size() - 1) return true;
+        try {
+            int next = playMode.nextIndex(queueIndex, queue.size(), random);
+            return next < 0 || next <= queueIndex;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     private void onTrackFinished(int gen) {
         if (gen != generation) return;
         // 睡眠定时"播完当前曲"：本曲结束就停，不再进下一首。
-        if (sleepMode == 2) {
+        if (sleepMode == 2 || (sleepMode == 3 && isQueueEndForSleep())) {
             cancelSleepTimer();
             playing = false;
             prepared = false;
@@ -3662,12 +3915,31 @@ public class PlaybackService extends Service {
      * still opened by the player when the song actually starts.</p>
      */
     private void schedulePreload(final int center) {
+        if (!UserPrefs.allowAutoPreload(this)) return;
         List<Song> snapshot = new ArrayList<>(queue);
         PreloadCache.get().schedule(snapshot, center,
                 song -> !song.isLocalFile() && song.hasMid(),
                 this::resolveForPreload);
         // The next track gets a second treatment the window cannot give it: a live player.
         scheduleWarm(snapshot, center);
+        // 音乐档案预热：当前曲稳定播放 4 秒后，后台预拉下一首的专辑文案，并按流量策略预分析下一首音轨参数
+        final int warmCenter = center;
+        mainHandler.postDelayed(() -> {
+            try {
+                if (!serviceRunning || queue == null || queue.isEmpty()) return;
+                int cur = queueIndex;
+                if (cur < 0 || cur >= queue.size()) return;
+                int nextIdx = playMode.nextIndex(cur, queue.size(), random);
+                if (nextIdx < 0 || nextIdx >= queue.size()) nextIdx = (cur + 1) % queue.size();
+                Song next = queue.get(nextIdx);
+                if (next == null) return;
+                MusicDossierApi.warmUpAsync(PlaybackService.this, next);
+                if (UserPrefs.allowAutoPreload(PlaybackService.this) && !next.isLocalFile()) {
+                    AudioFeatureAnalyzer.warmUpAsync(PlaybackService.this, next);
+                }
+            } catch (Throwable ignored) {
+            }
+        }, 4000L);
     }
 
     /**
@@ -3853,6 +4125,10 @@ public class PlaybackService extends Service {
 
     private void applyLyrics(String rawLrc) {
         lyricText = rawLrc == null ? "" : rawLrc;
+        // 歌词离线囤词：凡成功拿到的歌词都落一份到应用私有目录，下次离线直接可用。
+        if (!lyricText.trim().isEmpty() && currentSong != null) {
+            saveCachedLyrics(currentSong, lyricText);
+        }
         lyrics = parseLyricsWithShift(lyricText, lyricShiftMs);
         overlay.setLyrics(lyrics);
         overlay.setPosition(lastPositionMs);
@@ -3866,6 +4142,52 @@ public class PlaybackService extends Service {
             alignLyricsToAudio(activeStreamSource, activeStreamUrl, generation);
         }
         broadcastState(true);
+    }
+
+    // ---------------------------------------------------------------------------------
+    // 歌词离线囤词：按歌曲身份缓存 LRC/YRC（含 <<<VKEYS_TRANS>>> 译文），应用私有目录
+    // ---------------------------------------------------------------------------------
+
+    private File lyricCacheFile(Song song) {
+        if (song == null) return null;
+        String seed = (song.mid == null ? "" : song.mid) + "|" + (song.id == null ? "" : song.id)
+                + "|" + (song.title == null ? "" : song.title) + "|" + (song.artist == null ? "" : song.artist);
+        try {
+            byte[] dig = java.security.MessageDigest.getInstance("MD5")
+                    .digest(seed.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder();
+            for (byte b : dig) hex.append(String.format("%02x", b & 0xFF));
+            File dir = new File(getFilesDir(), "lyrics");
+            if (!dir.exists()) dir.mkdirs();
+            return new File(dir, hex.substring(0, 24) + ".lrc");
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void saveCachedLyrics(Song song, String text) {
+        File f = lyricCacheFile(song);
+        if (f == null) return;
+        try {
+            java.io.FileOutputStream fos = new java.io.FileOutputStream(f, false);
+            fos.write(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            fos.close();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private String loadCachedLyrics(Song song) {
+        File f = lyricCacheFile(song);
+        if (f == null || !f.isFile()) return "";
+        try {
+            byte[] b = new byte[(int) Math.min(f.length(), 512 * 1024)];
+            java.io.FileInputStream fis = new java.io.FileInputStream(f);
+            int n = fis.read(b);
+            fis.close();
+            return n > 0 ? new String(b, 0, n, java.nio.charset.StandardCharsets.UTF_8) : "";
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     /** Parses the LRC/YRC, attaches translations, and applies an intro shift. */
@@ -4613,6 +4935,13 @@ public class PlaybackService extends Service {
     }
 
     private void broadcastState(boolean includeLyrics) {
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            applyOverlayVisibilityNow();
+        } else {
+            mainHandler.post(new Runnable() {
+                @Override public void run() { applyOverlayVisibilityNow(); }
+            });
+        }
         Intent state = new Intent(BROADCAST_STATE);
         state.setPackage(getPackageName());
         state.putExtra(EXTRA_PLAYING, playing);
@@ -4787,12 +5116,26 @@ public class PlaybackService extends Service {
         PreloadCache.get().shutdown();
         PrewarmPlayer.get().reset("服务销毁");
         if (audioEffects != null) audioEffects.release();
+        if (eqDeviceReceiverRegistered) {
+            try {
+                unregisterReceiver(eqDeviceReceiver);
+            } catch (Exception ignored) {
+            }
+            eqDeviceReceiverRegistered = false;
+        }
         if (noisyRegistered) {
             try {
                 unregisterReceiver(noisyReceiver);
             } catch (Exception ignored) {
             }
             noisyRegistered = false;
+        }
+        mainHandler.removeCallbacks(crossAppResumeTick);
+        pausedByCrossApp = false;
+        pausedByInterrupt = false;
+        if (btReceiverRegistered) {
+            try { unregisterReceiver(btAutoResumeReceiver); } catch (Exception ignored) { }
+            btReceiverRegistered = false;
         }
         super.onDestroy();
     }

@@ -2,6 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 听歌识曲（录 8 秒环境音乐上传比对） -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
@@ -46,6 +50,28 @@
             android:exported="false"
             android:launchMode="singleTop"
             android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".HubActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".WebsiteActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".RecognizeActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".ListenReportActivity"
+            android:exported="false" />
+
+        <!-- 2027 元旦特别页：离线 HTML 内嵌 WebView，竖屏全屏。 -->
+        <activity
+            android:name=".NewYearActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
 
         <activity
             android:name=".SearchActivity"
@@ -95,6 +121,10 @@
 
         <activity
             android:name=".MineActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".PrivacyActivity"
             android:exported="false" />
 
         <activity

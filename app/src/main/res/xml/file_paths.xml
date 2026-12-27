@@ -4,4 +4,10 @@
     <external-files-path
         name="update_apk"
         path="update/" />
+    <external-files-path
+        name="diag_logs"
+        path="diag/" />
+    <external-files-path
+        name="shared_files"
+        path="shared/" />
 </paths>

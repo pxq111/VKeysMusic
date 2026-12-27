@@ -53,6 +53,7 @@ public class DiscoverActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_discover);
+        ScreenSize.adaptBottomDock(this);
         // The loader needs a context to open content:// artwork for downloaded songs.
         ImageLoader.attachContext(this);
         executor = Executors.newSingleThreadExecutor();
@@ -62,6 +63,8 @@ public class DiscoverActivity extends Activity {
         list.setAdapter(adapter);
         list.setItemAnimator(null);
         findViewById(R.id.discoverRetry).setOnClickListener(v -> load());
+        TabNav.hideBack(this, R.id.discoverBack);
+        TabNav.bind(this, TabNav.LOCAL);
         load();
     }
 

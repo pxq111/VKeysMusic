@@ -70,11 +70,24 @@ final class OfficialGroup {
         if (last > 0 && now - last < INTERVAL_MS) return;
         activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .edit().putLong(KEY_LAST_SHOWN, now).apply();
-        show(activity);
+        showNotice(activity);
     }
 
-    /** 展示双 Tab 公告弹窗（启动自动弹与「我的」页入口共用）。 */
+    /** 独立宣群公告弹窗（启动自动弹与「我的 → 官方群」入口使用，不再与分享应用挤 Tab）。 */
+    static void showNotice(final Activity activity) {
+        openSingle(activity, true, true);
+    }
+
+    /** 独立分享应用弹窗（「我的 → 分享应用」入口使用）。 */
+    static void showShare(final Activity activity) {
+        openSingle(activity, false, false);
+    }
+
     static void show(final Activity activity) {
+        showNotice(activity);
+    }
+
+    private static void openSingle(final Activity activity, final boolean groupMode, boolean fromAuto) {
         if (activity == null || activity.isFinishing()) return;
         final int accent = ThemeColors.accent(activity);
         final Dialog dialog = new Dialog(activity);
@@ -115,55 +128,19 @@ final class OfficialGroup {
         topRow.addView(close);
         root.addView(topRow);
 
-        // Tab 切换：宣群公告 / 分享应用
-        final LinearLayout tabRow = new LinearLayout(activity);
-        tabRow.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams tabRowLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        tabRowLp.topMargin = dp(activity, 12);
-        final TextView tabGroup = new TextView(activity);
-        tabGroup.setText("宣群公告");
-        tabGroup.setGravity(Gravity.CENTER);
-        tabGroup.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        tabGroup.setPadding(0, dp(activity, 9), 0, dp(activity, 9));
-        LinearLayout.LayoutParams tabLp1 = new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        tabRow.addView(tabGroup, tabLp1);
-        final TextView tabShare = new TextView(activity);
-        tabShare.setText("分享应用");
-        tabShare.setGravity(Gravity.CENTER);
-        tabShare.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        tabShare.setPadding(0, dp(activity, 9), 0, dp(activity, 9));
-        LinearLayout.LayoutParams tabLp2 = new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        tabLp2.leftMargin = dp(activity, 8);
-        tabRow.addView(tabShare, tabLp2);
-        root.addView(tabRow, tabRowLp);
-
-        final LinearLayout groupPage = buildGroupPage(activity, dialog, accent);
-        final LinearLayout sharePage = buildSharePage(activity, dialog, accent);
-        root.addView(groupPage);
-        root.addView(sharePage);
-
-        final Runnable styleTabs = () -> {
-            boolean group = groupPage.getVisibility() == LinearLayout.VISIBLE;
-            styleTab(activity, tabGroup, group, accent);
-            styleTab(activity, tabShare, !group, accent);
-        };
-        tabGroup.setOnClickListener(v -> {
-            groupPage.setVisibility(LinearLayout.VISIBLE);
-            sharePage.setVisibility(LinearLayout.GONE);
-            styleTabs.run();
-        });
-        tabShare.setOnClickListener(v -> {
-            groupPage.setVisibility(LinearLayout.GONE);
-            sharePage.setVisibility(LinearLayout.VISIBLE);
-            styleTabs.run();
-        });
-        styleTabs.run();
+        if (groupMode) {
+            badge.setText("宣群公告");
+            LinearLayout groupPage = buildGroupPage(activity, dialog, accent);
+            root.addView(groupPage);
+        } else {
+            badge.setText("分享应用");
+            LinearLayout sharePage = buildSharePage(activity, dialog, accent);
+            sharePage.setVisibility(android.view.View.VISIBLE);
+            root.addView(sharePage);
+        }
 
         TextView later = new TextView(activity);
-        later.setText("暂不查看");
+        later.setText("关闭");
         later.setGravity(Gravity.CENTER);
         later.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         later.setTextColor(activity.getColor(R.color.text_muted));
@@ -305,7 +282,7 @@ final class OfficialGroup {
     private static LinearLayout buildSharePage(Activity activity, Dialog dialog, int accent) {
         LinearLayout page = new LinearLayout(activity);
         page.setOrientation(LinearLayout.VERTICAL);
-        page.setVisibility(LinearLayout.GONE);
+        page.setVisibility(LinearLayout.VISIBLE);
         LinearLayout.LayoutParams pageLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         pageLp.topMargin = dp(activity, 12);

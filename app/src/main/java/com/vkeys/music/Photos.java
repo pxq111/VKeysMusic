@@ -150,6 +150,46 @@ final class Photos {
                 return R.drawable.genre_light;
             case "粤语":
                 return R.drawable.genre_cantonese;
+            case "国风":
+                return R.drawable.genre_guofeng;
+            case "戏腔":
+                return R.drawable.genre_opera;
+            case "嘻哈":
+                return R.drawable.genre_hiphop;
+            case "R&B":
+                return R.drawable.genre_rnb;
+            case "蓝调":
+                return R.drawable.genre_blues;
+            case "古典":
+                return R.drawable.genre_classic;
+            case "纯音乐":
+                return R.drawable.genre_instrumental;
+            case "钢琴":
+                return R.drawable.genre_piano;
+            case "欧美":
+                return R.drawable.genre_western;
+            case "日语":
+                return R.drawable.genre_japanese;
+            case "K-Pop":
+                return R.drawable.genre_kpop;
+            case "ACG":
+                return R.drawable.genre_acg;
+            case "影视原声":
+                return R.drawable.genre_ost;
+            case "游戏原声":
+                return R.drawable.genre_gameost;
+            case "City Pop":
+                return R.drawable.genre_citypop;
+            case "Lo-Fi":
+                return R.drawable.genre_lofi;
+            case "后摇":
+                return R.drawable.genre_postrock;
+            case "朋克":
+                return R.drawable.genre_punk;
+            case "金属":
+                return R.drawable.genre_metal;
+            case "放克":
+                return R.drawable.genre_funk;
             default:
                 return 0;
         }

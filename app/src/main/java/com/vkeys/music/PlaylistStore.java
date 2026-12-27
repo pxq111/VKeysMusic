@@ -35,6 +35,7 @@ public class PlaylistStore {
     public static final String IMPORTED_ID_PREFIX = "qq_";
     /** 从哔哩哔哩收藏夹导入的歌单。 */
     public static final String BILI_ID_PREFIX = "bili_";
+    public static final String NETEASE_ID_PREFIX = "ne_";
     private final SharedPreferences prefs;
 
     public PlaylistStore(Context context) {
@@ -79,7 +80,8 @@ public class PlaylistStore {
     /** Imported-from-account playlist ({@code qq_<id>} or {@code bili_<id>}). */
     public boolean isImported(String id) {
         return id != null
-                && (id.startsWith(IMPORTED_ID_PREFIX) || id.startsWith(BILI_ID_PREFIX));
+                && (id.startsWith(IMPORTED_ID_PREFIX) || id.startsWith(BILI_ID_PREFIX)
+                    || id.startsWith(NETEASE_ID_PREFIX));
     }
 
     public boolean isLocal(String id) {

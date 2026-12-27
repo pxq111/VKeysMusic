@@ -114,8 +114,26 @@ final class VinylDiscView extends View {
 
     private boolean spinEnabled = true;
 
+    @Override
+    protected void onWindowVisibilityChanged(int visibility) {
+        super.onWindowVisibilityChanged(visibility);
+        syncSpinVisibility();
+    }
+
+    @Override
+    protected void onVisibilityChanged(View changedView, int visibility) {
+        super.onVisibilityChanged(changedView, visibility);
+        syncSpinVisibility();
+    }
+
+    private void syncSpinVisibility() {
+        boolean windowVisible = getVisibility() == VISIBLE && getWindowVisibility() == VISIBLE;
+        if (!windowVisible) stopSpin();
+        else if (playing && spinEnabled) startSpin();
+    }
+
     private void startSpin() {
-        if (!spinEnabled) return;
+        if (!spinEnabled || getWindowVisibility() != VISIBLE || getVisibility() != VISIBLE) return;
         if (spin != null && spin.isRunning()) return;
         spin = ValueAnimator.ofFloat(0f, 360f);
         spin.setDuration(6000L);

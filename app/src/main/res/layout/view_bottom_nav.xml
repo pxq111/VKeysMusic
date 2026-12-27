@@ -1,0 +1,158 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 共享底部导航坞：首页 / 本地音乐 / 最近播放 / 我的 四个平级 Tab；选中胶囊为独立浮层可连续滑动。 -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/bottomNav"
+    android:layout_width="0dp"
+    android:layout_height="68dp"
+    android:layout_marginLeft="22dp"
+    android:layout_marginRight="22dp"
+    android:layout_marginBottom="10dp"
+    android:background="@drawable/bg_nav_dock"
+    android:elevation="10dp">
+
+    <View
+        android:id="@+id/navPillIndicator"
+        android:layout_width="80dp"
+        android:layout_height="52dp"
+        android:layout_gravity="center_vertical"
+        android:layout_marginLeft="8dp"
+        android:background="@drawable/bg_nav_pill" />
+
+    <LinearLayout
+        android:id="@+id/navItemsRow"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingLeft="8dp"
+        android:paddingRight="8dp">
+
+<LinearLayout
+    android:id="@+id/navHome"
+    android:layout_width="0dp"
+    android:layout_height="54dp"
+    android:layout_marginLeft="2dp"
+    android:layout_marginRight="2dp"
+    android:layout_weight="1"
+    android:clickable="true"
+    android:focusable="true"
+    android:foreground="?android:attr/selectableItemBackgroundBorderless"
+    android:gravity="center"
+    android:orientation="vertical">
+
+    <ImageView
+        android:id="@+id/navHomeIcon"
+        android:layout_width="22dp"
+        android:layout_height="22dp"
+        android:contentDescription="首页"
+        android:src="@drawable/ic_nav_home"
+        android:tint="@color/accent" />
+
+    <TextView
+        android:id="@+id/navHomeLabel"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:includeFontPadding="false"
+        android:text="首页"
+        android:textColor="@color/accent"
+        android:textSize="10sp" />
+</LinearLayout>
+
+<LinearLayout
+    android:id="@+id/navDiscover"
+    android:layout_width="0dp"
+    android:layout_height="54dp"
+    android:layout_marginLeft="2dp"
+    android:layout_marginRight="2dp"
+    android:layout_weight="1"
+    android:clickable="true"
+    android:focusable="true"
+    android:foreground="?android:attr/selectableItemBackgroundBorderless"
+    android:gravity="center"
+    android:orientation="vertical">
+
+    <ImageView
+        android:id="@+id/navDiscoverIcon"
+        android:layout_width="22dp"
+        android:layout_height="22dp"
+        android:contentDescription="本地音乐"
+        android:src="@drawable/ic_download"
+        android:tint="@color/text_muted" />
+
+    <TextView
+        android:id="@+id/navDiscoverLabel"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:includeFontPadding="false"
+        android:text="本地音乐"
+        android:textColor="@color/text_muted"
+        android:textSize="10sp" />
+</LinearLayout>
+
+<LinearLayout
+    android:id="@+id/navRecent"
+    android:layout_width="0dp"
+    android:layout_height="54dp"
+    android:layout_marginLeft="2dp"
+    android:layout_marginRight="2dp"
+    android:layout_weight="1"
+    android:clickable="true"
+    android:focusable="true"
+    android:foreground="?android:attr/selectableItemBackgroundBorderless"
+    android:gravity="center"
+    android:orientation="vertical">
+
+    <ImageView
+        android:id="@+id/navRecentIcon"
+        android:layout_width="22dp"
+        android:layout_height="22dp"
+        android:contentDescription="最近播放"
+        android:src="@drawable/ic_history"
+        android:tint="@color/text_muted" />
+
+    <TextView
+        android:id="@+id/navRecentLabel"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:includeFontPadding="false"
+        android:text="最近播放"
+        android:textColor="@color/text_muted"
+        android:textSize="10sp" />
+</LinearLayout>
+
+<LinearLayout
+    android:id="@+id/navMine"
+    android:layout_width="0dp"
+    android:layout_height="54dp"
+    android:layout_marginLeft="2dp"
+    android:layout_marginRight="2dp"
+    android:layout_weight="1"
+    android:clickable="true"
+    android:focusable="true"
+    android:foreground="?android:attr/selectableItemBackgroundBorderless"
+    android:gravity="center"
+    android:orientation="vertical">
+
+    <ImageView
+        android:id="@+id/navMineIcon"
+        android:layout_width="22dp"
+        android:layout_height="22dp"
+        android:contentDescription="我的"
+        android:src="@drawable/ic_nav_person"
+        android:tint="@color/text_muted" />
+
+    <TextView
+        android:id="@+id/navMineLabel"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:includeFontPadding="false"
+        android:text="我的"
+        android:textColor="@color/text_muted"
+        android:textSize="10sp" />
+</LinearLayout>
+    </LinearLayout>
+</FrameLayout>

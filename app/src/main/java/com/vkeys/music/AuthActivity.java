@@ -46,6 +46,13 @@ public class AuthActivity extends Activity {
     private TextView statusView;
     private final Map<String, Button> tabButtons = new LinkedHashMap<>();
     private String platform = CookieStore.BILIBILI;
+    private final android.os.Handler captureHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable captureTicker = new Runnable() {
+        @Override public void run() {
+            capture(false);
+            captureHandler.postDelayed(this, 2500L);
+        }
+    };
 
     /** Desktop UA for the QQ tab: the mobile site has no login entry at all. */
     private static final String DESKTOP_UA =
@@ -56,7 +63,8 @@ public class AuthActivity extends Activity {
     private static String homeUrl(String platform) {
         switch (platform) {
             case CookieStore.NETEASE:
-                return "https://music.163.com/";
+                // 网页版二维码/验证码登录页（配合 DESKTOP_UA，写入标准网页 MUSIC_U Cookie）
+                return "https://music.163.com/login";
             case CookieStore.TENCENT:
                 // Desktop site: m.y.qq.com is a stripped-down page with no account login. The
                 // "登录" control on the desktop homepage is injected by client-side JS and does
@@ -103,6 +111,7 @@ public class AuthActivity extends Activity {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         configureWebView();
 
+        AccountProfile.addListener(profileListener);
         switchPlatform(CookieStore.BILIBILI);
     }
 
@@ -148,8 +157,8 @@ public class AuthActivity extends Activity {
             entry.getValue().setSelected(active);
             entry.getValue().setAlpha(active ? 1f : 0.55f);
         }
-        // QQ Music is the one platform whose mobile site cannot log in, so it gets a desktop UA.
-        if (CookieStore.TENCENT.equals(platform)) {
+        // QQ 与网易云 PC 登录页都需要电脑端 UA，网页 Cookie 也才能在 PC 接口上被识别为已登录。
+        if (CookieStore.TENCENT.equals(platform) || CookieStore.NETEASE.equals(platform)) {
             webView.getSettings().setUserAgentString(DESKTOP_UA);
         } else if (!defaultUserAgent.isEmpty()) {
             webView.getSettings().setUserAgentString(defaultUserAgent);
@@ -200,6 +209,29 @@ public class AuthActivity extends Activity {
                 }
                 return out.toString();
             }
+            if (CookieStore.NETEASE.equals(platform)) {
+                Map<String, String> merged = new java.util.LinkedHashMap<>();
+                for (String host : new String[]{"https://music.163.com/",
+                        "https://interface.music.163.com/", "https://m.music.163.com/"}) {
+                    String part = manager.getCookie(host);
+                    if (part == null || part.trim().isEmpty()) continue;
+                    for (String piece : part.split(";")) {
+                        String pair = piece.trim();
+                        int eq = pair.indexOf('=');
+                        if (eq <= 0) continue;
+                        String name = pair.substring(0, eq).trim();
+                        String value = pair.substring(eq + 1).trim();
+                        if (!merged.containsKey(name) || merged.get(name).isEmpty()) merged.put(name, value);
+                    }
+                }
+                StringBuilder out = new StringBuilder();
+                for (Map.Entry<String, String> e : merged.entrySet()) {
+                    if (e.getValue().isEmpty()) continue;
+                    if (out.length() > 0) out.append("; ");
+                    out.append(e.getKey()).append('=').append(e.getValue());
+                }
+                return out.toString();
+            }
             String raw = manager.getCookie(homeUrl(platform));
             return raw == null ? "" : raw;
         } catch (Exception e) {
@@ -246,10 +278,14 @@ public class AuthActivity extends Activity {
         }
         // Anonymous visits also carry a buvid3, so the presence of a cookie alone does not mean
         // the user actually logged in. Report the identity fields explicitly.
+        AccountProfile.refreshAsync(this, false);
         boolean loggedIn = isLoggedIn(platform, cookie);
         if (loggedIn) {
             String extra = "";
-            if (CookieStore.TENCENT.equals(platform)) {
+            AccountProfile.Profile cached = AccountProfile.getCached(this, platform);
+            if (cached != null && !cached.nickname.isEmpty()) {
+                extra = " · 昵称「" + cached.nickname + "」";
+            } else if (CookieStore.TENCENT.equals(platform)) {
                 String uin = QqPlaylistApi.resolveUin(this);
                 extra = uin.isEmpty() ? "（未识别到 QQ 号）" : "（QQ " + uin + "）";
             }
@@ -294,6 +330,12 @@ public class AuthActivity extends Activity {
         return sb.length() == 0 ? "已保存" : sb.toString();
     }
 
+    private final Runnable profileListener = new Runnable() {
+        @Override public void run() {
+            if (!isFinishing()) refreshStatus();
+        }
+    };
+
     private void toast(String text) {
         Toast.makeText(this, text, Toast.LENGTH_SHORT).show();
     }
@@ -310,6 +352,7 @@ public class AuthActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        captureHandler.removeCallbacks(captureTicker);
         if (webView != null) webView.onPause();
         // Persist cookies even if the user leaves without pressing 保存.
         try {
@@ -323,10 +366,14 @@ public class AuthActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if (webView != null) webView.onResume();
+        captureHandler.removeCallbacks(captureTicker);
+        captureHandler.postDelayed(captureTicker, 1500L);
     }
 
     @Override
     protected void onDestroy() {
+        AccountProfile.removeListener(profileListener);
+        captureHandler.removeCallbacks(captureTicker);
         if (webView != null) {
             FrameLayout container = findViewById(R.id.webContainer);
             if (container != null) container.removeView(webView);

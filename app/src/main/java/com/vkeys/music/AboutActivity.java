@@ -1,6 +1,7 @@
 package com.vkeys.music;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -61,8 +62,10 @@ public class AboutActivity extends Activity {
     private static final List<Release> RELEASES = new ArrayList<>();
 
     static {
-        RELEASES.add(new Release("3.4.4  (PATCH · 队列面板与歌词换行)",
-                "修复播放队列面板半透明透出底层控件；全屏歌词超长行自动换行居中；公告改双 Tab 并加入分享应用二维码"));
+        RELEASES.add(new Release("3.5.0  (MINOR · 新识曲引擎、离线囤词与打断续播)",
+                "听歌识曲换腾讯哼唱 + 酷狗指纹双引擎（AudD 兜底）并新增「最近认出」存档；歌词自动离线囤词，无网也能看已听过的歌；来电/语音打断后自动续播原位；进度条新增副歌/高潮节点与高潮铃声工坊；官网内置「我的」页；平板/小屏自适应；热门歌手 66 位、曲风 30 类独立封面；修复进度条圆点卡放大与桌面歌词拖动"));
+        RELEASES.add(new Release("3.4.4  (PATCH · 队列面板、歌词与新年彩蛋)",
+                "修复队列面板透底重叠；歌词超长行自动换行居中；外文歌词实时中文小字翻译；底部四 Tab 平级滑动切换、胶囊滑块连续过渡；首页顶栏加入 2027 元旦烟花动画彩蛋；公告改双 Tab 并支持分享二维码"));
         RELEASES.add(new Release("3.4.3  (PATCH · 官方群入口)",
                 "「我的」页新增加入官方群聊入口，可一键进群反馈 BUG、获取更新公告"));
         RELEASES.add(new Release("3.4.2  (PATCH · 开屏图池更新)",
@@ -481,6 +484,22 @@ public class AboutActivity extends Activity {
 
         TextView version = findViewById(R.id.aboutVersion);
         version.setText("版本 " + BuildConfig.VERSION_NAME);
+        final long[] taps = new long[3];
+        final int[] tapCount = {0};
+        View.OnClickListener eggTap = v -> {
+            long now = android.os.SystemClock.uptimeMillis();
+            if (now - taps[0] > 1200L) tapCount[0] = 0;
+            taps[0] = taps[1];
+            taps[1] = taps[2];
+            taps[2] = now;
+            tapCount[0]++;
+            if (tapCount[0] >= 3) {
+                tapCount[0] = 0;
+                startActivity(new Intent(this, NewYearActivity.class));
+            }
+        };
+        version.setOnClickListener(eggTap);
+        name.setOnClickListener(eggTap);
 
         TextView detail = findViewById(R.id.aboutVersionDetail);
         detail.setText("versionCode " + BuildConfig.VERSION_CODE
@@ -517,6 +536,11 @@ public class AboutActivity extends Activity {
 
         TextView licenses = findViewById(R.id.aboutLicenses);
         licenses.setText(LICENSES);
+
+        View exportDiag = findViewById(R.id.aboutExportDiag);
+        if (exportDiag != null) {
+            exportDiag.setOnClickListener(v -> DiagLog.exportWithDialog(this));
+        }
     }
 
     @Override

@@ -210,6 +210,14 @@ public final class ImageLoader {
     }
 
     /** Blocking fetch + decode + cache. Shared by both entry points. */
+    /** 同步取图（仅供后台线程调用：海报合成等场景），命中内存/磁盘缓存时零网络开销。 */
+    static Bitmap bitmapSync(String key) {
+        if (key == null || key.trim().isEmpty()) return null;
+        Bitmap hit = CACHE.get(key);
+        if (hit != null) return hit;
+        return fetch(key);
+    }
+
     private static Bitmap fetch(String key) {
         // Local artwork (a downloaded song's sidecar JPEG) is read straight off the disk or through
         // the content resolver: no connection, no headers, and it works with the network off.

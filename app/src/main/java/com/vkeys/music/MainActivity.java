@@ -160,6 +160,11 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (!PrivacyPolicy.isAgreed(this)) {
+            startActivity(new Intent(this, SplashActivity.class));
+            finish();
+            return;
+        }
         setContentView(R.layout.activity_main);
         ioExecutor = Executors.newFixedThreadPool(2);
         playlistStore = new PlaylistStore(this);
@@ -361,15 +366,19 @@ public class MainActivity extends Activity {
                         ArtworkPlaceholder.GLYPH_MIC));
             }
         }
-        if (index == TAB_GENRES && genreTiles.isEmpty()) {
-            // Each genre owns a hue, so the grid is not ten copies of one gradient. The key
-            // (search keyword) stays the tile key; colour travels with the glyph seed.
-            for (String[] genre : DiscoverApi.GENRES) {
-                genreTiles.add(new HomeFeedAdapter.Tile(genre[0], "", "",
-                        Photos.genreRes(genre[0]), genre[1],
-                        HomeFeedAdapter.Tile.KIND_GENRE,
-                        ArtworkPlaceholder.glyphForGenre(genre[1])));
-            }
+        if (index == TAB_GENRES) {
+            ensureGenreTiles();
+        }
+    }
+
+    private void ensureGenreTiles() {
+        if (!genreTiles.isEmpty()) return;
+        // Each genre owns a hue; the tile key (search keyword) is genre[1].
+        for (String[] genre : DiscoverApi.GENRES) {
+            genreTiles.add(new HomeFeedAdapter.Tile(genre[0], "", "",
+                    Photos.genreRes(genre[0]), genre[1],
+                    HomeFeedAdapter.Tile.KIND_GENRE,
+                    ArtworkPlaceholder.glyphForGenre(genre[1])));
         }
     }
 
@@ -505,10 +514,15 @@ public class MainActivity extends Activity {
                 return items;
             }
             case TAB_ARTISTS: {
-                // 热门歌手: artist grid; a singer without a portrait still gets an initial badge.
+                // 热门歌手: 66 artist portraits, then the 30 genre tiles below to fill the page.
                 items.add(HomeFeedAdapter.Item.section("热门歌手", ""));
                 if (!artistTiles.isEmpty()) {
                     items.add(HomeFeedAdapter.Item.grid(artistTiles));
+                }
+                ensureGenreTiles();
+                items.add(HomeFeedAdapter.Item.section("歌曲风格 · 按曲风听歌", ""));
+                if (!genreTiles.isEmpty()) {
+                    items.add(HomeFeedAdapter.Item.grid(genreTiles));
                 }
                 return items;
             }
@@ -727,10 +741,16 @@ public class MainActivity extends Activity {
     }
 
     private void wireActions() {
-        findViewById(R.id.settingsButton).setOnClickListener(v ->
-                startActivity(new Intent(this, SettingsActivity.class)));
+        View newYearBtn = findViewById(R.id.newYearButton);
+        newYearBtn.setVisibility(NewYearEgg.inWindow() ? View.VISIBLE : View.GONE);
+        newYearBtn.setOnClickListener(v ->
+                startActivity(new Intent(this, NewYearActivity.class)));
         findViewById(R.id.searchEntry).setOnClickListener(v ->
                 startActivity(new Intent(this, SearchActivity.class)));
+        View recBtn = findViewById(R.id.recognizeButton);
+        if (recBtn != null) recBtn.setOnClickListener(v ->
+                startActivity(new Intent(this, RecognizeActivity.class)));
+        ScreenSize.adaptMainActivity(this);
 
         findViewById(R.id.miniPlayer).setOnClickListener(v -> {
             if (hasSong) PlaybackLauncher.openPlayer(this);
@@ -857,37 +877,22 @@ public class MainActivity extends Activity {
             selectTab(TAB_RECOMMEND);
             homeFeed.smoothScrollToPosition(0);
         });
-        navDiscover.setOnClickListener(v ->
-                startActivity(new Intent(this, DiscoverActivity.class)));
-        // "最近播放" is its own page: the top tabs already cover browsing, so the bottom bar
-        // must not duplicate any of them.
-        navRecent.setOnClickListener(v ->
-                startActivity(new Intent(this, RecentActivity.class)));
-        navMine.setOnClickListener(v ->
-                startActivity(new Intent(this, MineActivity.class)));
+        navDiscover.setOnClickListener(v -> TabNav.switchTab(this, TabNav.HOME, TabNav.LOCAL));
+        // 四个底部页签是平级关系：横向滑动切换并结束当前页，不做成子页面压栈。
+        navRecent.setOnClickListener(v -> TabNav.switchTab(this, TabNav.HOME, TabNav.RECENT));
+        navMine.setOnClickListener(v -> TabNav.switchTab(this, TabNav.HOME, TabNav.MINE));
         renderBottomNav(0);
     }
 
     private void renderBottomNav(int active) {
-        LinearLayout[] items = {navHome, navDiscover, navRecent, navMine};
-        int[] icons = {R.id.navHomeIcon, R.id.navDiscoverIcon, R.id.navRecentIcon,
-                R.id.navMineIcon};
-        int[] labels = {R.id.navHomeLabel, R.id.navDiscoverLabel, R.id.navRecentLabel,
-                R.id.navMineLabel};
-        for (int i = 0; i < items.length; i++) {
-            boolean on = i == active;
-            int color = (on ? ThemeColors.accent(this) : getColor(R.color.text_muted));
-            // 选中项在悬浮玻璃导航坞里亮起一枚柔和的极光胶囊。
-            items[i].setBackgroundResource(on ? R.drawable.bg_nav_pill : 0);
-            ImageView icon = items[i].findViewById(icons[i]);
-            TextView label = items[i].findViewById(labels[i]);
-            if (icon != null) icon.setColorFilter(color);
-            if (label != null) {
-                label.setTextColor(color);
-                label.setTypeface(Typeface.create("sans-serif",
-                        on ? Typeface.BOLD : Typeface.NORMAL));
-            }
-        }
+        TabNav.render(this, active);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        TabNav.render(this, TabNav.HOME);
     }
 
     private final class FeedListener implements HomeFeedAdapter.Listener {
@@ -1024,13 +1029,39 @@ public class MainActivity extends Activity {
     }
 
     /** "新建歌单" dialog: a single name field, stored locally through {@link PlaylistStore}. */
+    /** 导入好友发来的 VKS1 口令：GZIP 内嵌完整 Song JSON，按原顺序保存为本地歌单。 */
+    private void promptVkeysTokenImport() {
+        AppDialog.prompt(this, "粘贴好友分享口令",
+                "支持直接粘贴带换行的口令（VKS1: 开头），自动按原歌单顺序还原曲名、封面和播放信息。",
+                "把好友发来的 VKS1: 口令粘贴到这里", "导入歌单", 200000, input -> {
+                    try {
+                        PlaylistTools.ShareData sd = PlaylistTools.decodeToken(input);
+                        Playlist created = playlistStore.create(sd.name);
+                        if (created == null) { toast("歌单名称无效"); return; }
+                        String cover = "";
+                        for (Song s : sd.songs) {
+                            if (s.cover != null && !s.cover.isEmpty()) { cover = s.cover; break; }
+                        }
+                        Playlist full = new Playlist(created.id, created.name, cover,
+                                System.currentTimeMillis(), sd.songs);
+                        playlistStore.save(full);
+                        selectTab(TAB_SCENES);
+                        buildFeed();
+                        if (homeFeed != null) homeFeed.smoothScrollToPosition(0);
+                        toast("已导入口令歌单「" + full.name + "」" + full.songs.size() + " 首");
+                    } catch (Exception e) {
+                        toast("口令导入失败：" + (e.getMessage() == null ? "格式不正确" : e.getMessage()));
+                    }
+                });
+    }
+
     private void showCreatePlaylistDialog() {
         // 统一走 AppDialog 的卡片弹窗（bg_dialog + 主题色主按钮），不再用系统 AlertDialog。
         AppDialog.prompt(this, "新建歌单",
                 "歌单只保存在本机，不联网。创建后可以往里添加歌曲。",
                 "歌单名称，例如「通勤路上」", "创建", 40,
-                new String[]{"从 QQ 音乐导入歌单 ›", "从哔哩哔哩导入收藏夹 ›"},
-                new Runnable[]{this::showQqPlaylists, this::showBiliPlaylists},
+                new String[]{"从 QQ 音乐导入歌单 ›", "从哔哩哔哩导入收藏夹 ›", "从网易云歌单链接导入 ›", "粘贴好友分享口令 ›"},
+                new Runnable[]{this::showQqPlaylists, this::showBiliPlaylists, this::promptNeteaseLinkImport, this::promptVkeysTokenImport},
                 name -> {
                     Playlist created = playlistStore.create(name);
                     if (created == null) {
@@ -1108,6 +1139,48 @@ public class MainActivity extends Activity {
     }
 
     /** 拉取已登录哔哩哔哩账号的收藏夹（自建 + 收藏），列出来供一键导入。 */
+    /** 网易云歌单链接导入：粘贴分享链接 -> 后台拉取曲目 -> 保存为 ne_<id> 歌单。 */
+    private void promptNeteaseLinkImport() {
+        AppDialog.prompt(this, "从网易云歌单导入",
+                "打开网易云 App 歌单 → 分享 → 复制链接，粘贴到下面。登录网易云账号后导入成功率更高（授权页可登录）。",
+                "粘贴网易云歌单链接（含 id=...）", "导入", 300,
+                new String[0], new Runnable[0],
+                link -> {
+                    if (link == null || link.trim().isEmpty()) {
+                        toast("请先粘贴链接");
+                        return;
+                    }
+                    toast("正在拉取网易云歌单…");
+                    ioExecutor.execute(() -> {
+                        NeteasePlaylistImport.Imported imp = null;
+                        String err = null;
+                        try {
+                            imp = NeteasePlaylistImport.fetch(this, link.trim());
+                        } catch (Exception e) {
+                            err = e.getMessage();
+                        }
+                        final NeteasePlaylistImport.Imported result = imp;
+                        final String failure = err;
+                        mainHandler.post(() -> {
+                            if (result != null) {
+                                String cover = !result.cover.isEmpty() ? result.cover
+                                        : (result.songs.isEmpty() ? "" : result.songs.get(0).cover);
+                                Playlist pl = new Playlist(
+                                        PlaylistStore.NETEASE_ID_PREFIX + result.id,
+                                        result.title, cover, System.currentTimeMillis(), result.songs);
+                                playlistStore.save(pl);
+                                selectTab(TAB_SCENES);
+                                buildFeed();
+                                toast("已导入「" + result.title + "」" + result.songs.size() + " 首");
+                            } else {
+                                AppDialog.info(this, "网易云歌单导入失败",
+                                        failure == null ? "未知网络错误" : failure, null);
+                            }
+                        });
+                    });
+                });
+    }
+
     private void showBiliPlaylists() {
         if (CookieStore.cookie(this, CookieStore.BILIBILI).isEmpty()
                 && BiliCookieStore.sessData(this).isEmpty()) {
@@ -1505,6 +1578,10 @@ public class MainActivity extends Activity {
         // playlist can be created or deleted in its detail page, so the feed is re-read here.
         if (homeFeed != null) buildFeed();
         Updater.resumePendingInstall(this);
+        View newYearBtn = findViewById(R.id.newYearButton);
+        if (newYearBtn != null) {
+            newYearBtn.setVisibility(NewYearEgg.inWindow() ? View.VISIBLE : View.GONE);
+        }
     }
 
     @Override

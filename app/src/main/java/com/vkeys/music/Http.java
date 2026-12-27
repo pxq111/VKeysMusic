@@ -18,6 +18,10 @@ public final class Http {
     public static final String UA =
             "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 "
                     + "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+    /** PC 网页浏览器 UA：携带网页端 Cookie（如网易云 MUSIC_U）请求网页接口时必须使用电脑端标识。 */
+    public static final String PC_UA =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                    + "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
     public static final String QQ_REFERER = "https://y.qq.com/";
     public static final String BILI_REFERER = "https://www.bilibili.com/";
 
@@ -45,7 +49,7 @@ public final class Http {
             conn.setReadTimeout(readMs);
             conn.setRequestMethod("GET");
             conn.setInstanceFollowRedirects(followRedirects);
-            conn.setRequestProperty("User-Agent", UA);
+            conn.setRequestProperty("User-Agent", url.contains("music.163.com") ? PC_UA : UA);
             conn.setRequestProperty("Accept", "*/*");
             conn.setRequestProperty("Accept-Encoding", "identity");
             if (referer != null && !referer.isEmpty()) {
@@ -106,7 +110,7 @@ public final class Http {
             conn.setRequestMethod("POST");
             conn.setDoOutput(true);
             conn.setInstanceFollowRedirects(true);
-            conn.setRequestProperty("User-Agent", UA);
+            conn.setRequestProperty("User-Agent", url.contains("music.163.com") ? PC_UA : UA);
             conn.setRequestProperty("Accept", "application/json, text/plain, */*");
             conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
             conn.setRequestProperty("Accept-Encoding", "identity");

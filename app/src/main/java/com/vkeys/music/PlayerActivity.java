@@ -63,8 +63,9 @@ import java.util.concurrent.Executors;
  * (see {@link ImmersiveBackground}), rebuilt once per song on a background thread.</p>
  */
 public class PlayerActivity extends Activity {
-    private static final int PAGE_PLAYER = 0;
-    private static final int PAGE_LYRICS = 1;
+    private static final int PAGE_ARCHIVE = 0;
+    private static final int PAGE_PLAYER = 1;
+    private static final int PAGE_LYRICS = 2;
 
     /** Explicit full-page params so a page can never be laid out smaller than the pager. */
     private static final ViewGroup.LayoutParams FRAME_MATCH =
@@ -99,6 +100,9 @@ public class PlayerActivity extends Activity {
 
     // ── Page 1 ──
     private View lyricsPage;
+    private View archivePage;
+    private MusicArchiveView musicArchiveView;
+    private View dotArchive;
     private LyricsView lyricsView;
     private TextView overlayLabel;
     private TextView overlayLockLabel;
@@ -176,6 +180,7 @@ public class PlayerActivity extends Activity {
         playerRoot = findViewById(R.id.playerRoot);
         dotPlayer = findViewById(R.id.dotPlayer);
         dotLyrics = findViewById(R.id.dotLyrics);
+        dotArchive = findViewById(R.id.dotArchive);
         playerAurora = findViewById(R.id.playerAurora);
     }
 
@@ -187,8 +192,11 @@ public class PlayerActivity extends Activity {
         // the XML declares, and FRAME_MATCH is applied as a hard guarantee.
         playerPage = getLayoutInflater().inflate(R.layout.page_player, pager, false);
         lyricsPage = getLayoutInflater().inflate(R.layout.page_lyrics, pager, false);
+        musicArchiveView = new MusicArchiveView(this);
+        archivePage = musicArchiveView;
         playerPage.setLayoutParams(FRAME_MATCH);
         lyricsPage.setLayoutParams(FRAME_MATCH);
+        archivePage.setLayoutParams(FRAME_MATCH);
 
         // Page 0
         backButton = playerPage.findViewById(R.id.backButton);
@@ -261,6 +269,8 @@ public class PlayerActivity extends Activity {
 
         pagerAdapter = new PagerAdapter();
         pager.setAdapter(pagerAdapter);
+        // 三页顺序：左(0)=音乐档案卡，中(1)=默认播放面，右(2)=歌词界面（右滑进档案，左滑进歌词）。
+        pager.setCurrentItem(PAGE_PLAYER, false);
         pager.setOffscreenPageLimit(1);
         // Slightly stiffer than the default so a swipe settles quickly instead of drifting.
         RecyclerView inner = (RecyclerView) pager.getChildAt(0);
@@ -272,6 +282,7 @@ public class PlayerActivity extends Activity {
             @Override
             public void onPageSelected(int position) {
                 updateDots(position);
+                if (position == PAGE_ARCHIVE) bindArchiveNow();
             }
         });
         updateDots(PAGE_PLAYER);
@@ -312,7 +323,7 @@ public class PlayerActivity extends Activity {
     }
 
     /**
-     * 封面手势：双击播放/暂停，左右滑切歌。
+     * 封面手势：单击进歌词、双击播放/暂停；左右滑由 ViewPager2 切页。
      *
      * <p>播放页本身是 ViewPager2（左右滑切换播放/歌词页），所以这里只在封面区域接管水平手势：
      * 一旦检测到明显横向意图就请求父级不拦截，避免被 ViewPager2 抢去切页；竖向滑动不接管，
@@ -335,42 +346,11 @@ public class PlayerActivity extends Activity {
                         return true;
                     }
                 });
-        final float touchSlop = android.view.ViewConfiguration.get(this).getScaledTouchSlop();
+        // 横滑完全交给外层 ViewPager2（左滑音乐档案、右滑歌词界面），不再把封面横滑拦截为切歌；
+        // 单击进歌词、双击播放/暂停由 GestureDetector 处理，ViewPager 拦截横滑时会自动取消点击。
         cover.setOnTouchListener((v, event) -> {
             detector.onTouchEvent(event);
-            switch (event.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
-                    downX = event.getX();
-                    downY = event.getY();
-                    swipeHandled = false;
-                    break;
-                case MotionEvent.ACTION_MOVE:
-                    float dx = event.getX() - downX;
-                    float dy = event.getY() - downY;
-                    if (!swipeHandled && Math.abs(dx) > touchSlop * 2
-                            && Math.abs(dx) > Math.abs(dy) * 1.4f) {
-                        // 明确横向意图：接管手势，不让 ViewPager2 切页。
-                        if (pager != null) pager.requestDisallowInterceptTouchEvent(true);
-                        swipeHandled = true;
-                    }
-                    break;
-                case MotionEvent.ACTION_UP:
-                case MotionEvent.ACTION_CANCEL:
-                    if (pager != null) pager.requestDisallowInterceptTouchEvent(false);
-                    if (swipeHandled && event.getActionMasked() == MotionEvent.ACTION_UP) {
-                        float totalDx = event.getX() - downX;
-                        if (Math.abs(totalDx) > dp(56)) {
-                            PlaybackLauncher.sendAction(PlayerActivity.this,
-                                    totalDx < 0 ? PlaybackService.ACTION_NEXT : PlaybackService.ACTION_PREV);
-                        }
-                    }
-                    swipeHandled = false;
-                    break;
-                default:
-                    break;
-            }
-            // 返回 false 让双击/单击之外的事件照常传递（含 View 的 clickable 处理）。
-            return false;
+            return true;
         });
     }
 
@@ -437,6 +417,72 @@ public class PlayerActivity extends Activity {
                 }
             }
         });
+        setupSectionMarks();
+        ScreenSize.applyPlayerResponsive(this, playerPage);
+    }
+
+    // ---------------------------------------------------------------------------------
+    // Section markers (chorus / climax)
+    // ---------------------------------------------------------------------------------
+
+    private TextView chipChorus, chipClimax;
+    private String sectionKey = "";
+
+    private void seekToMsFromMark(int ms) {
+        Intent intent = new Intent(PlayerActivity.this, PlaybackService.class)
+                .setAction(PlaybackService.ACTION_SEEK)
+                .putExtra(PlaybackService.EXTRA_SEEK_MS, ms);
+        try { startService(intent); } catch (Exception ignored) { }
+    }
+
+    private void applySectionMarksToBar(SectionMarks m) {
+        if (m == null || seekBar == null) return;
+        int durMs = seekBar.getMax() > 0 ? seekBar.getMax() : m.durationSec * 1000;
+        if (seekBar instanceof FluidSeekBar) {
+            ((FluidSeekBar) seekBar).setSectionMarks(m.chorusSec * 1000L, m.climaxSec * 1000L, durMs);
+        }
+        if (chipChorus != null) {
+            chipChorus.setVisibility(View.VISIBLE);
+            chipChorus.setText("副歌 " + formatTime(m.chorusSec * 1000));
+        }
+        if (chipClimax != null) {
+            chipClimax.setVisibility(View.VISIBLE);
+            chipClimax.setText("高潮 " + formatTime(m.climaxSec * 1000));
+        }
+    }
+
+    private void refreshSectionMarks() {
+        final Song s = currentSong;
+        if (s == null || seekBar == null) return;
+        String key = (s.mid == null ? "" : s.mid) + "|" + s.title + "|" + s.artist;
+        if (key.equals(sectionKey)) return;
+        sectionKey = key;
+        if (seekBar instanceof FluidSeekBar) ((FluidSeekBar) seekBar).clearSectionMarks();
+        if (chipChorus != null) chipChorus.setVisibility(View.GONE);
+        if (chipClimax != null) chipClimax.setVisibility(View.GONE);
+        SectionMarks cached = SectionMarks.loadCachedSync(this, s);
+        if (cached != null) { applySectionMarksToBar(cached); return; }
+        SectionMarks.analyzeAsync(this, s, m -> {
+            if (isFinishing() || currentSong == null) return;
+            String now = (currentSong.mid == null ? "" : currentSong.mid) + "|" + currentSong.title + "|" + currentSong.artist;
+            if (now.equals(sectionKey)) applySectionMarksToBar(m);
+        });
+    }
+
+    private void setupSectionMarks() {
+        chipChorus = playerPage.findViewById(R.id.chipChorus);
+        chipClimax = playerPage.findViewById(R.id.chipClimax);
+        if (chipChorus != null) chipChorus.setOnClickListener(v -> {
+            SectionMarks m = currentSong == null ? null : SectionMarks.loadCachedSync(this, currentSong);
+            if (m != null) seekToMsFromMark(m.chorusSec * 1000);
+        });
+        if (chipClimax != null) chipClimax.setOnClickListener(v -> {
+            SectionMarks m = currentSong == null ? null : SectionMarks.loadCachedSync(this, currentSong);
+            if (m != null) seekToMsFromMark(m.climaxSec * 1000);
+        });
+        if (seekBar instanceof FluidSeekBar) {
+            ((FluidSeekBar) seekBar).setOnMarkerTapListener((kind, ms) -> seekToMsFromMark((int) ms));
+        }
     }
 
     // ---------------------------------------------------------------------------------
@@ -558,11 +604,9 @@ public class PlayerActivity extends Activity {
         root.setPadding(pad, dp(10), pad, dp(18));
         root.setClickable(true);
 
-        // Drag handle: an enlarged touch strip around the visible pill. Pulling it down past
-        // the threshold dismisses the sheet — the gesture people expect from a bottom sheet.
         FrameLayout handle = new FrameLayout(this);
         handle.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(26)));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(24)));
         View grabber = new View(this);
         grabber.setBackgroundResource(R.drawable.bg_pager_dot_active);
         FrameLayout.LayoutParams gLp = new FrameLayout.LayoutParams(dp(36), dp(4));
@@ -600,9 +644,32 @@ public class PlayerActivity extends Activity {
         title.setText("更多");
         title.setTextColor(getColor(R.color.text_primary));
         title.setTextSize(16);
-        title.setPadding(0, 0, 0, dp(8));
+        title.setPadding(0, 0, 0, dp(4));
         root.addView(title);
 
+        // 1. 声音与播放（当下怎么放）
+        root.addView(moreSectionLabel("声音与播放"));
+        root.addView(moreRow(R.drawable.ic_play_fill, "播放倍速",
+                playbackSpeed == 1.0f ? "正常速度 1.0x" : "当前 " + playbackSpeed + "x · 点击调整",
+                v -> {
+                    sheet.dismiss();
+                    showSpeedDialog();
+                }));
+        int cfMs = PlaybackService.readCrossfadeMs(this);
+        String cfSub = cfMs <= 0 ? "已关闭 · 切歌直接衔接" : (cfMs + "ms 淡入淡出 · 预热完成时无缝衔接");
+        root.addView(moreRow(R.drawable.ic_play_fill, "淡入淡出", cfSub, v -> {
+            sheet.dismiss();
+            showCrossfadeDialog();
+        }));
+        root.addView(moreRow(R.drawable.ic_history, "睡眠定时",
+                sleepMode == 0 ? "定时停止 · 最后 5 分钟可渐弱" : sleepLabel(),
+                v -> {
+                    sheet.dismiss();
+                    new SettingsPanels(this, null).uShowSleepDialog();
+                }));
+
+        // 2. 收藏与分享（这首歌怎么带走）
+        root.addView(moreSectionLabel("收藏与分享"));
         root.addView(moreRow(R.drawable.ic_playlist, "加入歌单",
                 "把当前这首歌收进本机歌单", v -> {
                     sheet.dismiss();
@@ -612,30 +679,144 @@ public class PlayerActivity extends Activity {
                     }
                     PlaylistPicker.show(this, currentSong);
                 }));
-        root.addView(moreRow(R.drawable.ic_play_fill, "播放倍速",
-                playbackSpeed == 1.0f ? "正常速度 1.0x" : "当前 " + playbackSpeed + "x · 点击调整",
-                v -> {
+        root.addView(moreRow(R.drawable.ic_font, "歌词海报",
+                "挑一句歌词生成高清卡片，保存相册或分享", v -> {
                     sheet.dismiss();
-                    showSpeedDialog();
+                    showLyricPosterPicker();
                 }));
-        root.addView(moreRow(R.drawable.ic_history, "睡眠定时",
-                sleepMode == 0 ? "设定时间后自动停止播放" : sleepLabel(),
-                v -> {
+        root.addView(moreRow(R.drawable.ic_play_fill, "高潮铃声工坊",
+                "截取副歌或高潮做成铃声，可一键设为手机铃声", v -> {
                     sheet.dismiss();
-                    showSleepDialog();
+                    RingtoneDialog.show(this, currentSong);
                 }));
-        root.addView(moreRow(R.drawable.md_warning, "报错换源",
-                "当前音源版本不对？拉黑它并全网重搜", v -> {
+
+        // 3. 音源修复（合并原报错换源与换一个音源）
+        root.addView(moreSectionLabel("音源修复"));
+        root.addView(moreRow(R.drawable.md_search, "换源与播放修复",
+                "报错拉黑重搜 / 手动换一个版本", v -> {
                     sheet.dismiss();
-                    confirmReportSource();
-                }));
-        root.addView(moreRow(R.drawable.md_search, "换一个音源",
-                "跳过当前音源，换成一个不同的版本", v -> {
-                    sheet.dismiss();
-                    PlaybackLauncher.sendAction(this, PlaybackService.ACTION_RESWITCH);
-                    toast("正在换一个音源…");
+                    showSourceRepairSheet();
                 }));
         return root;
+    }
+
+    private TextView moreSectionLabel(String text) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(11.5f);
+        t.setTextColor(getColor(R.color.text_muted));
+        t.setPadding(0, dp(10), 0, dp(2));
+        return t;
+    }
+
+    private void showCrossfadeDialog() {
+        final int[] vals = {0, 300, 1500, 3000};
+        final String[] names = {"关闭淡入淡出", "300ms 顺滑衔接", "1.5s 自然过渡", "3s 氛围交融"};
+        final int cur = PlaybackService.readCrossfadeMs(this);
+        Dialog d = new Dialog(this);
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackgroundResource(R.drawable.bg_dialog);
+        box.setPadding(dp(20), dp(18), dp(20), dp(16));
+        TextView t = new TextView(this);
+        t.setText("淡入淡出");
+        t.setTextSize(16f);
+        t.setTextColor(getColor(R.color.text_primary));
+        t.setPadding(0, 0, 0, dp(6));
+        box.addView(t);
+        TextView sub = new TextView(this);
+        sub.setText("自动连播时旧歌渐弱、新歌渐入；需下一首已预热就绪时生效，没预热时直接切歌保证不断档。");
+        sub.setTextSize(11.5f);
+        sub.setTextColor(getColor(R.color.text_secondary));
+        sub.setPadding(0, 0, 0, dp(10));
+        sub.setLineSpacing(dp(3), 1f);
+        box.addView(sub);
+        for (int i = 0; i < vals.length; i++) {
+            final int val = vals[i];
+            final String label = names[i];
+            TextView row = new TextView(this);
+            boolean on = (cur == val) || (val == 300 && cur > 0 && cur < 600);
+            row.setText(names[i] + (cur == val ? "   ✓" : ""));
+            row.setTextSize(14f);
+            row.setTextColor(on ? ThemeColors.accent(this) : getColor(R.color.text_primary));
+            row.setGravity(Gravity.CENTER);
+            row.setBackgroundResource(R.drawable.bg_font_row);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(46));
+            lp.bottomMargin = dp(6);
+            row.setLayoutParams(lp);
+            row.setOnClickListener(v -> {
+                PlaybackService.writeCrossfadeMs(this, val);
+                toast(val == 0 ? "已关闭淡入淡出" : "已设为「" + label + "」");
+                d.dismiss();
+            });
+            box.addView(row);
+        }
+        d.setContentView(box);
+        d.show();
+        Window w = d.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            w.setDimAmount(0.55f);
+            int width = (int) (getResources().getDisplayMetrics().widthPixels * 0.86f);
+            w.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+    }
+
+    private void showSourceRepairSheet() {
+        Dialog d = new Dialog(this);
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackgroundResource(R.drawable.bg_dialog);
+        box.setPadding(dp(20), dp(18), dp(20), dp(16));
+        TextView t = new TextView(this);
+        t.setText("换源与播放修复");
+        t.setTextSize(16f);
+        t.setTextColor(getColor(R.color.text_primary));
+        t.setPadding(0, 0, 0, dp(12));
+        box.addView(t);
+        TextView a = new TextView(this);
+        a.setText("报错拉黑重搜\n当前音源版本不对？拉黑它并全网重搜");
+        a.setTextSize(14f);
+        a.setLineSpacing(dp(3), 1f);
+        a.setTextColor(getColor(R.color.text_primary));
+        a.setGravity(Gravity.CENTER_VERTICAL);
+        a.setPadding(dp(14), dp(10), dp(14), dp(10));
+        a.setBackgroundResource(R.drawable.bg_font_row);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(64));
+        lp.bottomMargin = dp(8);
+        a.setLayoutParams(lp);
+        a.setOnClickListener(v -> { d.dismiss(); confirmReportSource(); });
+        box.addView(a);
+        TextView b = new TextView(this);
+        b.setText("换一个版本\n跳过当前音源，换成一个不同的版本");
+        b.setTextSize(14f);
+        b.setLineSpacing(dp(3), 1f);
+        b.setTextColor(getColor(R.color.text_primary));
+        b.setGravity(Gravity.CENTER_VERTICAL);
+        b.setPadding(dp(14), dp(10), dp(14), dp(10));
+        b.setBackgroundResource(R.drawable.bg_font_row);
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(64));
+        b.setLayoutParams(bp);
+        b.setOnClickListener(v -> {
+            d.dismiss();
+            PlaybackLauncher.sendAction(this, PlaybackService.ACTION_RESWITCH);
+            toast("正在换一个音源…");
+        });
+        box.addView(b);
+        d.setContentView(box);
+        d.show();
+        Window w = d.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            w.setDimAmount(0.55f);
+            int width = (int) (getResources().getDisplayMetrics().widthPixels * 0.86f);
+            w.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
     }
 
     /** One icon + text row of the bottom sheet. */
@@ -687,6 +868,17 @@ public class PlayerActivity extends Activity {
                 ? R.drawable.bg_pager_dot_active : R.drawable.bg_pager_dot);
         dotLyrics.setBackgroundResource(page == PAGE_LYRICS
                 ? R.drawable.bg_pager_dot_active : R.drawable.bg_pager_dot);
+        if (dotArchive != null) {
+            dotArchive.setBackgroundResource(page == PAGE_ARCHIVE
+                    ? R.drawable.bg_pager_dot_active : R.drawable.bg_pager_dot);
+        }
+    }
+
+    /** 把当前歌曲与歌词交给音乐档案页；同曲重复进入只增量刷新不重复请求。 */
+    private void bindArchiveNow() {
+        if (musicArchiveView == null || currentSong == null) return;
+        java.util.List<LrcLine> lines = lyricsView != null ? lyricsView.getLines() : null;
+        musicArchiveView.bindSong(currentSong, lines);
     }
 
     private void toggleOverlay() {
@@ -1215,6 +1407,7 @@ public class PlayerActivity extends Activity {
     private String sleepLabel() {
         if (sleepMode == 0) return "设定时间后自动停止播放";
         if (sleepMode == 2) return "播完当前曲后停止 · 点击取消";
+        if (sleepMode == 3) return "播完这批歌后停止";
         long sec = (sleepRemainingMs + 999) / 1000;
         return String.format(java.util.Locale.ROOT, "剩余 %02d:%02d · 点击取消",
                 (int) (sec / 60), (int) (sec % 60));
@@ -1222,68 +1415,7 @@ public class PlayerActivity extends Activity {
 
     /** 睡眠定时选择弹窗：应用内统一卡片风格。 */
     private void showSleepDialog() {
-        final int[] minutes = {0, 15, 30, 45, 60, -1};
-        String[] labels = {"关闭定时", "15 分钟后", "30 分钟后", "45 分钟后",
-                "60 分钟后", "播完当前曲"};
-        final Dialog dialog = new Dialog(this);
-        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        LinearLayout view = new LinearLayout(this);
-        view.setOrientation(LinearLayout.VERTICAL);
-        view.setBackgroundResource(R.drawable.bg_dialog);
-        view.setPadding(dp(18), dp(18), dp(18), dp(10));
-        TextView title = new TextView(this);
-        title.setText("睡眠定时");
-        title.setTextSize(17);
-        title.setTextColor(getColor(R.color.text_primary));
-        title.setPadding(0, 0, 0, dp(12));
-        view.addView(title);
-        LinearLayout list = new LinearLayout(this);
-        list.setOrientation(LinearLayout.VERTICAL);
-        view.addView(list);
-        final TextView cancel = new TextView(this);
-        cancel.setText("取消");
-        cancel.setTextSize(14);
-        cancel.setTextColor(getColor(R.color.text_secondary));
-        cancel.setGravity(Gravity.CENTER);
-        cancel.setPadding(0, dp(10), 0, dp(10));
-        cancel.setBackgroundResource(android.R.drawable.list_selector_background);
-        view.addView(cancel);
-        dialog.setContentView(view);
-        for (int i = 0; i < minutes.length; i++) {
-            final int choice = minutes[i];
-            final String label = labels[i];
-            TextView row = new TextView(this);
-            row.setText(labels[i]);
-            row.setTextSize(14);
-            row.setTextColor(getColor(choice == 0 ? R.color.text_muted : R.color.text_primary));
-            row.setPadding(dp(18), dp(14), dp(18), dp(14));
-            row.setBackgroundResource(R.drawable.bg_font_row);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.bottomMargin = dp(6);
-            row.setLayoutParams(lp);
-            row.setOnClickListener(v -> {
-                PlaybackLauncher.sendIntAction(this, PlaybackService.ACTION_SET_SLEEP,
-                        PlaybackService.EXTRA_SLEEP_MINUTES, choice);
-                toast(choice == 0 ? "已关闭睡眠定时"
-                        : choice == -1 ? "播完当前曲后停止" : label + "停止播放");
-                dialog.dismiss();
-            });
-            list.addView(row);
-        }
-        cancel.setOnClickListener(v -> dialog.dismiss());
-        dialog.show();
-        Window window = dialog.getWindow();
-        if (window != null) {
-            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-            window.setDimAmount(0.62f);
-            window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-            WindowManager.LayoutParams params = window.getAttributes();
-            params.width = (int) (getResources().getDisplayMetrics().widthPixels * 0.86f);
-            params.height = WindowManager.LayoutParams.WRAP_CONTENT;
-            params.gravity = Gravity.CENTER;
-            window.setAttributes(params);
-        }
+        new SettingsPanels(this, null).uShowSleepDialog();
     }
 
     private void chooseLyricFont() {
@@ -1352,7 +1484,8 @@ public class PlayerActivity extends Activity {
             }
         }
         String error = value(state.getStringExtra(PlaybackService.EXTRA_ERROR));
-        boolean mismatch = state.getBooleanExtra(PlaybackService.EXTRA_DURATION_MISMATCH, false);
+        // 「音源时长与歌词不匹配，仅供预览」已移除：始终按正常播放/正常歌词页处理。
+        boolean mismatch = false;
         String mismatchSource = value(state.getStringExtra(PlaybackService.EXTRA_MISMATCH_SOURCE));
         int mismatchDelta = state.getIntExtra(PlaybackService.EXTRA_MISMATCH_DELTA_MS, 0);
         String fromService = value(state.getStringExtra(
@@ -1402,16 +1535,29 @@ public class PlayerActivity extends Activity {
             String lrc = state.getStringExtra(PlaybackService.EXTRA_LYRICS);
             List<LrcLine> parsed = LrcParser.parse(lrc);
             lyricsView.setLyrics(parsed);
+            if (pager != null && pager.getCurrentItem() == PAGE_ARCHIVE) bindArchiveNow();
             // Both views share the same parsed timeline, so the headline on the player page and
             // the full lyric screen can never disagree.
             inlineLyrics.setLyrics(parsed);
+            // 外文歌词实时中文翻译：只补没有译文且非中文的行，结果写回同一份 LrcLine。
+            final String transKey = currentSong != null
+                    ? currentSong.mid + "|" + currentSong.title : "";
+            LyricsTranslator.translateAsync(this, parsed, transKey, () -> {
+                if (isFinishing() || isDestroyed()) return;
+                lyricsView.refreshTranslations();
+                inlineLyrics.refreshTranslations();
+            });
         }
         lyricsView.setPosition(position);
         inlineLyrics.setPosition(position);
+        if (musicArchiveView != null && pager != null && pager.getCurrentItem() == PAGE_ARCHIVE) {
+            musicArchiveView.updatePosition(position);
+        }
 
         if (!seeking) {
             if (durationMs > 0) {
                 seekBar.setMax(durationMs);
+                refreshSectionMarks();
                 seekBar.setProgress(Math.min(position, durationMs));
                 totalTime.setText(formatTime(durationMs));
             } else {
@@ -1651,7 +1797,8 @@ public class PlayerActivity extends Activity {
         @NonNull
         @Override
         public Holder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-            View view = viewType == PAGE_PLAYER ? playerPage : lyricsPage;
+            View view = viewType == PAGE_PLAYER ? playerPage
+                    : (viewType == PAGE_LYRICS ? lyricsPage : archivePage);
             // Detach from any previous parent before the pager adopts it.
             if (view.getParent() instanceof ViewGroup) {
                 ((ViewGroup) view.getParent()).removeView(view);
@@ -1666,7 +1813,7 @@ public class PlayerActivity extends Activity {
 
         @Override
         public int getItemCount() {
-            return 2;
+            return 3;
         }
 
         @Override
@@ -1680,4 +1827,206 @@ public class PlayerActivity extends Activity {
             }
         }
     }
+    /** 歌词海报第一步：弹出歌词列表让用户挑一句（自动带前后各一句衬托）。 */
+    private void showLyricPosterPicker() {
+        if (isFinishing() || isDestroyed()) return;
+        final java.util.List<LrcLine> all = new java.util.ArrayList<>();
+        if (lyricsView != null && lyricsView.getLines() != null) {
+            for (LrcLine line : lyricsView.getLines()) {
+                if (line != null && line.text != null && !line.text.trim().isEmpty()) all.add(line);
+            }
+        }
+        if (all.isEmpty()) {
+            toast("歌词还没加载出来，稍等片刻再试");
+            return;
+        }
+        final Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundResource(R.drawable.bg_dialog);
+        int pad = dp(18);
+        root.setPadding(pad, dp(18), pad, dp(8));
+
+        TextView title = new TextView(this);
+        title.setText("选一句歌词做海报");
+        title.setTextColor(getColor(R.color.text_primary));
+        title.setTextSize(17);
+        root.addView(title);
+
+        TextView sub = new TextView(this);
+        sub.setText("轻点一句生成卡片（自动带前后各一句衬托）");
+        sub.setTextColor(getColor(R.color.text_muted));
+        sub.setTextSize(12);
+        sub.setPadding(0, dp(4), 0, dp(10));
+        root.addView(sub);
+
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        LinearLayout listBox = new LinearLayout(this);
+        listBox.setOrientation(LinearLayout.VERTICAL);
+        for (int i = 0; i < all.size(); i++) {
+            final int idxLine = i;
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.VERTICAL);
+            row.setBackgroundResource(R.drawable.bg_card_ripple);
+            row.setPadding(dp(12), dp(11), dp(12), dp(11));
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rlp.bottomMargin = dp(4);
+            row.setLayoutParams(rlp);
+
+            TextView text = new TextView(this);
+            text.setText(all.get(i).text.trim());
+            text.setTextColor(getColor(R.color.text_primary));
+            text.setTextSize(14);
+            row.addView(text);
+            row.setOnClickListener(v -> {
+                dialog.dismiss();
+                String prev = idxLine > 0 ? all.get(idxLine - 1).text : "";
+                String next = idxLine + 1 < all.size() ? all.get(idxLine + 1).text : "";
+                generateAndPreviewPoster(prev, all.get(idxLine).text.trim(), next);
+            });
+            listBox.addView(row);
+        }
+        scroll.addView(listBox);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(360));
+        root.addView(scroll, slp);
+
+        TextView close = new TextView(this);
+        close.setText("取消");
+        close.setGravity(Gravity.CENTER);
+        close.setTextColor(getColor(R.color.text_secondary));
+        close.setTextSize(14);
+        close.setPadding(0, dp(13), 0, dp(13));
+        close.setOnClickListener(v -> dialog.dismiss());
+        root.addView(close);
+
+        dialog.setContentView(root);
+        dialog.show();
+        android.view.Window w = dialog.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
+            w.addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            android.view.WindowManager.LayoutParams lp = w.getAttributes();
+            lp.width = (int) (getResources().getDisplayMetrics().widthPixels * 0.88f);
+            lp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+            lp.gravity = Gravity.CENTER;
+            lp.dimAmount = 0.6f;
+            w.setAttributes(lp);
+        }
+    }
+
+    private void generateAndPreviewPoster(final String prev, final String focus, final String next) {
+        if (currentSong == null) {
+            toast("当前没有正在播放的歌曲");
+            return;
+        }
+        final String title = currentSong.title, artist = currentSong.artist, coverUrl = currentSong.cover;
+        toast("正在绘制歌词海报…");
+        final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+        new Thread(() -> {
+            android.graphics.Bitmap cover = ImageLoader.bitmapSync(coverUrl);
+            final android.graphics.Bitmap poster = LyricPoster.render(this, title, artist, cover, prev, focus, next);
+            java.io.File png = null;
+            try {
+                png = LyricPoster.writeToSharedDir(this, poster);
+            } catch (Exception e) {
+                DiagLog.log("poster", "海报写盘失败: " + e.getMessage());
+            }
+            final java.io.File finalPng = png;
+            main.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                showPosterPreview(poster, finalPng);
+            });
+        }, "lyric-poster-render").start();
+    }
+
+    private void showPosterPreview(android.graphics.Bitmap poster, final java.io.File png) {
+        final Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundResource(R.drawable.bg_dialog);
+        int pad = dp(16);
+        root.setPadding(pad, dp(14), pad, dp(12));
+
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = new TextView(this);
+        title.setText("歌词海报预览");
+        title.setTextColor(getColor(R.color.text_primary));
+        title.setTextSize(16);
+        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        title.setLayoutParams(tlp);
+        head.addView(title);
+        TextView closeBtn = new TextView(this);
+        closeBtn.setText("关闭");
+        closeBtn.setTextColor(getColor(R.color.text_secondary));
+        closeBtn.setTextSize(13);
+        closeBtn.setPadding(dp(12), dp(4), dp(4), dp(4));
+        closeBtn.setOnClickListener(v -> dialog.dismiss());
+        head.addView(closeBtn);
+        root.addView(head);
+
+        android.widget.ImageView image = new android.widget.ImageView(this);
+        image.setImageBitmap(poster);
+        image.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        image.setBackgroundColor(0x22000000);
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                (int) (getResources().getDisplayMetrics().heightPixels * 0.62f));
+        ilp.topMargin = dp(10);
+        ilp.bottomMargin = dp(12);
+        root.addView(image, ilp);
+
+        LinearLayout btns = new LinearLayout(this);
+        btns.setOrientation(LinearLayout.HORIZONTAL);
+        TextView save = new TextView(this);
+        save.setText("保存到相册");
+        save.setGravity(Gravity.CENTER);
+        save.setTextSize(14);
+        save.setTextColor(getColor(R.color.text_primary));
+        save.setBackgroundResource(R.drawable.bg_button_ghost);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, dp(46), 1f);
+        slp.rightMargin = dp(10);
+        save.setLayoutParams(slp);
+        save.setOnClickListener(v -> {
+            if (png != null) LyricPoster.saveToGallery(this, png);
+            else toast("海报文件生成失败，请重试");
+        });
+        btns.addView(save);
+
+        TextView share = new TextView(this);
+        share.setText("分享海报");
+        share.setGravity(Gravity.CENTER);
+        share.setTextSize(14);
+        share.setTextColor(android.graphics.Color.WHITE);
+        share.setBackgroundResource(R.drawable.bg_button_primary);
+        share.setLayoutParams(new LinearLayout.LayoutParams(0, dp(46), 1f));
+        share.setOnClickListener(v -> {
+            if (png != null) LyricPoster.share(this, png);
+            else toast("海报文件生成失败，请重试");
+        });
+        btns.addView(share);
+        root.addView(btns);
+
+        dialog.setContentView(root);
+        dialog.show();
+        android.view.Window w = dialog.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
+            w.addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            android.view.WindowManager.LayoutParams lp = w.getAttributes();
+            lp.width = (int) (getResources().getDisplayMetrics().widthPixels * 0.88f);
+            lp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+            lp.gravity = Gravity.CENTER;
+            lp.dimAmount = 0.65f;
+            w.setAttributes(lp);
+        }
+    }
+
 }

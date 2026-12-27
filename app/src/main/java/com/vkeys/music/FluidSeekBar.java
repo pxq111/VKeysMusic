@@ -34,6 +34,22 @@ public class FluidSeekBar extends SeekBar {
     private float shaderRight = Float.NaN;
     private float shaderWidth = Float.NaN;
     private float press;      // 0..1 平滑按下系数
+    private float chorusFrac = -1f, climaxFrac = -1f;
+    private final Paint chorusPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint climaxPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    public interface OnMarkerTapListener { void onMarkerTap(int kind, long ms); }
+    private OnMarkerTapListener markerTapListener;
+    private long chorusMs, climaxMs, durMs;
+    public void setOnMarkerTapListener(OnMarkerTapListener l) { this.markerTapListener = l; }
+    public void setSectionMarks(long cMs, long clMs, long totalMs) {
+        durMs = totalMs;
+        if (totalMs <= 0) { clearSectionMarks(); return; }
+        chorusMs = cMs; climaxMs = clMs;
+        chorusFrac = cMs >= 0 ? Math.min(1f, cMs / (float) totalMs) : -1f;
+        climaxFrac = clMs >= 0 ? Math.min(1f, clMs / (float) totalMs) : -1f;
+        invalidate();
+    }
+    public void clearSectionMarks() { chorusFrac = -1f; climaxFrac = -1f; invalidate(); }
     private ValueAnimator pressAnim;
 
     public FluidSeekBar(Context context) {
@@ -55,6 +71,8 @@ public class FluidSeekBar extends SeekBar {
         accent = ThemeColors.accent(context);
         accent2 = AccentSkin.lighten(accent, 0.30f);
         trackPaint.setColor(0x33FFFFFF);
+        chorusPaint.setColor(0xFF5BC0EB);
+        climaxPaint.setColor(0xFFFFC857);
         ringPaint.setStyle(Paint.Style.STROKE);
     }
 
@@ -125,6 +143,19 @@ public class FluidSeekBar extends SeekBar {
         }
         progressPaint.setShader(null);
 
+        // 2.5) 副歌（蓝）/高潮（金）节点刻度：画在轨道上方，不打乱滑块
+        final float mw = 3f * density;
+        if (chorusFrac >= 0f) {
+            float cx = trackLeft + (trackRight - trackLeft) * chorusFrac;
+            rect.set(cx - mw / 2f, cy - 12f * density, cx + mw / 2f, cy - 3.5f * density);
+            canvas.drawRoundRect(rect, mw / 2f, mw / 2f, chorusPaint);
+        }
+        if (climaxFrac >= 0f) {
+            float cx = trackLeft + (trackRight - trackLeft) * climaxFrac;
+            rect.set(cx - mw / 2f, cy - 12f * density, cx + mw / 2f, cy - 3.5f * density);
+            canvas.drawRoundRect(rect, mw / 2f, mw / 2f, climaxPaint);
+        }
+
         // 3) 光晕：常态一圈很淡的光，按下时散开成柔光球
         final float glowR = thumbBase * (2.0f + 1.8f * press);
         glowPaint.setColor(withAlpha(accent, Math.round(40 + 64 * press)));
@@ -136,6 +167,49 @@ public class FluidSeekBar extends SeekBar {
         canvas.drawCircle(px, cy, thumbR, ringPaint);
         thumbPaint.setColor(Color.WHITE);
         canvas.drawCircle(px, cy, thumbR - 1.05f * density, thumbPaint);
+    }
+
+    private int downMarkKind = -1;
+    private float downX, downY;
+
+    /** 命中副歌(0)/高潮(1)刻度；只看横向距离，纵向由 tap 位移阈值约束。 */
+    private int hitMark(float x, float density) {
+        if (markerTapListener == null || (chorusFrac < 0f && climaxFrac < 0f)) return -1;
+        float padL = getPaddingLeft() + 6.5f * density + 4f * density;
+        float padR = getWidth() - getPaddingRight() - 6.5f * density - 4f * density;
+        if (chorusFrac >= 0f && Math.abs(x - (padL + (padR - padL) * chorusFrac)) <= 14f * density) return 0;
+        if (climaxFrac >= 0f && Math.abs(x - (padL + (padR - padL) * climaxFrac)) <= 14f * density) return 1;
+        return -1;
+    }
+
+    @Override
+    public boolean onTouchEvent(android.view.MotionEvent event) {
+        final int action = event.getActionMasked();
+        final float density = getResources().getDisplayMetrics().density;
+        if (action == android.view.MotionEvent.ACTION_DOWN) {
+            downX = event.getX();
+            downY = event.getY();
+            downMarkKind = hitMark(downX, density);
+        } else if (action == android.view.MotionEvent.ACTION_UP) {
+            int upMark = hitMark(event.getX(), density);
+            boolean tap = Math.abs(event.getX() - downX) < 12f * density
+                    && Math.abs(event.getY() - downY) < 12f * density;
+            // 只有「按下和抬起都落在同一个刻度上」才算点击刻度跳转；
+            // 拖动圆点经过刻度再松手不算，且绝不吞掉任何事件，SeekBar 必须完整收到 UP。
+            if (downMarkKind >= 0 && upMark == downMarkKind && tap) {
+                markerTapListener.onMarkerTap(downMarkKind, downMarkKind == 0 ? chorusMs : climaxMs);
+            }
+            downMarkKind = -1;
+        } else if (action == android.view.MotionEvent.ACTION_CANCEL) {
+            downMarkKind = -1;
+        }
+        boolean handled = super.onTouchEvent(event);
+        // 兜底：松手/取消后按下放大态必须复原，防止圆点永远停在放大状态
+        if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) {
+            if (isPressed()) setPressed(false);
+            else if (pressAnim == null || !pressAnim.isRunning()) animatePress(0f);
+        }
+        return handled;
     }
 
     private float dp(float value) {
@@ -162,6 +236,7 @@ public class FluidSeekBar extends SeekBar {
             pressAnim.cancel();
             pressAnim = null;
         }
+        press = 0f;
         super.onDetachedFromWindow();
     }
 }

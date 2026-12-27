@@ -68,15 +68,28 @@
             android:textSize="14sp" />
 
         <ImageButton
-            android:id="@+id/settingsButton"
+            android:id="@+id/recognizeButton"
             android:layout_width="44dp"
             android:layout_height="44dp"
             android:layout_marginLeft="8dp"
             android:background="@drawable/bg_icon_button"
-            android:contentDescription="设置"
-            android:padding="11dp"
-            android:src="@drawable/ic_settings"
-            android:tint="@color/text_primary" />
+            android:contentDescription="听歌识曲"
+            android:padding="10dp"
+            android:src="@drawable/ic_mic"
+            android:tint="@color/text_secondary" />
+
+        <ImageButton
+            android:id="@+id/newYearButton"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:layout_marginLeft="8dp"
+            android:background="@drawable/bg_icon_button"
+            android:contentDescription="2027 元旦快乐"
+            android:padding="10dp"
+            android:src="@drawable/ic_newyear"
+            android:tint="@color/festive_gold" />
+
+
     </LinearLayout>
 
     <!-- ── Category tabs ───────────────────────────────────────────────────── -->
@@ -172,152 +185,17 @@
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent" />
 
-    <!-- ── Bottom navigation ───────────────────────────────────────────────── -->
-
-    <LinearLayout
+    <!-- ── Bottom navigation（共享导航坞） ─────────────────────────────────── -->
+    <include
         android:id="@+id/bottomNav"
+        layout="@layout/view_bottom_nav"
         android:layout_width="0dp"
         android:layout_height="68dp"
         android:layout_marginLeft="22dp"
         android:layout_marginRight="22dp"
         android:layout_marginBottom="10dp"
-        android:background="@drawable/bg_nav_dock"
-        android:elevation="10dp"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingLeft="8dp"
-        android:paddingRight="8dp"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent">
-
-        <LinearLayout
-            android:id="@+id/navHome"
-            android:layout_width="0dp"
-            android:layout_height="54dp"
-            android:layout_marginLeft="2dp"
-            android:layout_marginRight="2dp"
-            android:layout_weight="1"
-            android:clickable="true"
-            android:focusable="true"
-            android:foreground="?android:attr/selectableItemBackgroundBorderless"
-            android:gravity="center"
-            android:orientation="vertical">
-
-            <ImageView
-                android:id="@+id/navHomeIcon"
-                android:layout_width="22dp"
-                android:layout_height="22dp"
-                android:contentDescription="首页"
-                android:src="@drawable/ic_nav_home"
-                android:tint="@color/accent" />
-
-            <TextView
-                android:id="@+id/navHomeLabel"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:includeFontPadding="false"
-                android:text="首页"
-                android:textColor="@color/accent"
-                android:textSize="10sp" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:id="@+id/navDiscover"
-            android:layout_width="0dp"
-            android:layout_height="54dp"
-            android:layout_marginLeft="2dp"
-            android:layout_marginRight="2dp"
-            android:layout_weight="1"
-            android:clickable="true"
-            android:focusable="true"
-            android:foreground="?android:attr/selectableItemBackgroundBorderless"
-            android:gravity="center"
-            android:orientation="vertical">
-
-            <ImageView
-                android:id="@+id/navDiscoverIcon"
-                android:layout_width="22dp"
-                android:layout_height="22dp"
-                android:contentDescription="本地音乐"
-                android:src="@drawable/ic_download"
-                android:tint="@color/text_muted" />
-
-            <TextView
-                android:id="@+id/navDiscoverLabel"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:includeFontPadding="false"
-                android:text="本地音乐"
-                android:textColor="@color/text_muted"
-                android:textSize="10sp" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:id="@+id/navRecent"
-            android:layout_width="0dp"
-            android:layout_height="54dp"
-            android:layout_marginLeft="2dp"
-            android:layout_marginRight="2dp"
-            android:layout_weight="1"
-            android:clickable="true"
-            android:focusable="true"
-            android:foreground="?android:attr/selectableItemBackgroundBorderless"
-            android:gravity="center"
-            android:orientation="vertical">
-
-            <ImageView
-                android:id="@+id/navRecentIcon"
-                android:layout_width="22dp"
-                android:layout_height="22dp"
-                android:contentDescription="最近播放"
-                android:src="@drawable/ic_history"
-                android:tint="@color/text_muted" />
-
-            <TextView
-                android:id="@+id/navRecentLabel"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:includeFontPadding="false"
-                android:text="最近播放"
-                android:textColor="@color/text_muted"
-                android:textSize="10sp" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:id="@+id/navMine"
-            android:layout_width="0dp"
-            android:layout_height="54dp"
-            android:layout_marginLeft="2dp"
-            android:layout_marginRight="2dp"
-            android:layout_weight="1"
-            android:clickable="true"
-            android:focusable="true"
-            android:foreground="?android:attr/selectableItemBackgroundBorderless"
-            android:gravity="center"
-            android:orientation="vertical">
-
-            <ImageView
-                android:id="@+id/navMineIcon"
-                android:layout_width="22dp"
-                android:layout_height="22dp"
-                android:contentDescription="我的"
-                android:src="@drawable/ic_nav_person"
-                android:tint="@color/text_muted" />
-
-            <TextView
-                android:id="@+id/navMineLabel"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:includeFontPadding="false"
-                android:text="我的"
-                android:textColor="@color/text_muted"
-                android:textSize="10sp" />
-        </LinearLayout>
-    </LinearLayout>
+        app:layout_constraintStart_toStartOf="parent" />
 
 </androidx.constraintlayout.widget.ConstraintLayout>

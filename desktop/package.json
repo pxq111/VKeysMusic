@@ -1,0 +1,57 @@
+{
+  "name": "vkeys-music-desktop",
+  "version": "1.0.0",
+  "description": "VKeys Music Windows desktop client",
+  "main": "src/main/main.js",
+  "author": "VKeys Music",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis portable",
+    "test:api": "node scripts/test-backend.js"
+  },
+  "devDependencies": {
+    "electron": "^31.7.7",
+    "electron-builder": "^24.13.3"
+  },
+  "build": {
+    "appId": "com.vkeys.music.desktop",
+    "productName": "VKeys Music",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "asarUnpack": [],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "VKeys Music",
+      "artifactName": "VKeysMusic-Setup-${version}.exe"
+    },
+    "portable": {
+      "artifactName": "VKeysMusic-Portable-${version}.exe"
+    }
+  }
+}

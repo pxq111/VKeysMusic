@@ -1,5 +1,22 @@
 # VKeys Music 2.0 — 项目交接文档
 
+> **2026-12-27 发布：3.5.0 / versionCode 84（MINOR · 新识曲引擎、离线囤词与打断续播）**
+> - **听歌识曲重构**：`SongRecognizer` 改为 `AudioRecord` 直录 8000Hz/mono/16bit PCM 10 秒，顺序请求腾讯哼唱 `c6.y.qq.com/youtu/humming/search`（fpType=5→4，响应 songlist 字段为 UTF-8 Base64）、酷狗指纹 `gateway.kugou.com/fingerprint.service/v1/music_trackid_mulit`（签名 `MD5(KEY + 字典序参数 + PCM + KEY)`），AudD 仅兜底；实测四首热歌 4/4 命中。`RecognizeActivity` 增加静音检测与「最近认出」存档（最多 30 条去重，一键搜原版播放/清空）。
+> - **歌词离线囤词**：`PlaybackService.applyLyrics()` 将 LRC/YRC 落地 `filesDir/lyrics/<MD5前24>.lrc`，`backgroundLyrics()` 先读缓存秒显再在线竞速刷新。
+> - **来电/语音打断续播原位**：新增 `KEY_RESUME_AFTER_INTERRUPT`，临时 AudioFocus loss 暂停记秒，GAIN 后 `seekTo` + `togglePlayback()`；手动播放/销毁清标记；音频增强面板提供开关。
+> - **进度条节点与铃声**：`SectionMarks` 全曲 RMS 能量包络计算副歌/高潮起点并本地缓存；`FluidSeekBar` 蓝/金刻度绘制与点击；修复刻度附近吞事件导致圆点卡在放大态；`RingtoneMaker`/`RingtoneDialog` 高潮/副歌 15s/30s 裁剪淡入淡出导出 M4A 并设默认铃声。
+> - **官网内嵌**：`WebsiteActivity` 内嵌 `https://vkeys-music.pages.dev/`，「我的」与「关于与支持」可进入。
+> - **适配与视觉**：`ScreenSize` 平板/大屏/小屏自适应（<600dp 保持原样，宽屏网格 3→4→6、底栏与迷你播放器限宽、横屏双栏播放页）；热门歌手扩至 66 位、曲风 30 类且每类独立封面（30/30 MD5 唯一）；桌面歌词长按 220ms 可拖动位置。
+> - 版本号 3.5.0 / 84，签名沿用用户手机原配 `.android-home/debug.keystore`（SHA-256 `2ec7f8b8…222274`），已同步 `update-site/latest.json` 与 `update-site/app.apk`，推送 GitHub main 与 tag `v3.5.0`。
+
+> **2026-12-26 追加（同版本 3.4.4 / 83）：外文歌词自动中文翻译**
+> - 新增 `LyricsTranslator.java`：`translateAsync` 收集无译文且非中文的行（汉字行跳过；日文假名/韩文/英文等需要翻译），
+>   12 行/900 字一批用换行拼接请求，Google 免 Cookie 端点 `translate.googleapis.com/translate_a/single?client=gtx`
+>   优先，失败退 `clients5.google.com/translate_a/t?client=dict-chrome-ex`，再退必应临时 token（当前常 401）；
+>   批量行数对不上自动逐行重试；结果写回 `LrcLine.translation` 并内存缓存。
+> - `LyricsView` 新增 `refreshTranslations()`（清折行缓存重绘）；`PlayerActivity` 收到歌词后调用翻译，译文到达后
+>   刷新全屏与内联歌词视图；译文按现有样式在当前行下方中文小字居中展示，时间轴/逐字高亮不变。版本号保持 3.4.4/83。
+
 > **2026-12-26 更新：队列面板/歌词换行/双 Tab 公告（3.4.4 / versionCode 83）**
 > - **播放队列面板透底重叠**：`panel_queue.xml` 改用新建的实色 `bg_sheet_solid.xml`（surface 实底 + 顶部圆角 + 1dp 描边），
 >   `PlayerActivity.showQueuePanel()` 的 `setDimAmount` 0.28 → 0.55，不再透出底层播放器控件。
