@@ -7,7 +7,7 @@
 > - **进度条节点与铃声**：`SectionMarks` 全曲 RMS 能量包络计算副歌/高潮起点并本地缓存；`FluidSeekBar` 蓝/金刻度绘制与点击；修复刻度附近吞事件导致圆点卡在放大态；`RingtoneMaker`/`RingtoneDialog` 高潮/副歌 15s/30s 裁剪淡入淡出导出 M4A 并设默认铃声。
 > - **官网内嵌**：`WebsiteActivity` 内嵌 `https://vkeys-music.pages.dev/`，「我的」与「关于与支持」可进入。
 > - **适配与视觉**：`ScreenSize` 平板/大屏/小屏自适应（<600dp 保持原样，宽屏网格 3→4→6、底栏与迷你播放器限宽、横屏双栏播放页）；热门歌手扩至 66 位、曲风 30 类且每类独立封面（30/30 MD5 唯一）；桌面歌词长按 220ms 可拖动位置。
-> - 版本号 3.5.0 / 84，签名沿用用户手机原配 `.android-home/debug.keystore`（SHA-256 `2ec7f8b8…222274`），已同步 `update-site/latest.json` 与 `update-site/app.apk`，推送 GitHub main 与 tag `v3.5.0`。
+> - 版本号 3.5.0 / 84，签名沿用用户手机原配 `.android-home/debug.keystore`（SHA-256 `2ec7f8b8…222274`），已同步 `update-site/latest.json` 与 `update-site/app.apk`，推送 GitHub main、tag `v3.5.0` 与 GitHub Release（附 `VKeysMusic-3.5.0.apk` 资产），`releases/latest` 已指向 3.5.0。
 
 > **2026-12-26 追加（同版本 3.4.4 / 83）：外文歌词自动中文翻译**
 > - 新增 `LyricsTranslator.java`：`translateAsync` 收集无译文且非中文的行（汉字行跳过；日文假名/韩文/英文等需要翻译），
